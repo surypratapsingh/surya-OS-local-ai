@@ -584,44 +584,40 @@ pub const ERR_PERM: i64 = -1; // Operation not permitted (denied by capability g
 pub const ERR_INVAL: i64 = -2; // Invalid resource or argument
 
 /// Copy memory from user space virtual address into kernel buffer.
-/// Translates virtual addresses to physical pages and verifies range < 0x0000_8000_0000_0000.
+/// Every page must be present and user-accessible at every paging level
+/// (`uaccess::walk`); copies one page-bounded chunk at a time via the HHDM.
 pub fn copy_from_user(user_src: u64, dest: &mut [u8]) -> Result<(), i64> {
-    if user_src >= 0x0000_8000_0000_0000 {
-        return Err(ERR_INVAL);
-    }
-    let end = user_src.checked_add(dest.len() as u64).ok_or(ERR_INVAL)?;
-    if end > 0x0000_8000_0000_0000 {
-        return Err(ERR_INVAL);
-    }
     let hhdm = crate::limine::hhdm_offset().ok_or(ERR_INVAL)?;
-    for (i, b) in dest.iter_mut().enumerate() {
-        let va = user_src + (i as u64);
-        let pa = paging::translate(va).ok_or(ERR_INVAL)?;
-        let byte = unsafe { core::ptr::read_volatile((hhdm + pa) as *const u8) };
-        *b = byte;
-    }
-    Ok(())
+    let len = dest.len();
+    crate::uaccess::for_each_chunk(
+        user_src,
+        len,
+        |va| paging::translate_user(va, false),
+        |pa, off, n| unsafe {
+            core::ptr::copy_nonoverlapping(
+                (hhdm + pa) as *const u8,
+                dest[off..off + n].as_mut_ptr(),
+                n,
+            )
+        },
+    )
+    .ok_or(ERR_INVAL)
 }
 
 /// Copy memory from kernel buffer into user space virtual address.
-/// Translates virtual addresses to physical pages and verifies range < 0x0000_8000_0000_0000.
+/// Every page must be present, user-accessible and writable at every paging
+/// level (`uaccess::walk`); copies one page-bounded chunk at a time.
 pub fn copy_to_user(user_dest: u64, src: &[u8]) -> Result<(), i64> {
-    if user_dest >= 0x0000_8000_0000_0000 {
-        return Err(ERR_INVAL);
-    }
-    let end = user_dest.checked_add(src.len() as u64).ok_or(ERR_INVAL)?;
-    if end > 0x0000_8000_0000_0000 {
-        return Err(ERR_INVAL);
-    }
     let hhdm = crate::limine::hhdm_offset().ok_or(ERR_INVAL)?;
-    for (i, &b) in src.iter().enumerate() {
-        let va = user_dest + (i as u64);
-        let pa = paging::translate(va).ok_or(ERR_INVAL)?;
-        unsafe {
-            core::ptr::write_volatile((hhdm + pa) as *mut u8, b);
-        }
-    }
-    Ok(())
+    crate::uaccess::for_each_chunk(
+        user_dest,
+        src.len(),
+        |va| paging::translate_user(va, true),
+        |pa, off, n| unsafe {
+            core::ptr::copy_nonoverlapping(src[off..off + n].as_ptr(), (hhdm + pa) as *mut u8, n)
+        },
+    )
+    .ok_or(ERR_INVAL)
 }
 
 /// Open a file read-only from Ring 3 through the FsRead capability gate.

@@ -1,0 +1,248 @@
+# AUDIT-4 uaccess host tests and planted faults, 2026-12-05, branch c42/nova-uaccess
+# Host is Windows without an MSVC linker, so the tests run as wasm32-wasip1 under node's WASI
+# (runner: tools/wasi-run.mjs). CI runs them natively (check.yml step 'uaccess host tests').
+# A planted fault is caught when the run exits non-zero (panic=abort on wasm: 'wasm trap: unreachable' after the failing test name).
+
+$ rustc --version
+rustc 1.98.1 (48a229cea 2026-09-01)
+$ rustc --edition 2021 --target wasm32-wasip1 --test kernel/src/uaccess.rs -o build/uaccess-test.wasm && node tools/wasi-run.mjs build/uaccess-test.wasm --test-threads=1
+(node:15804) ExperimentalWarning: WASI is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+running 12 tests
+test tests::copy_crosses_page_boundary_in_chunks ... ok
+test tests::crossing_into_supervisor_page_refused ... ok
+test tests::huge_2m_user_leaf ... ok
+test tests::kernel_address_refused ... ok
+test tests::kernel_address_refused_by_each_layer_alone ... ok
+test tests::leaf_without_us_refused ... ok
+test tests::not_present_refused ... ok
+test tests::upper_level_read_only_refuses_write ... ok
+test tests::upper_level_without_us_refused ... ok
+test tests::user_rw_page_translates ... ok
+test tests::write_to_read_only_refused ... ok
+test tests::zero_length_copy_ok ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+exit=0
+
+=== PLANT P1 drop U/S requirement
+-    let need = P | US | if write { RW } else { 0 };
++    let need = P | if write { RW } else { 0 };
+test tests::crossing_into_supervisor_page_refused ... wasm trap: unreachable
+exit=134
+
+=== PLANT P2 drop R/W requirement on write
+-    let need = P | US | if write { RW } else { 0 };
++    let need = P | US | if write { 0 } else { 0 };
+test tests::upper_level_read_only_refuses_write ... wasm trap: unreachable
+exit=134
+
+=== PLANT P3 drop present requirement
+-    let need = P | US | if write { RW } else { 0 };
++    let need = US | if write { RW } else { 0 };
+test tests::not_present_refused ... wasm trap: unreachable
+exit=134
+
+=== PLANT P4 drop upper-half check in walk
+-    if va >= USER_TOP {
+-        return None;
+-    }
+test tests::kernel_address_refused_by_each_layer_alone ... wasm trap: unreachable
+exit=134
+
+=== PLANT P5 drop upper-half start check in for_each_chunk
+-    if va >= USER_TOP {
+-        return None;
+-    }
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+exit=0
+
+=== PLANT P6 drop upper-half end check in for_each_chunk
+-    let end = va.checked_add(len as u64).filter(|&e| e <= USER_TOP)?;
++    let end = va.checked_add(len as u64).filter(|_| true)?;
+test tests::kernel_address_refused_by_each_layer_alone ... wasm trap: unreachable
+exit=134
+
+=== PLANT P7 no page split (one chunk for whole range)
+-        let n = (PAGE - (cur & (PAGE - 1))).min(end - cur);
++        let n = end - cur;
+test tests::copy_crosses_page_boundary_in_chunks ... wasm trap: unreachable
+exit=134
+
+=== PLANT P8 zero-length copy refused
++    if len == 0 {
++        return None;
++    }
+test tests::zero_length_copy_ok ... wasm trap: unreachable
+exit=134
+
+=== PLANT P9 huge-leaf offset mask ignored
+-            let mask = (1u64 << shift) - 1;
++            let mask = 0xFFFu64;
+test tests::huge_2m_user_leaf ... wasm trap: unreachable
+exit=134
+restored: uaccess.rs identical to pre-plant copy
+
+=== FOLLOW-UP: P5 survived because the start check is redundant: for len > 0 the end check
+=== (end <= USER_TOP) already refuses any va >= USER_TOP. The start check was deleted; re-run:
+
+running 12 tests
+test tests::copy_crosses_page_boundary_in_chunks ... ok
+test tests::crossing_into_supervisor_page_refused ... ok
+test tests::huge_2m_user_leaf ... ok
+test tests::kernel_address_refused ... ok
+test tests::kernel_address_refused_by_each_layer_alone ... ok
+test tests::leaf_without_us_refused ... ok
+test tests::not_present_refused ... ok
+test tests::upper_level_read_only_refuses_write ... ok
+test tests::upper_level_without_us_refused ... ok
+test tests::user_rw_page_translates ... ok
+test tests::write_to_read_only_refused ... ok
+test tests::zero_length_copy_ok ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+exit=0
+
+=== KERNEL WIRING (QEMU, this Windows host): scripts/check.sh full run on the fix
+1:=== check 1/15: boot-chain trust
+5:trust: DRIFT .freebuff/ref/limine/limine-binary/limine.c (pinned d8c9dd25c8908e6986bb395924ea9ef804fe382cd5db9ff428a4d0c67550baba, found eb7ddcd19b34799cf18cba03ee22a7c30735feec765c8f48ed99b36040608619)
+6:trust: DRIFT .freebuff/ref/limine/limine-binary/limine-bios-hdd.h (pinned 48d63817cdf1e97c500c976fcbf095872e84459b08ae77c20995f6bc654d02aa, found e45b8d29d5f9a2ffcc55f6850b2c1db2b051c666f11fa7e356c569265d031c80)
+8:trust: DRIFT .freebuff/ref/font8x8_basic.h (pinned 49d8df366296b203ca3211bc0672cf2a762135bf12710735b6292756b19dffd5, found 5aec4045ed425f8635a2571ef1e5d83863f4deeda9a4437d8d4249c894aa1885)
+9:trust: VERIFY FAILED
+11:=== check 2/15: kernel build (SAC-retry wrapper, see docs/sac-build-blocks.md)
+19:=== check 3/15: disk images
+57:=== check 4/15: host tests
+85:Ran 24 tests in 26.582s
+87:OK
+101:Ran 11 tests in 0.010s
+103:OK
+250:Ran 15 tests in 19.300s
+252:OK
+283:Ran 19 tests in 2.116s
+285:OK
+460:Plant check: a shutter tile that allows 'on' without capability violates invariant. ... ok
+462:Plant check: omitting a sensory tile inside refresh_state violates invariant. ... ok
+558:Ran 165 tests in 1758.714s
+560:OK (skipped=2)
+594:=== check 5/15: structural verification (regular image)
+651:=== check 6/15: fuzz the verifier (10000 mutations)
+664:=== check 7/15: external oracles (sgdisk / fsck.fat / mdir)
+673:=== check 8/15: QEMU boot tests (SeaBIOS + OVMF)
+697:PASS (SeaBIOS/selftest)
+707:PASS (OVMF/selftest)
+709:=== check 9/15: FAT32 external oracles (fsck.fat / mdir on the corpus)
+718:=== check 10/15: CMOS RTC bracket oracle (guest clock vs host UTC)
+725:=== check 11/15: kernel capability oracle (K4: vocabulary + denial probes)
+758:=== check 12/15: interactive shell oracle (sendkey-driven, prompt-echo waits)
+839:=== check 13/15: ELF64 loader oracle (K4b: fixture determinism + spec oracle + guest gate)
+853:=== check 14/15: C3 atomic-install boot oracle (A/B slots, fault-point sweep, rollback)
+925:=== check 15/15: K5 pendrive oracle (USB mass storage vs mdir & mcopy)
+929:check: FAILURES (see above)
+930:exit=1
+  ok    k6-0: ring 3 sys_open without fs:read is denied and logged (exit 77)
+  ok    k6-0: ring 3 sys_open, sys_read, sys_close with fs:read succeeds (exit 42)
+K6_FILE_PROBE reader_exit=Exited(42)
+  ok    k6-0: bytes read from ring 3 match host mcopy output and sha256 hash
+K6_FILE_PROBE read_bytes="plain 8.3 upper\n" hash_match=true
+  ok    k6-0: file descriptor closed cleanly in process table
+# Stage 1 DRIFT: core.autocrlf=true checks out the vendored .c/.h text files with CRLF (git ls-files --eol: i/lf w/crlf); this branch does not touch them.
+
+=== KERNEL PLANT K1: copy_to_user writes each chunk one byte late (hhdm + pa + 1)
+-/// Translates virtual addresses to physical pages and verifies range < 0x0000_8000_0000_0000.
++/// Every page must be present and user-accessible at every paging level
++/// (`uaccess::walk`); copies one page-bounded chunk at a time via the HHDM.
+-    if user_src >= 0x0000_8000_0000_0000 {
+-        return Err(ERR_INVAL);
+-    }
+-    let end = user_src.checked_add(dest.len() as u64).ok_or(ERR_INVAL)?;
+-    if end > 0x0000_8000_0000_0000 {
+-        return Err(ERR_INVAL);
+-    }
+-    for (i, b) in dest.iter_mut().enumerate() {
+-        let va = user_src + (i as u64);
+-        let pa = paging::translate(va).ok_or(ERR_INVAL)?;
+-        let byte = unsafe { core::ptr::read_volatile((hhdm + pa) as *const u8) };
+-        *b = byte;
+-    }
+-    Ok(())
++    let len = dest.len();
++    crate::uaccess::for_each_chunk(
++        user_src,
++        len,
++        |va| paging::translate_user(va, false),
++        |pa, off, n| unsafe {
++            core::ptr::copy_nonoverlapping(
++                (hhdm + pa) as *const u8,
++                dest[off..off + n].as_mut_ptr(),
++                n,
++            )
++        },
++    )
++    .ok_or(ERR_INVAL)
+-/// Translates virtual addresses to physical pages and verifies range < 0x0000_8000_0000_0000.
++/// Every page must be present, user-accessible and writable at every paging
++/// level (`uaccess::walk`); copies one page-bounded chunk at a time.
+-    if user_dest >= 0x0000_8000_0000_0000 {
+-        return Err(ERR_INVAL);
+-    }
+-    let end = user_dest.checked_add(src.len() as u64).ok_or(ERR_INVAL)?;
+-    if end > 0x0000_8000_0000_0000 {
+-        return Err(ERR_INVAL);
+-    }
+-    for (i, &b) in src.iter().enumerate() {
+-        let va = user_dest + (i as u64);
+-        let pa = paging::translate(va).ok_or(ERR_INVAL)?;
+-        unsafe {
+-            core::ptr::write_volatile((hhdm + pa) as *mut u8, b);
+-        }
+-    }
+-    Ok(())
++    crate::uaccess::for_each_chunk(
++        user_dest,
++        src.len(),
++        |va| paging::translate_user(va, true),
++        |pa, off, n| unsafe {
++            core::ptr::copy_nonoverlapping(src[off..off + n].as_ptr(), (hhdm + pa + 1) as *mut u8, n)
++        },
++    )
++    .ok_or(ERR_INVAL)
+    Finished `release` profile [optimized + debuginfo] target(s) in 11.10s
+--- SeaBIOS/hdd: exit=124 serial tail:
+    nova> PASS (SeaBIOS/hdd)
+--- OVMF/hdd: exit=124 serial tail:
+    nova> PASS (OVMF/hdd)
+--- SeaBIOS/selftest: exit=35 serial tail:
+    NOVA_SELFTEST_FAILED: 1 of 55 trust-gate checks failed
+FAIL (SeaBIOS/selftest) — QEMU stderr (build/qemu-stderr-SeaBIOS-selftest.log):
+--- OVMF/selftest: exit=35 serial tail:
+    NOVA_SELFTEST_FAILED: 1 of 55 trust-gate checks failed
+FAIL (OVMF/selftest) — QEMU stderr (build/qemu-stderr-OVMF-selftest.log):
+test-boot exit=1
+=== K1 failing check (SeaBIOS selftest serial):
+K6_FILE_PROBE reader_exit=Exited(42)
+  FAIL  k6-0: bytes read from ring 3 match host mcopy output and sha256 hash - read bytes did not match mcopy output or sha256
+K6_FILE_PROBE read_bytes="\0plain 8.3 upper" hash_match=false
+NOVA_SELFTEST_FAILED: 1 of 55 trust-gate checks failed
+
+=== RESTORED proc.rs, rebuilt selftest kernel and image, re-run test-boot.sh
+    Finished `release` profile [optimized + debuginfo] target(s) in 9.99s
+--- SeaBIOS/hdd: exit=124 serial tail:
+    nova> PASS (SeaBIOS/hdd)
+--- OVMF/hdd: exit=124 serial tail:
+    nova> PASS (OVMF/hdd)
+--- SeaBIOS/selftest: exit=33 serial tail:
+PASS: 440.0 Hz tone verified by Goertzel filter
+PASS (SeaBIOS/selftest)
+--- OVMF/selftest: exit=33 serial tail:
+PASS: 440.0 Hz tone verified by Goertzel filter
+PASS (OVMF/selftest)
+test-boot exit=0
+  ok    k6-0: ring 3 sys_open without fs:read is denied and logged (exit 77)
+  ok    k6-0: ring 3 sys_open, sys_read, sys_close with fs:read succeeds (exit 42)
+K6_FILE_PROBE reader_exit=Exited(42)
+  ok    k6-0: bytes read from ring 3 match host mcopy output and sha256 hash
+K6_FILE_PROBE read_bytes="plain 8.3 upper\n" hash_match=true
+  ok    k6-0: file descriptor closed cleanly in process table
