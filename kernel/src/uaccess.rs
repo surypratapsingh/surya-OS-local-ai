@@ -62,6 +62,11 @@ pub fn for_each_chunk(
     mut xlate: impl FnMut(u64) -> Option<u64>,
     mut f: impl FnMut(u64, usize, usize),
 ) -> Option<()> {
+    // Refuse an upper-half start even for len == 0 (the end check alone
+    // would let va == USER_TOP, len 0 through), as the pre-AUDIT-4 code did.
+    if va >= USER_TOP {
+        return None;
+    }
     let end = va.checked_add(len as u64).filter(|&e| e <= USER_TOP)?;
     let mut cur = va;
     while cur < end {
@@ -227,6 +232,29 @@ mod tests {
         assert_eq!(w(&m, 0x41_2345, true), Some(0x4001_2345));
         m.insert(PD + 2 * 8, 0x4000_0000 | 0x80 | 0x3);
         assert_eq!(w(&m, 0x41_2345, false), None);
+    }
+
+    #[test]
+    fn zero_length_at_or_past_user_top_refused() {
+        // Even with an xlate that allows everything and nothing to copy.
+        let any = |v: u64| Some(v);
+        assert_eq!(
+            for_each_chunk(0x0000_8000_0000_0000, 0, any, |_, _, _| {}),
+            None
+        );
+        assert_eq!(
+            for_each_chunk(0x0000_8000_0000_0001, 0, any, |_, _, _| {}),
+            None
+        );
+        assert_eq!(
+            for_each_chunk(0xFFFF_8000_0000_0000, 0, any, |_, _, _| {}),
+            None
+        );
+        // Last lower-half byte, zero length: still allowed.
+        assert_eq!(
+            for_each_chunk(0x0000_7FFF_FFFF_FFFF, 0, any, |_, _, _| {}),
+            Some(())
+        );
     }
 
     #[test]

@@ -1,6 +1,11 @@
 # Progress Log
 Newest entry first. Each entry: Done / In progress / Next / Blockers.
 
+## 2026-12-06 - AUDIT-4 follow-up: for_each_chunk start check restored and pinned (claude, branch c42/nova-uaccess)
+- Done: the lead's review (verify-r43-a, WEAK) asked for a test that fails when the `va >= USER_TOP` start check in `uaccess::for_each_chunk` is removed. Without the check, a zero-length copy at `USER_TOP` returns success. The check is back, and the new test `zero_length_at_or_past_user_top_refused` pins it. Host tests: 13 passed. Plant P5b (check removed) fails that test (`wasm trap: unreachable`, exit 134). Restored. Transcript appended to `docs/logs/uaccess-plants-2026-12-05.log`.
+- Next (exact): lead re-review of `c42/nova-uaccess`; the CI step "uaccess host tests" has still never run.
+- Blockers: none.
+
 ## 2026-12-05 - AUDIT-4: copy_from_user / copy_to_user check U/S and R/W, copy per page (claude, branch c42/nova-uaccess)
 - Done: both helpers now go through `paging::translate_user`, which refuses upper-half addresses and any page not present, not user-accessible or (for writes) not writable at every paging level, then copy one page-bounded chunk at a time. Logic is in new `kernel/src/uaccess.rs` (`core` only) with 12 host tests on fake page tables written from SDM bit values. The old `copy_to_user` could write a read-only user page, such as the code page, because `paging::translate` ignores R/W. No other helper in `proc.rs` dereferences a user pointer.
 - Evidence: `docs/logs/uaccess-plants-2026-12-05.log`. Host tests 12 passed. Of 9 planted faults in `uaccess.rs`, 8 were caught. The survivor, P5, was a redundant start check in `for_each_chunk`, so the check was deleted. One kernel plant (K1, `copy_to_user` writes one byte late) turned `k6-0: bytes read from ring 3` red in the QEMU selftest, and the restored build is green. `scripts/check.sh` fails only stage 1 (trust DRIFT on 3 vendored `.c`/`.h` files that `core.autocrlf=true` checks out with CRLF, not touched here); stages 7, 9 and 15 SKIP (no sgdisk, fsck.fat, mdir).

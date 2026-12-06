@@ -246,3 +246,35 @@ K6_FILE_PROBE reader_exit=Exited(42)
   ok    k6-0: bytes read from ring 3 match host mcopy output and sha256 hash
 K6_FILE_PROBE read_bytes="plain 8.3 upper\n" hash_match=true
   ok    k6-0: file descriptor closed cleanly in process table
+
+=== 2026-12-06 lead fix (verify-r43-a WEAK): restore for_each_chunk start check, pin it with zero_length_at_or_past_user_top_refused
+$ rustc --edition 2021 --target wasm32-wasip1 --test kernel/src/uaccess.rs -o build/uaccess-test.wasm && node tools/wasi-run.mjs build/uaccess-test.wasm --test-threads=1
+
+running 13 tests
+test tests::copy_crosses_page_boundary_in_chunks ... ok
+test tests::crossing_into_supervisor_page_refused ... ok
+test tests::huge_2m_user_leaf ... ok
+test tests::kernel_address_refused ... ok
+test tests::kernel_address_refused_by_each_layer_alone ... ok
+test tests::leaf_without_us_refused ... ok
+test tests::not_present_refused ... ok
+test tests::upper_level_read_only_refuses_write ... ok
+test tests::upper_level_without_us_refused ... ok
+test tests::user_rw_page_translates ... ok
+test tests::write_to_read_only_refused ... ok
+test tests::zero_length_at_or_past_user_top_refused ... ok
+test tests::zero_length_copy_ok ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+exit=0
+
+=== PLANT P5b drop upper-half start check in for_each_chunk (again)
+-    if va >= USER_TOP {
+-        return None;
+-    }
+test tests::user_rw_page_translates ... ok
+test tests::write_to_read_only_refused ... ok
+test tests::zero_length_at_or_past_user_top_refused ... wasm trap: unreachable
+exit=134
+restored: uaccess.rs identical to pre-plant copy
