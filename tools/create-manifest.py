@@ -46,10 +46,11 @@ def main(argv: list[str] | None = None) -> int:
     caps: dict[str, list[str]] = {}
     for spec in args.capabilities:
         pid, sep, rest = spec.partition(":")
-        if not sep or not rest:
+        parsed_caps = [c for c in rest.split(",") if c]
+        if not sep or not rest or not parsed_caps:
             print(f"create-manifest: bad --capabilities {spec!r}", file=sys.stderr)
             return 2
-        caps.setdefault(pid, []).extend(c for c in rest.split(",") if c)
+        caps.setdefault(pid, []).extend(parsed_caps)
 
     packages = []
     for spec in args.package:
@@ -76,16 +77,31 @@ def main(argv: list[str] | None = None) -> int:
         print(f"create-manifest: {args.output} exists; refusing to overwrite", file=sys.stderr)
         return 2
 
-    # Build bootchain section if Limine fields are present
+    # Build bootchain section if any bootchain fields are present
     bootchain = None
-    if args.limine_version or args.limine_hash or args.limine_size:
-        if not (args.limine_version and args.limine_hash and args.limine_size):
+    has_limine = (
+        args.limine_version is not None
+        or args.limine_hash is not None
+        or args.limine_size is not None
+    )
+    has_kernel = (
+        args.kernel_id is not None
+        or args.kernel_version is not None
+        or args.kernel_hash is not None
+        or args.kernel_size is not None
+    )
+    if has_limine or has_kernel:
+        if not (args.limine_version and args.limine_hash and args.limine_size is not None):
             print("create-manifest: all of --limine-version, --limine-hash, --limine-size required",
                   file=sys.stderr)
             return 2
-        if not (args.kernel_id and args.kernel_version and args.kernel_hash and args.kernel_size):
+        if not (args.kernel_id and args.kernel_version and args.kernel_hash and args.kernel_size is not None):
             print("create-manifest: bootchain requires all of --kernel-id, --kernel-version, "
                   "--kernel-hash, --kernel-size", file=sys.stderr)
+            return 2
+        if args.limine_size <= 0 or args.kernel_size <= 0:
+            print("create-manifest: --limine-size and --kernel-size must be positive integers",
+                  file=sys.stderr)
             return 2
         # Validate hash format
         if len(args.limine_hash) != 64 or not all(c in "0123456789abcdef" for c in args.limine_hash):
