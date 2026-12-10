@@ -1,5 +1,21 @@
 # Progress Log
 Newest entry first. Each entry: Done / In progress / Next / Blockers.
+## 2026-11-17 14:35 IST - H15-NOVA: mathd state checked; cargo test blocked by missing linker (claude, lane H15-NOVA)
+- Done: `cargo check --all-targets` passes in `mathd/` at origin/main c4aa293 (log `docs/logs/h15-nova-b1-cargo-2026-11-17.log`, commit 8b251cb). B3/B6 fixtures are present and tracked: `mathd/fixtures/eval.json` (2280 cases; test needs at least 2000), `verifier.json` (323), `diff.json` (764), `mathd/corpus/`. B7 fixes (01450cc), B8 fixes (874364a) and V8 (f2ecba9) are on main.
+- Blocked: `cargo test` cannot link on this PC. `link.exe` is missing (no MSVC Build Tools, no Windows SDK). Not installed (lane rule). Newest committed mathd CI log with test results: `docs/logs/a1-mathd-red-green-42390240969.log` (2026-11-07): no failed line. That run is not for c4aa293.
+- Stale: plan.md section 8, B1-B8 line, still says "does not compile" and "B3/B6 fixtures absent". Not edited here (lead document). Lead to update.
+- Next (exact): run `cargo test` in `mathd/` on a machine with the MSVC linker, or read the next mathd CI run on main.
+- Blockers (owner): install Visual Studio Build Tools, or accept CI logs as the test source.
+
+
+## 2026-11-17 22:10 IST - H15-NOVA wave 2: Python tool unit tests, partial (claude Haiku lane)
+- Done: stdlib unittest suites in `tests/tools/` for 9 tools: verify-tone (c2d0e79), check-citations (e35a9e8), monitor-type and gen-font (81d6570), verify-elf64 (47b46f7), gen-elf64-fixture (068f29d), atomic-pointer-swap (624accc), status-audit (60f3983), gen-cap-manifest (d6d1cbc). Each was mutation-checked in scratch copies; planted faults killed except where noted in the commit message (equivalent or redundant branches).
+- Found, not fixed (outside lane): atomic-pointer-swap read path always raises (unpack 52 bytes on 64-byte buffer); status-audit wildcard refs never resolve; atomic-pointer-swap prints non-ASCII and fails on cp1252 consoles; verify-elf64 docstring says the staged region is hashed at its placement, code hashes segment bytes only; gen-test-key imports `cryptography` (AGENTS rule 12 says stdlib only). Defect tests are `expectedFailure` and must be unmarked when fixed.
+- Done: W1 truth table `docs/logs/w1-truth-2026-11-17.md` (b150660): 15 supported, 5 partial, 4 unsure, no box unticked.
+- Done: kernel cargo check evidence `docs/logs/w3-rustcheck-2026-11-17.log` (11bb553). `cargo check` passes; `--all-targets` fails on the bare-metal bin test harness (E0463). A scratch copy with `test = false` passes. Not committed to `kernel/Cargo.toml` (kernel track).
+- Not done (11 of 20 tool entries): demo-w2-detection (needs built image and limine binary), drive-shell (QEMU), oracle-disk (sgdisk/fsck.fat/mdir), verify-disk (644 lines), gen-fat32-corpus, fuzz-disk, fuzz-fat32, fuzz-package, mutate-mathd (cargo), novacore-evidence (runs suites); gen-test-key blocked by the stdlib rule.
+- Next (exact): continue `tests/tools/` with verify-disk (pure GPT/FAT checks), gen-fat32-corpus helpers, fuzz-disk classify(), mutate-mathd extract_failure_summary(); then decide on the rest. Lead decides: fix the three tool defects, the `cryptography` dependency in gen-test-key, and whether `check.sh` should run `tests/tools/`.
+- Blockers (owner): commit author on this machine is the owner's name and noreply email (matches main history, see entry 2026-11-08 on the commit email).
 
 ## 2026-12-10 13:00 IST - Restart for the 2026-12-16 deadline (claude)
 - Done: `check` on `main` was red since 1e58639 (and on every branch since about 2026-11-17) on `test_rollback_chain_and_refusals`. The cause was a stale buffered handle in the test, reproduced locally with a 128 KiB buffer and fixed in 2d57e66 (decision in `decisions.md`). The autorun task never ran from Task Scheduler because its copy lived in a virtualized AppData. It now lives in `Documents/nova-autorun-state`, falls back to `OPENROUTER_API_KEY` for its own process, and a run started at 12:41. `docs/deadline-2026-12-16.md` holds goals G1 to G6 and the pending-branch list. GitHub issue #15 is pinned as the shared status board.
