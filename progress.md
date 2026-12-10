@@ -1,6 +1,13 @@
 # Progress Log
 Newest entry first. Each entry: Done / In progress / Next / Blockers.
 
+## 2026-12-10 - int/audits: audit fixes 1, 2, 5, 6, 7 merged (G2 group 2) (claude-haiku-audits)
+- Done: branch int/audits from origin/main (0a8b185) merged with --no-ff: AG-NOVA/audit-1 (d485ec3, PR #13), audit-2 (d0058ed, PR #14), audit-5 (6dc0156), audit-6 (c7c2240), audit-7 (26c0531). Conflicts only in scripts/check.sh (test-list lines added by each branch); both sides kept, nothing dropped. Shared docs untouched.
+- Tests on Windows host (Python 3.13.15): python -m unittest discover -s tests -p "test_*.py" -> Ran 145 tests, OK. tools/check-citations.py exits 1 with 21 missing paths (main's own version exits 1 with 18); the extra 3 are tests/ comments citing tests/font_ref_test.py, test_capabilities.py, test_prompts.py, test_shellgui.py, test_verify_tone.py, which do not exist (audit-2 now scans tests/).
+- In progress: PR int/audits -> main, CI run watch.
+- Next: fix or ticket the dangling tests/ citations (AGENTS rule 4); decide whether check-citations is a CI gate.
+- Blockers: none for the merge itself.
+
 ## 2026-11-08 17:40 IST - Hourly autorun lane installed (claude)
 - Done: `tools/autorun/nova-autorun.ps1` is installed as Windows task `NOVA autorun`. It runs every hour from midnight with no end date, and at logon, and catches up after sleep (StartWhenAvailable). It runs Claude Code headless on `nvidia/nemotron-3-ultra-550b-a55b:free` through OpenRouter, in its own clone `Documents/nova-autorun`, on `docs/autorun-queue.md`. The script, not the agent, decides each push. Commits in the clone and, from now on, in the shared tree use the GitHub noreply address `<owner-email>`, so they count on the profile graph.
 - Test runs: run 1 failed on an inherited Claude login (fixed). Run 2: the agent made AR.1 and AR.2 in 35 turns and wrote "Test passes". The runner found 0 tests and held the push. Run 3: the agent started AR.3, then hit `429 ... free-models-per-day`. The runner pushed run 2's commits (316a267, 529ab2f) because its test gate ran the uncommitted AR.3 test, which passed. The gate is fixed: it now tests a worktree at HEAD, and each test file must run at least one test. `test_team_times.py` on `main` is still a bare function that runs 0 tests, and the log lines saying AR.1 and AR.2 are DONE are false. The lead wrote that into the next prompt (`last-hold.txt`).
