@@ -336,10 +336,15 @@ class TestInstallAndRollback(C3Base):
         self.assertEqual(nt.read_state(state), 2)
         ns = argparse.Namespace(image=p)
         self.assertEqual(ai.cmd_rollback(ns), 0)  # slot B -> slot A
+        # Open a fresh handle after every rollback: cmd_rollback writes through
+        # its own handle, and a handle opened earlier can serve stale bytes from
+        # its read buffer (seen with 128 KiB buffers, decisions.md 2026-12-10).
         img = self.img(p)
         cfg = self.active_config(img)
+        img.close()
         self.assertEqual((cfg["sequence"], cfg["kernel_file"]), (1, b"/NUCLEUS.A"))
         self.assertEqual(ai.cmd_rollback(ns), 0)  # slot A -> factory
+        img = self.img(p)
         cfg = self.active_config(img)
         self.assertEqual((cfg["sequence"], cfg["kernel_file"]), (0, b"/NUCLEUS"))
         self.assertEqual(cfg["data"], self.factory_conf)
