@@ -81,6 +81,7 @@ echo "=== check 4/15: host tests"
 "${PYCMD[@]}" "$ROOT/tests/test_check_citations.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_esp_corpus_and_fuzz.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_demo_and_drive_shell.py" || FAILED=1
+"${PYCMD[@]}" "$ROOT/tests/test_create_manifest_and_evidence.py" || FAILED=1
 PYTHONPATH="$ROOT/novacore/src" "${PYCMD[@]}" -m unittest discover -s "$ROOT/novacore/tests" -v || FAILED=1
 
 echo
