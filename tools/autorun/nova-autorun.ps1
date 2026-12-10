@@ -10,9 +10,9 @@ docs/autorun-queue.md and commits. This runner then checks the commits and pushe
 Install once:   powershell -ExecutionPolicy Bypass -File tools\autorun\nova-autorun.ps1 -Install
 Remove:         powershell -ExecutionPolicy Bypass -File tools\autorun\nova-autorun.ps1 -Uninstall
 Run once now:   Start-ScheduledTask -TaskName 'NOVA autorun'
-Local log:      %LOCALAPPDATA%\nova-autorun\<date>.log
+Local log:      Documents\nova-autorun-state\<date>.log
 
--Install copies this file to %LOCALAPPDATA%\nova-autorun and the task runs that
+-Install copies this file to Documents\nova-autorun-state and the task runs that
 copy. A later commit to the repo cannot change what runs every hour until the
 owner installs again.
 #>
@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Continue'
 $TaskName   = 'NOVA autorun'
 $RepoUrl    = 'https://github.com/surypratapsingh/surya-OS-local-ai.git'
 $Clone      = Join-Path $env:USERPROFILE 'Documents\nova-autorun'
-$Base       = Join-Path $env:LOCALAPPDATA 'nova-autorun'
+$Base       = Join-Path $env:USERPROFILE 'Documents\nova-autorun-state'   # not AppData: packaged apps virtualize AppData writes
 $Model      = 'nvidia/nemotron-3-ultra-550b-a55b:free'
 $MaxRuns    = 8     # agent runs per day
 $RunMinutes = 45    # the agent is killed after this
@@ -30,7 +30,11 @@ $MaxCommits = 5     # more than this in one run is held for the lead
 # Commit identity comes from the environment, so no personal data lives in this public file.
 $Author     = if ($env:NOVA_AUTORUN_NAME) { $env:NOVA_AUTORUN_NAME } else { 'NOVA autorun' }
 # GitHub's noreply address for the owner's account: commits with it count on the profile graph.
-$Email      = if ($env:NOVA_AUTORUN_EMAIL) { $env:NOVA_AUTORUN_EMAIL } else { (git config --global user.email) }
+# Without NOVA_AUTORUN_EMAIL, derive the noreply address from the signed-in gh account.
+$Email      = if ($env:NOVA_AUTORUN_EMAIL) { $env:NOVA_AUTORUN_EMAIL } else {
+    $u = & gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"' 2>$null
+    if ($u) { $u } else { (git config --global user.email) }
+}
 # The only paths this lane may commit. A commit touching anything else is not pushed.
 $Allowed    = '^(tools/truth/[A-Za-z0-9_-]+\.py|docs/logs/autorun-[A-Za-z0-9_.-]+|docs/autorun-log\.md)$'
 
@@ -73,7 +77,19 @@ if ($Uninstall) {
 $today = @(Get-Content $Log -ErrorAction SilentlyContinue)
 if (@($today | Where-Object { $_ -match ' RATE LIMITED' }).Count) { Say 'SKIP: rate limited earlier today'; exit 0 }
 if (@($today | Where-Object { $_ -match ' RUN START' }).Count -ge $MaxRuns) { Say "SKIP: $MaxRuns runs already today"; exit 0 }
-if (-not [Environment]::GetEnvironmentVariable('ANTHROPIC_BASE_URL', 'User')) { Say 'STOP: ANTHROPIC_BASE_URL is not set for this user'; exit 1 }
+# Model routing for the agent process only; the owner's environment is never changed.
+# Use the user's ANTHROPIC_* settings if present, else route through OpenRouter with OPENROUTER_API_KEY.
+$Route = @{}
+if ([Environment]::GetEnvironmentVariable('ANTHROPIC_BASE_URL', 'User')) {
+    foreach ($v in 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL') {
+        $val = [Environment]::GetEnvironmentVariable($v, 'User')
+        if ($val) { $Route[$v] = $val }
+    }
+} elseif ([Environment]::GetEnvironmentVariable('OPENROUTER_API_KEY', 'User')) {
+    $Route['ANTHROPIC_BASE_URL'] = 'https://openrouter.ai/api'
+    $Route['ANTHROPIC_AUTH_TOKEN'] = [Environment]::GetEnvironmentVariable('OPENROUTER_API_KEY', 'User')
+    foreach ($v in 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL') { $Route[$v] = $Model }
+} else { Say 'STOP: neither ANTHROPIC_BASE_URL nor OPENROUTER_API_KEY is set for this user'; exit 1 }
 $claude = (Get-Command claude -ErrorAction SilentlyContinue).Source
 if (-not $claude) { Say 'STOP: claude is not on PATH'; exit 1 }
 
@@ -116,11 +132,8 @@ $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 # Use the owner's OpenRouter settings from the user environment, never a Claude login
 # inherited from whatever process started this script.
-foreach ($v in 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL') {
-    $val = [Environment]::GetEnvironmentVariable($v, 'User')
-    if ($val) { $psi.EnvironmentVariables[$v] = $val }
-}
 foreach ($v in 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT') { $psi.EnvironmentVariables.Remove($v) }
+foreach ($k in $Route.Keys) { $psi.EnvironmentVariables[$k] = $Route[$k] }
 $p =[System.Diagnostics.Process]::Start($psi)
 $p.StandardInput.Write($prompt)
 $p.StandardInput.Close()
