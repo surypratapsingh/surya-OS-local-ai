@@ -393,6 +393,18 @@ pub fn translate(va: u64) -> Option<u64> {
     out
 }
 
+/// Like `translate`, but for kernel access on behalf of user code: `None`
+/// unless `va` is present and user-accessible (and writable, for `write`) at
+/// every paging level. Rules: `uaccess::walk` (SDM Vol. 3 §4.6.1).
+pub fn translate_user(va: u64, write: bool) -> Option<u64> {
+    let hhdm = crate::limine::hhdm_offset()?;
+    lock();
+    let out =
+        unsafe { crate::uaccess::walk(&mut |pa| pmm::read_va(hhdm + pa), root_phys(), va, write) };
+    unlock();
+    out
+}
+
 fn canonical(va: u64) -> bool {
     let hi = (va >> 47) & 0x1_FFFF;
     hi == 0 || hi == 0x1_FFFF
