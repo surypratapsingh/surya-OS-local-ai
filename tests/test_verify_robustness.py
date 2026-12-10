@@ -176,6 +176,14 @@ class TestManifestVerifierRobustness(unittest.TestCase):
         self.assertNotIn("RecursionError", err)
         self.assertTrue("manifest rejected:" in err or "REJECTED" in out)
 
+    def test_depth_cap_independent_of_interpreter(self):
+        """100 levels is far below any Python recursion limit, so only the
+        MAX_JSON_DEPTH check can reject it. Brackets inside a string do not count."""
+        rc, out, err = self.run_manifest_verifier(b"[" * 100 + b"]" * 100)
+        self.assertEqual(rc, 1, f"stdout: {out} stderr: {err}")
+        self.assertIn("manifest rejected:", err)
+        self.assertEqual(nt.parse_json('{"a": "' + "[" * 100 + '"}'), {"a": "[" * 100})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -221,8 +221,40 @@ def _no_constant(text):
     raise ManifestError(f"{text} is not allowed in a manifest")
 
 
+MAX_JSON_DEPTH = 64  # the signed manifest in tests/fixtures/ed25519-openssl.json nests 4 deep
+
+
+def _json_depth(text: str) -> int:
+    """Deepest [ / { nesting outside strings (RFC 8259 section 7 string syntax)."""
+    depth = deepest = 0
+    in_str = esc = False
+    for c in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif c in "]}":
+            depth -= 1
+    return deepest
+
+
 def parse_json(text: str):
-    """Strict JSON: duplicate keys, floats, NaN and Infinity are errors."""
+    """Strict JSON: duplicate keys, floats, NaN and Infinity are errors.
+
+    Nesting deeper than MAX_JSON_DEPTH raises RecursionError before parsing, so
+    the outcome does not depend on the interpreter: Python 3.13's json raises
+    RecursionError near 1,000 levels, while 3.14 parses 20,000 levels.
+    """
+    if _json_depth(text) > MAX_JSON_DEPTH:
+        raise RecursionError(f"JSON nesting deeper than {MAX_JSON_DEPTH} levels")
     try:
         return json.loads(text, object_pairs_hook=_no_duplicate_keys,
                           parse_float=_no_float, parse_constant=_no_constant)
