@@ -1,6 +1,16 @@
 # Progress Log
 Newest entry first. Each entry: Done / In progress / Next / Blockers.
 
+## 2026-12-10 13:20 IST - Handoff: Claude usage limit reached mid-integration (claude)
+- Done: see the 13:00 entry. Issue #15 is pinned as the status board.
+- In progress when the limit hit: five Haiku builders on branches `int/k6-chain`, `int/audits`, `int/novacore-tests`, `int/lanes` and `int/n-series`. Any of them may be pushed, half pushed, or missing, and their PRs may or may not exist. The `check` run on `main` for 2d57e66 was not finished.
+- Next model, in this order:
+  1. Run `gh run list --branch main --limit 3`. If `check` is still red on `test_rollback_chain_and_refusals`, read `decisions.md` 2026-12-10 before changing anything.
+  2. Run `gh pr list` and `git branch -r | grep int/`. For each integration branch: if the PR exists with green CI, review it (read one test closely, plant one fault), then merge. If the branch is half done, redo its group from `docs/deadline-2026-12-16.md` on a fresh branch. Never force-push.
+  3. After each merge, close the source PRs it covers (#10, #11, #13, #14) with a link, and post status on issue #15.
+  4. Check `Documents/nova-autorun-state/<date>.log` for the 12:41 autorun run's result.
+- Blockers: same as the 13:00 entry.
+
 ## 2026-12-10 13:00 IST - Restart for the 2026-12-16 deadline (claude)
 - Done: `check` on `main` was red since 1e58639 (and on every branch since about 2026-11-17) on `test_rollback_chain_and_refusals`. The cause was a stale buffered handle in the test, reproduced locally with a 128 KiB buffer and fixed in 2d57e66 (decision in `decisions.md`). The autorun task never ran from Task Scheduler because its copy lived in a virtualized AppData. It now lives in `Documents/nova-autorun-state`, falls back to `OPENROUTER_API_KEY` for its own process, and a run started at 12:41. `docs/deadline-2026-12-16.md` holds goals G1 to G6 and the pending-branch list. GitHub issue #15 is pinned as the shared status board.
 - In progress: five Haiku builders, each opening one integration PR: `int/k6-chain`, `int/audits`, `int/novacore-tests`, `int/lanes`, `int/n-series`.
