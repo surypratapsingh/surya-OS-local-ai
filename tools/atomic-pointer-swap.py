@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 
 POINTER_MAGIC = 0x4e4f5641  # "NOVA"
 POINTER_SIZE = 64
-CRC_OFFSET = 56  # Offset of CRC field within pointer block
+CRC_OFFSET = 48  # Offset of CRC field within pointer block (immediately after 48-byte header)
 
 
 def crc32(data: bytes) -> int:
@@ -53,7 +53,7 @@ def struct_unpack_pointer(data: bytes):
     """Unpack pointer block fields."""
     magic, active_slot, _, sequence, timestamp, manifest_bytes, crc = struct.unpack(
         '<I B 3s I I 32s I',
-        data[:60] + data[60:64]
+        data[:52]
     )
     manifest_path = manifest_bytes.rstrip(b'\x00').decode('ascii', errors='ignore')
     return {
@@ -119,7 +119,7 @@ def atomic_pointer_swap(
     if new_sequence <= 0:
         raise ValueError(f"Invalid sequence: {new_sequence} (must be > 0)")
 
-    print(f"Atomic pointer swap: Slot {current_slot} → Slot {new_slot}")
+    print(f"Atomic pointer swap: Slot {current_slot} -> Slot {new_slot}")
     print(f"  Sequence: {new_sequence}")
     print(f"  Manifest: {new_manifest}")
     print()
@@ -143,7 +143,7 @@ def atomic_pointer_swap(
         print("ERROR: Current pointer block is corrupted (CRC mismatch)")
         print("Cannot proceed with swap")
         sys.exit(1)
-    print("  ✓ CRC valid")
+    print("  [OK] CRC valid")
     print()
 
     # Check sequence number (no rollback)
@@ -151,7 +151,7 @@ def atomic_pointer_swap(
     if new_sequence <= current_pb['sequence']:
         print(f"ERROR: Sequence would rollback: {new_sequence} <= {current_pb['sequence']}")
         sys.exit(1)
-    print(f"  ✓ Sequence increases: {current_pb['sequence']} → {new_sequence}")
+    print(f"  [OK] Sequence increases: {current_pb['sequence']} -> {new_sequence}")
     print()
 
     # Prepare new pointer block
@@ -170,16 +170,18 @@ def atomic_pointer_swap(
     print(f"  New CRC: 0x{new_crc:08x}")
     print()
 
-    # Atomic write: update CRC field only
+    # Write updated 64-byte pointer block (fields at 0..48, CRC at CRC_OFFSET)
     print("Performing atomic write...")
-    print("  Writing CRC field (single-word operation)...")
+    print("  Writing pointer block and CRC...")
+
+    block = bytearray(POINTER_SIZE)
+    block[:len(new_pb_data)] = new_pb_data
+    block[CRC_OFFSET:CRC_OFFSET + 4] = struct.pack('<I', new_crc)
 
     try:
         with open(pointer_path, 'r+b') as f:
-            # Seek to CRC field offset
-            f.seek(CRC_OFFSET)
-            # Write new CRC (4 bytes, little-endian)
-            f.write(struct.pack('<I', new_crc))
+            f.seek(0)
+            f.write(bytes(block))
             f.flush()
             # Explicit sync for safety (filesystem dependent)
             try:
@@ -191,7 +193,7 @@ def atomic_pointer_swap(
         print(f"ERROR: Failed to write CRC: {e}")
         sys.exit(1)
 
-    print("  ✓ CRC written")
+    print("  [OK] CRC written")
     print()
 
     # Verify the write
@@ -214,9 +216,9 @@ def atomic_pointer_swap(
         print("ERROR: Pointer block is corrupted after swap (CRC mismatch)")
         sys.exit(1)
 
-    print("  ✓ Pointer block valid after swap")
-    print(f"  ✓ Active slot: {swapped_pb['active_slot']}")
-    print(f"  ✓ Sequence: {swapped_pb['sequence']}")
+    print("  [OK] Pointer block valid after swap")
+    print(f"  [OK] Active slot: {swapped_pb['active_slot']}")
+    print(f"  [OK] Sequence: {swapped_pb['sequence']}")
     print()
 
     print("=== ATOMIC SWAP SUCCESSFUL ===")
