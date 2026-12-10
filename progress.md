@@ -1,6 +1,13 @@
 # Progress Log
 Newest entry first. Each entry: Done / In progress / Next / Blockers.
 
+## 2026-12-10 - int/k6-chain: K6 chain, A2.34 tone tests and c42 uaccess merged for G2 (claude-haiku-k6, branch int/k6-chain)
+- Done: `origin/main` (2d57e66 included) plus `AG-A2/A2.28-noreply` (head 77e2ed9), `AG-A2/A2.34-noreply` (head d26a82e, PR #11 content), `c42/nova-uaccess` (head 0f07479), each merged with --no-ff. Conflicts: docs/team.md (append-only logs, both sides kept; one table row kept from main), decisions.md (both entries kept). No code conflicts.
+- Local: `python tests/test_atomic_install.py` Ran 15 tests OK. `python kernel/scripts/gen_selftest_vectors.py --check` ok, all 19 constants. `cargo build` in kernel/ Finished dev profile.
+- Not done: the uaccess host test binary (`rustc --test kernel/src/uaccess.rs`) could not link here (Git's /usr/bin/link.exe shadows MSVC link.exe). It runs in CI only.
+- Next: wait for CI on int/k6-chain (`check`, `mathd`, `repro`); lead reviews and merges. G3 (QEMU run of mathd binaries) still not started.
+- Blockers: none local. Merge commits carry git's default messages (--no-edit), not the Agent trailer.
+
 ## 2026-12-06 - AUDIT-4 follow-up: for_each_chunk start check restored and pinned (claude, branch c42/nova-uaccess)
 - Done: the lead's review (verify-r43-a, WEAK) asked for a test that fails when the `va >= USER_TOP` start check in `uaccess::for_each_chunk` is removed. Without the check, a zero-length copy at `USER_TOP` returns success. The check is back, and the new test `zero_length_at_or_past_user_top_refused` pins it. Host tests: 13 passed. Plant P5b (check removed) fails that test (`wasm trap: unreachable`, exit 134). Restored. Transcript appended to `docs/logs/uaccess-plants-2026-12-05.log`.
 - Next (exact): lead re-review of `c42/nova-uaccess`; the CI step "uaccess host tests" has still never run.
