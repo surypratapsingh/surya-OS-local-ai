@@ -1,0 +1,42 @@
+# G1: main check red on test_deep_arrays_rejection (CI run 48494938618, e2704e7)
+# Cause: CPython 3.14 parses 20,000 nested arrays without RecursionError, so
+# verify-manifest.py never reached its 'manifest rejected:' branch. Fix: explicit
+# MAX_NESTING=32 check in tools/nova_trust.py, independent of interpreter version.
+
+$ git stash; python3.14 -m unittest tests.test_verify_robustness   # before the fix
+FAIL: test_deep_arrays_rejection (tests.test_verify_robustness.TestManifestVerifierRobustness.test_deep_arrays_rejection)
+AssertionError: 'manifest rejected:' not found in ''
+Ran 9 tests in 0.912s
+FAILED (failures=1)
+
+$ python3.11 -m unittest tests.test_verify_robustness tests.test_trust tests.test_recovery   # after (Python 3.11.18)
+Ran 55 tests in 8.520s
+OK
+
+$ python3.12 -m unittest tests.test_verify_robustness tests.test_trust tests.test_recovery   # after (Python 3.12.3)
+Ran 55 tests in 9.403s
+OK
+
+$ python3.13 -m unittest tests.test_verify_robustness tests.test_trust tests.test_recovery   # after (Python 3.13.18)
+Ran 55 tests in 9.240s
+OK
+
+$ python3.14 -m unittest tests.test_verify_robustness tests.test_trust tests.test_recovery   # after (Python 3.14.6)
+Ran 55 tests in 9.165s
+OK
+
+$ python3.14 tools/fuzz-package.py | tail -3
+fuzz-package: crashes: 0
+fuzz-package: false passes: 0
+fuzz-package: PASS
+
+# Plant: MAX_NESTING raised to 100000 (limit made decorative), suite re-run on 3.14
+$ python3.14 -m unittest tests.test_verify_robustness
+FAIL: test_deep_arrays_rejection (tests.test_verify_robustness.TestManifestVerifierRobustness.test_deep_arrays_rejection)
+Ran 9 tests in 0.955s
+FAILED (failures=1)
+
+# Boundary: brackets inside strings are not counted; depth 32 accepted, 33 rejected
+string holding 33 '[' and an escaped quote accepted: True
+depth 32 accepted: True
+depth 33 rejected: JSON nested deeper than 32 levels

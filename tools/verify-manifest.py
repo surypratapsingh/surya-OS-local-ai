@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         manifest = nt.parse_json(manifest_text)
-    except RecursionError as e:
+    except (RecursionError, nt.ManifestNestingError) as e:
         print(f"verify-manifest: manifest rejected: {e}", file=sys.stderr)
         return 1
     except ValueError as e:
