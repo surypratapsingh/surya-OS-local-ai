@@ -19,6 +19,29 @@ Newest entry first. Each entry: Done / In progress / Next / Blockers.
 - Not done: the new `check.yml` step "uaccess host tests" has not run in CI. On this host the tests run as wasm32-wasip1 under `node tools/wasi-run.mjs`, because there is no MSVC linker. No ring 3 test passes a kernel pointer or a read-only buffer to a syscall.
 - Next (exact): lead review and plant on `c42/nova-uaccess`. If accepted, push it through the gated script and check that CI runs the "uaccess host tests" step natively. A later ring 3 probe could call `sys_read` into the code page and expect `ERR_INVAL`.
 - Blockers: none.
+## 2026-11-17 14:35 IST - H15-NOVA: mathd state checked; cargo test blocked by missing linker (claude, lane H15-NOVA)
+- Done: `cargo check --all-targets` passes in `mathd/` at origin/main c4aa293 (log `docs/logs/h15-nova-b1-cargo-2026-11-17.log`, commit 8b251cb). B3/B6 fixtures are present and tracked: `mathd/fixtures/eval.json` (2280 cases; test needs at least 2000), `verifier.json` (323), `diff.json` (764), `mathd/corpus/`. B7 fixes (01450cc), B8 fixes (874364a) and V8 (f2ecba9) are on main.
+- Blocked: `cargo test` cannot link on this PC. `link.exe` is missing (no MSVC Build Tools, no Windows SDK). Not installed (lane rule). Newest committed mathd CI log with test results: `docs/logs/a1-mathd-red-green-42390240969.log` (2026-11-07): no failed line. That run is not for c4aa293.
+- Stale: plan.md section 8, B1-B8 line, still says "does not compile" and "B3/B6 fixtures absent". Not edited here (lead document). Lead to update.
+- Next (exact): run `cargo test` in `mathd/` on a machine with the MSVC linker, or read the next mathd CI run on main.
+- Blockers (owner): install Visual Studio Build Tools, or accept CI logs as the test source.
+
+
+## 2026-11-17 22:10 IST - H15-NOVA wave 2: Python tool unit tests, partial (claude Haiku lane)
+- Done: stdlib unittest suites in `tests/tools/` for 9 tools: verify-tone (c2d0e79), check-citations (e35a9e8), monitor-type and gen-font (81d6570), verify-elf64 (47b46f7), gen-elf64-fixture (068f29d), atomic-pointer-swap (624accc), status-audit (60f3983), gen-cap-manifest (d6d1cbc). Each was mutation-checked in scratch copies; planted faults killed except where noted in the commit message (equivalent or redundant branches).
+- Found, not fixed (outside lane): atomic-pointer-swap read path always raises (unpack 52 bytes on 64-byte buffer); status-audit wildcard refs never resolve; atomic-pointer-swap prints non-ASCII and fails on cp1252 consoles; verify-elf64 docstring says the staged region is hashed at its placement, code hashes segment bytes only; gen-test-key imports `cryptography` (AGENTS rule 12 says stdlib only). Defect tests are `expectedFailure` and must be unmarked when fixed.
+- Done: W1 truth table `docs/logs/w1-truth-2026-11-17.md` (b150660): 15 supported, 5 partial, 4 unsure, no box unticked.
+- Done: kernel cargo check evidence `docs/logs/w3-rustcheck-2026-11-17.log` (11bb553). `cargo check` passes; `--all-targets` fails on the bare-metal bin test harness (E0463). A scratch copy with `test = false` passes. Not committed to `kernel/Cargo.toml` (kernel track).
+- Not done (11 of 20 tool entries): demo-w2-detection (needs built image and limine binary), drive-shell (QEMU), oracle-disk (sgdisk/fsck.fat/mdir), verify-disk (644 lines), gen-fat32-corpus, fuzz-disk, fuzz-fat32, fuzz-package, mutate-mathd (cargo), novacore-evidence (runs suites); gen-test-key blocked by the stdlib rule.
+- Next (exact): continue `tests/tools/` with verify-disk (pure GPT/FAT checks), gen-fat32-corpus helpers, fuzz-disk classify(), mutate-mathd extract_failure_summary(); then decide on the rest. Lead decides: fix the three tool defects, the `cryptography` dependency in gen-test-key, and whether `check.sh` should run `tests/tools/`.
+- Blockers (owner): commit author on this machine is the owner's name and noreply email (matches main history, see entry 2026-11-08 on the commit email).
+
+## 2026-12-10 - int/audits: audit fixes 1, 2, 5, 6, 7 merged (G2 group 2) (claude-haiku-audits)
+- Done: branch int/audits from origin/main (0a8b185) merged with --no-ff: AG-NOVA/audit-1 (d485ec3, PR #13), audit-2 (d0058ed, PR #14), audit-5 (6dc0156), audit-6 (c7c2240), audit-7 (26c0531). Conflicts only in scripts/check.sh (test-list lines added by each branch); both sides kept, nothing dropped. Shared docs untouched.
+- Tests on Windows host (Python 3.13.15): python -m unittest discover -s tests -p "test_*.py" -> Ran 145 tests, OK. tools/check-citations.py exits 1 with 21 missing paths (main's own version exits 1 with 18); the extra 3 are tests/ comments citing tests/font_ref_test.py, test_capabilities.py, test_prompts.py, test_shellgui.py, test_verify_tone.py, which do not exist (audit-2 now scans tests/).
+- In progress: PR int/audits -> main, CI run watch.
+- Next: fix or ticket the dangling tests/ citations (AGENTS rule 4); decide whether check-citations is a CI gate.
+- Blockers: none for the merge itself.
 ## 2026-12-10 13:20 IST - Handoff: Claude usage limit reached mid-integration (claude)
 - Done: see the 13:00 entry. Issue #15 is pinned as the status board.
 - In progress when the limit hit: five Haiku builders on branches `int/k6-chain`, `int/audits`, `int/novacore-tests`, `int/lanes` and `int/n-series`. Any of them may be pushed, half pushed, or missing, and their PRs may or may not exist. The `check` run on `main` for 2d57e66 was not finished.
