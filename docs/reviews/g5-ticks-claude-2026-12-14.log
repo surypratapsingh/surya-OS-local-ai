@@ -1,0 +1,67 @@
+G5 plan ticks: lead review
+Reviewer: claude (lead). Date: 2026-12-14 (IST). Subject: main at 84828ed.
+Rule: tick only where a committed log proves the item (docs/deadline-2026-12-16.md G5).
+Every command below was run on a Linux cloud machine on 84828ed; output pasted as printed.
+
+1. B5 verifier: TICK
+   Blocker since 2026-10-30 was V8 (false Verified for ln(x^2) = 2*ln(x)).
+   Committed proof: docs/reviews/v8-antigravity.log -> "VERDICT: PASS";
+   docs/logs/v8-land-ci-42250397597.log.
+   Re-check:
+     $ cargo +stable run -q --release --bin mathd-cli -- --identity "ln(x^2) = 2*ln(x)"
+     Verdict: Failed (Domain Mismatch)
+     Evidence:
+       counterexample:
+         x = -2.0421069420
+       undefined: rhs
+   Open, not blocking the tick: V4 (owner's decision).
+
+2. B7 Prove-it ledger: NO TICK
+   docs/reviews/b7-mutate-freebuff.log -> "VERDICT: not reviewed". The L1 to L4
+   fixes (docs/logs/b7-fix-l1-l4.log) have no passing review; L5 needs the owner.
+
+3. B8 card store: TICK (new sub-line; plan.md had no B8 line)
+   Committed proof: docs/reviews/b8-freebuff.log -> "VERDICT: PASS for bb3adf9".
+   bb3adf9 is an ancestor of 84828ed (git merge-base --is-ancestor: yes).
+   Re-check:
+     $ cargo +stable test --release --test card_store
+     running 9 tests
+     test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+4. C5 reproducible builds: TICK
+   Blocker was C5-xhost. Committed proof: docs/reviews/c5-xhost-freebuff.log ->
+   "VERDICT: PASS"; docs/logs/c5-repro-ci-42258528831.log.
+   Re-check, repro run 49102884522 on 84828ed, job "compare cross-host digests":
+     Linux Kernel ELF SHA-256:   2eb4827aa3a26c6209f35a47d8564b9dce22ddf64f34480822710ad9f3e46cd2
+     Windows Kernel ELF SHA-256: 2eb4827aa3a26c6209f35a47d8564b9dce22ddf64f34480822710ad9f3e46cd2
+     Linux nova.hdd SHA-256:     ee1576670c81dfb365f7f4ed8df7928aa467d188bccca7c1c18512271aed15be
+     Windows nova.hdd SHA-256:   ee1576670c81dfb365f7f4ed8df7928aa467d188bccca7c1c18512271aed15be
+     IDENTICAL: kernel ELF matches across Linux and Windows (2eb4827a...)
+     IDENTICAL: nova.hdd matches across Linux and Windows (ee157667...)
+   Independent third host (this cloud machine, Rust 1.98.1, bash scripts/build-disk.sh release):
+     $ sha256sum build/nova.hdd kernel/target/x86_64-unknown-none/release/nucleus
+     ee1576670c81dfb365f7f4ed8df7928aa467d188bccca7c1c18512271aed15be  build/nova.hdd
+     2eb4827aa3a26c6209f35a47d8564b9dce22ddf64f34480822710ad9f3e46cd2  kernel/target/x86_64-unknown-none/release/nucleus
+
+5. K4: NO TICK
+   Not a line of its own: it sits inside "K4-K7 kernel ladder", which needs K5 to K7.
+   Reviews: k4-freebuff.log gate fix PASS, k4-r3-fix-freebuff.log PASS,
+   k4t-freebuff.log FAIL (author's fix in docs/team.md; no committed re-review).
+
+6. K5: NO TICK
+   Same ladder line. k5a-freebuff.log FAIL, k5-oracle-freebuff.log FAIL,
+   k5c-freebuff.log FAIL, k5b-freebuff.log PASS. No passing re-review committed.
+
+7. W1 truth pass: TICK
+   Conditions in plan.md: R13 fix and R9 scripts integration pass review.
+   Committed proof: docs/reviews/r9-r13-freebuff.log -> "VERDICT: PASS";
+   docs/reviews/w1-fix-freebuff.log -> "VERDICT: PASS (all eight backed ...)".
+   Re-check:
+     $ grep -n "qemu-exit" scripts/build-disk.sh scripts/check.sh
+     scripts/build-disk.sh:22:    echo "build-disk: building selftest kernel (--features qemu-exit)"
+     scripts/check.sh:45:    echo "--- building production kernel (default features, no qemu-exit)"
+     scripts/check.sh:47:    echo "--- building selftest kernel (--features qemu-exit)"
+   check run 49102884539: PASS (SeaBIOS/selftest), PASS (OVMF/selftest)
+   (docs/logs/ci-49102884539-boot.log).
+
+Summary: ticked B5, B8, C5, W1. Not ticked: B7, K4, K5 (reasons above).
