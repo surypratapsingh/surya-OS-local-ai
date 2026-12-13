@@ -17,6 +17,12 @@ Newest entry first. Each entry: Done / In progress / Next / Blockers.
 - Next (exact): continue `tests/tools/` with verify-disk (pure GPT/FAT checks), gen-fat32-corpus helpers, fuzz-disk classify(), mutate-mathd extract_failure_summary(); then decide on the rest. Lead decides: fix the three tool defects, the `cryptography` dependency in gen-test-key, and whether `check.sh` should run `tests/tools/`.
 - Blockers (owner): commit author on this machine is the owner's name and noreply email (matches main history, see entry 2026-11-08 on the commit email).
 
+## 2026-12-10 - int/audits: audit fixes 1, 2, 5, 6, 7 merged (G2 group 2) (claude-haiku-audits)
+- Done: branch int/audits from origin/main (0a8b185) merged with --no-ff: AG-NOVA/audit-1 (d485ec3, PR #13), audit-2 (d0058ed, PR #14), audit-5 (6dc0156), audit-6 (c7c2240), audit-7 (26c0531). Conflicts only in scripts/check.sh (test-list lines added by each branch); both sides kept, nothing dropped. Shared docs untouched.
+- Tests on Windows host (Python 3.13.15): python -m unittest discover -s tests -p "test_*.py" -> Ran 145 tests, OK. tools/check-citations.py exits 1 with 21 missing paths (main's own version exits 1 with 18); the extra 3 are tests/ comments citing tests/font_ref_test.py, test_capabilities.py, test_prompts.py, test_shellgui.py, test_verify_tone.py, which do not exist (audit-2 now scans tests/).
+- In progress: PR int/audits -> main, CI run watch.
+- Next: fix or ticket the dangling tests/ citations (AGENTS rule 4); decide whether check-citations is a CI gate.
+- Blockers: none for the merge itself.
 ## 2026-12-10 13:20 IST - Handoff: Claude usage limit reached mid-integration (claude)
 - Done: see the 13:00 entry. Issue #15 is pinned as the status board.
 - In progress when the limit hit: five Haiku builders on branches `int/k6-chain`, `int/audits`, `int/novacore-tests`, `int/lanes` and `int/n-series`. Any of them may be pushed, half pushed, or missing, and their PRs may or may not exist. The `check` run on `main` for 2d57e66 was not finished.
