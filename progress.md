@@ -1,5 +1,24 @@
 # Progress Log
 Newest entry first. Each entry: Done / In progress / Next / Blockers.
+
+## 2026-12-10 - int/k6-chain: K6 chain, A2.34 tone tests and c42 uaccess merged for G2 (claude-haiku-k6, branch int/k6-chain)
+- Done: `origin/main` (2d57e66 included) plus `AG-A2/A2.28-noreply` (head 77e2ed9), `AG-A2/A2.34-noreply` (head d26a82e, PR #11 content), `c42/nova-uaccess` (head 0f07479), each merged with --no-ff. Conflicts: docs/team.md (append-only logs, both sides kept; one table row kept from main), decisions.md (both entries kept). No code conflicts.
+- Local: `python tests/test_atomic_install.py` Ran 15 tests OK. `python kernel/scripts/gen_selftest_vectors.py --check` ok, all 19 constants. `cargo build` in kernel/ Finished dev profile.
+- Not done: the uaccess host test binary (`rustc --test kernel/src/uaccess.rs`) could not link here (Git's /usr/bin/link.exe shadows MSVC link.exe). It runs in CI only.
+- Next: wait for CI on int/k6-chain (`check`, `mathd`, `repro`); lead reviews and merges. G3 (QEMU run of mathd binaries) still not started.
+- Blockers: none local. Merge commits carry git's default messages (--no-edit), not the Agent trailer.
+
+## 2026-12-06 - AUDIT-4 follow-up: for_each_chunk start check restored and pinned (claude, branch c42/nova-uaccess)
+- Done: the lead's review (verify-r43-a, WEAK) asked for a test that fails when the `va >= USER_TOP` start check in `uaccess::for_each_chunk` is removed. Without the check, a zero-length copy at `USER_TOP` returns success. The check is back, and the new test `zero_length_at_or_past_user_top_refused` pins it. Host tests: 13 passed. Plant P5b (check removed) fails that test (`wasm trap: unreachable`, exit 134). Restored. Transcript appended to `docs/logs/uaccess-plants-2026-12-05.log`.
+- Next (exact): lead re-review of `c42/nova-uaccess`; the CI step "uaccess host tests" has still never run.
+- Blockers: none.
+
+## 2026-12-05 - AUDIT-4: copy_from_user / copy_to_user check U/S and R/W, copy per page (claude, branch c42/nova-uaccess)
+- Done: both helpers now go through `paging::translate_user`, which refuses upper-half addresses and any page not present, not user-accessible or (for writes) not writable at every paging level, then copy one page-bounded chunk at a time. Logic is in new `kernel/src/uaccess.rs` (`core` only) with 12 host tests on fake page tables written from SDM bit values. The old `copy_to_user` could write a read-only user page, such as the code page, because `paging::translate` ignores R/W. No other helper in `proc.rs` dereferences a user pointer.
+- Evidence: `docs/logs/uaccess-plants-2026-12-05.log`. Host tests 12 passed. Of 9 planted faults in `uaccess.rs`, 8 were caught. The survivor, P5, was a redundant start check in `for_each_chunk`, so the check was deleted. One kernel plant (K1, `copy_to_user` writes one byte late) turned `k6-0: bytes read from ring 3` red in the QEMU selftest, and the restored build is green. `scripts/check.sh` fails only stage 1 (trust DRIFT on 3 vendored `.c`/`.h` files that `core.autocrlf=true` checks out with CRLF, not touched here); stages 7, 9 and 15 SKIP (no sgdisk, fsck.fat, mdir).
+- Not done: the new `check.yml` step "uaccess host tests" has not run in CI. On this host the tests run as wasm32-wasip1 under `node tools/wasi-run.mjs`, because there is no MSVC linker. No ring 3 test passes a kernel pointer or a read-only buffer to a syscall.
+- Next (exact): lead review and plant on `c42/nova-uaccess`. If accepted, push it through the gated script and check that CI runs the "uaccess host tests" step natively. A later ring 3 probe could call `sys_read` into the code page and expect `ERR_INVAL`.
+- Blockers: none.
 ## 2026-11-17 14:35 IST - H15-NOVA: mathd state checked; cargo test blocked by missing linker (claude, lane H15-NOVA)
 - Done: `cargo check --all-targets` passes in `mathd/` at origin/main c4aa293 (log `docs/logs/h15-nova-b1-cargo-2026-11-17.log`, commit 8b251cb). B3/B6 fixtures are present and tracked: `mathd/fixtures/eval.json` (2280 cases; test needs at least 2000), `verifier.json` (323), `diff.json` (764), `mathd/corpus/`. B7 fixes (01450cc), B8 fixes (874364a) and V8 (f2ecba9) are on main.
 - Blocked: `cargo test` cannot link on this PC. `link.exe` is missing (no MSVC Build Tools, no Windows SDK). Not installed (lane rule). Newest committed mathd CI log with test results: `docs/logs/a1-mathd-red-green-42390240969.log` (2026-11-07): no failed line. That run is not for c4aa293.

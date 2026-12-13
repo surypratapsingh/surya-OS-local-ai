@@ -79,6 +79,7 @@ echo "=== check 4/15: host tests"
 "${PYCMD[@]}" "$ROOT/tests/test_atomic_install.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_atomic_pointer_swap.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_bios_install.py" || FAILED=1
+"${PYCMD[@]}" "$ROOT/tests/test_verify_tone.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_check_citations.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_esp_corpus_and_fuzz.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_demo_and_drive_shell.py" || FAILED=1
