@@ -221,8 +221,50 @@ def _no_constant(text):
     raise ManifestError(f"{text} is not allowed in a manifest")
 
 
+# A signed manifest nests 4 levels deep (object > packages array > package
+# object > fields). 32 leaves wide headroom while staying far below any
+# interpreter's own recursion limit, so rejection never depends on the Python
+# version: CPython 3.14 parses 20,000 nested arrays without RecursionError,
+# 3.11 to 3.13 raise it.
+MAX_NESTING = 32
+
+
+class ManifestNestingError(ManifestError):
+    pass
+
+
+def _check_nesting(text: str) -> None:
+    """Reject JSON nested deeper than MAX_NESTING, before json.loads sees it.
+
+    Counts '[' and '{' outside string literals (RFC 8259 section 7: a string
+    starts and ends with an unescaped quotation mark; a backslash escapes the
+    next character)."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            if depth > MAX_NESTING:
+                raise ManifestNestingError(
+                    f"JSON nested deeper than {MAX_NESTING} levels")
+        elif ch in "]}":
+            depth -= 1
+
+
 def parse_json(text: str):
-    """Strict JSON: duplicate keys, floats, NaN and Infinity are errors."""
+    """Strict JSON: duplicate keys, floats, NaN and Infinity are errors, and so
+    is nesting deeper than MAX_NESTING."""
+    _check_nesting(text)
     try:
         return json.loads(text, object_pairs_hook=_no_duplicate_keys,
                           parse_float=_no_float, parse_constant=_no_constant)
