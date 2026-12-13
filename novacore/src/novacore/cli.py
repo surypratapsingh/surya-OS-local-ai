@@ -375,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.message is not None:
         try:
             print(_run_line(arguments.message, assistant, proposals, demands, recipes))
-        except ValueError as error:
+        except (ValueError, OSError) as error:
             print(f"novacore: {error}", file=sys.stderr)
             return 2
         if assistant.pending is not None:
@@ -397,5 +397,5 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             print(_run_line(line, assistant, proposals, demands, recipes))
-        except ValueError as error:
+        except (ValueError, OSError) as error:
             print(f"novacore: {error}")

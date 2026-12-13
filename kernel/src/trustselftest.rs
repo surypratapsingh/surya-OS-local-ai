@@ -18,6 +18,8 @@
 //!    - PID 3 (bad_priv) in Ring 3: executes privileged instruction (cli), faults (#GP),
 //!      killed cleanly while kernel continues.
 //!    - PID 0 (kernel): remains uncorrupted and active.
+//! 10. K6-0 File Syscalls from Ring 3 over FAT32 (fs:read capability gate).
+//! 11. K6-1 Memory Syscalls: Anonymous brk and mmap, guard-page fault, memory isolation.
 
 use crate::cap::CapSet;
 use crate::proc;
@@ -454,15 +456,50 @@ pub fn run() {
     // 8. Ring 3 Process Execution, Capability Mediation, and Fault Isolation
     sched::init();
 
+    // K4-T: Check that sched::init() spawned novad (PID 1) strictly from an authenticated package
+    let novad_proc_opt = proc::get_process(proc::PID_NOVAD);
+    let authenticated_spawn = if let Some(novad_proc) = novad_proc_opt {
+        novad_proc.is_authenticated
+            && novad_proc.pkg_sha256 == crate::test_root_key::NOVAD_PAYLOAD_SHA256
+            && novad_proc.pkg_sequence == 1
+            && trust::current_sequence() == 1
+    } else {
+        false
+    };
+    check(
+        authenticated_spawn,
+        "sched: novad (PID 1) spawned from authenticated package verified by root authority (K4-T)",
+        "novad process was not spawned from an authenticated package verified by root authority",
+    );
+
+    // K4-T negative check: spawn_verified_user rejects unauthenticated/tampered package
+    let dummy_pkg = trust::VerifiedPackage {
+        id: "dummy",
+        filename: "dummy.bin",
+        sequence: 1,
+        sha256: [0u8; 32],
+        caps: crate::cap::CapSet::new(),
+    };
+    let dummy_spawn_res =
+        proc::spawn_verified_user(&dummy_pkg, &crate::test_root_key::NOVAD_PAYLOAD);
+    check(
+        dummy_spawn_res.is_err(),
+        "sched: spawn_verified_user rejects unauthenticated package with digest mismatch (K4-T)",
+        "spawn_verified_user accepted package with digest mismatch",
+    );
+
     // Verify that novad's active CapSet in PID 1 matches the verified manifest capabilities (K4-R3 F6)
-    let novad_proc = proc::get_process(proc::PID_NOVAD).expect("novad missing");
-    let caps_match = novad_proc.caps.grants(crate::cap::Resource::FsRead)
-        && novad_proc.caps.grants(crate::cap::Resource::ComputeVerify)
-        && !novad_proc.caps.grants(crate::cap::Resource::Camera)
-        && !novad_proc.caps.grants(crate::cap::Resource::FsWrite)
-        && !novad_proc
-            .caps
-            .grants(crate::cap::Resource::ComputeExpression);
+    let caps_match = if let Some(novad_proc) = novad_proc_opt {
+        novad_proc.caps.grants(crate::cap::Resource::FsRead)
+            && novad_proc.caps.grants(crate::cap::Resource::ComputeVerify)
+            && !novad_proc.caps.grants(crate::cap::Resource::Camera)
+            && !novad_proc.caps.grants(crate::cap::Resource::FsWrite)
+            && !novad_proc
+                .caps
+                .grants(crate::cap::Resource::ComputeExpression)
+    } else {
+        false
+    };
     check(
         caps_match,
         "proc: novad CapSet matches verified manifest capabilities (F6)",
@@ -495,7 +532,11 @@ pub fn run() {
     // Run PID 1 (novad) in Ring 3.
     // novad executes in Ring 3, requests fs:read (granted), compute:verify (granted),
     // requests device:camera (denied & logged), and calls SYS_EXIT(0).
-    let novad_exit = proc::run_user_process(proc::PID_NOVAD);
+    let novad_exit = if novad_proc_opt.is_some() {
+        proc::run_user_process(proc::PID_NOVAD)
+    } else {
+        proc::ProcessExitReason::None
+    };
     check(
         novad_exit == proc::ProcessExitReason::Exited(0),
         "ring 3: novad executed in ring 3 and exited cleanly (code 0)",
@@ -504,7 +545,11 @@ pub fn run() {
     sprintln!("K4_PROC_PROBE novad_exit={:?}", novad_exit);
 
     // K4-R3 F2: Assert CPL 3 from the hardware-saved CS in the syscall trap frame
-    let novad_cs = proc::get_process_syscall_cs(proc::PID_NOVAD).unwrap_or(0);
+    let novad_cs = if novad_proc_opt.is_some() {
+        proc::get_process_syscall_cs(proc::PID_NOVAD).unwrap_or(0)
+    } else {
+        0
+    };
     let novad_cpl = novad_cs & 3;
     sprintln!(
         "K4_PROC_PROBE novad_syscall_frame_cs={:#x} cpl={}",
@@ -523,22 +568,35 @@ pub fn run() {
         .expect("failed to spawn bad_mem");
 
     // K4-R3 F3: Verify that proc::switch_to reloads TSS.rsp0 and switches CR3 across two processes
-    let p1 = proc::get_process(proc::PID_NOVAD).expect("novad missing");
+    let p1_opt = proc::get_process(proc::PID_NOVAD);
     let p2 = proc::get_process(pid2).expect("bad_mem missing");
-    let distinct = p1.cr3 != p2.cr3
-        && p1.kstack_top != p2.kstack_top
-        && p1.cr3 != 0
-        && p2.cr3 != 0
-        && p1.kstack_top != 0
-        && p2.kstack_top != 0;
+    let distinct = match p1_opt {
+        Some(p1) => {
+            p1.cr3 != p2.cr3
+                && p1.kstack_top != p2.kstack_top
+                && p1.cr3 != 0
+                && p2.cr3 != 0
+                && p1.kstack_top != 0
+                && p2.kstack_top != 0
+        }
+        None => false,
+    };
 
-    proc::switch_to(proc::PID_NOVAD);
-    let sw1_cr3 = crate::paging::current_cr3() & 0x000f_ffff_ffff_f000;
-    let sw1_rsp0 = crate::gdt::get_tss_rsp0();
-    let sw1_pid = proc::current_pid();
-    let sw1_ok = sw1_pid == proc::PID_NOVAD
-        && sw1_cr3 == (p1.cr3 & 0x000f_ffff_ffff_f000)
-        && sw1_rsp0 == p1.kstack_top;
+    let (sw1_ok, p1_cr3, p1_kstack_top) = if let Some(p1) = p1_opt {
+        proc::switch_to(proc::PID_NOVAD);
+        let sw1_cr3 = crate::paging::current_cr3() & 0x000f_ffff_ffff_f000;
+        let sw1_rsp0 = crate::gdt::get_tss_rsp0();
+        let sw1_pid = proc::current_pid();
+        (
+            sw1_pid == proc::PID_NOVAD
+                && sw1_cr3 == (p1.cr3 & 0x000f_ffff_ffff_f000)
+                && sw1_rsp0 == p1.kstack_top,
+            p1.cr3,
+            p1.kstack_top,
+        )
+    } else {
+        (false, 0, 0)
+    };
 
     proc::switch_to(pid2);
     let sw2_cr3 = crate::paging::current_cr3() & 0x000f_ffff_ffff_f000;
@@ -555,8 +613,8 @@ pub fn run() {
 
     sprintln!(
         "K4_SWITCH_PROBE p1: cr3={:#x} rsp0={:#x} | p2: cr3={:#x} rsp0={:#x}",
-        p1.cr3,
-        p1.kstack_top,
+        p1_cr3,
+        p1_kstack_top,
         p2.cr3,
         p2.kstack_top
     );
@@ -732,6 +790,666 @@ pub fn run() {
         fd3_state.is_none(),
         "k6-0: file descriptor closed cleanly in process table",
         "fd 3 was not closed",
+    );
+
+    // 11. K6-1 Memory Syscalls: Anonymous brk and mmap, guard-page fault, memory isolation
+    // Clean up exited process slots so we have clean Unused slots
+    for slot in 1..proc::MAX_PROCS {
+        let _ = proc::reap_process(slot);
+    }
+
+    // 11a. Anonymous brk and mmap per process:
+    // mem_alloc expands heap with sys_brk (0x0050_2000), writes patterns to 0x0050_0000 and 0x0050_1000,
+    // maps anonymous memory with sys_mmap (0x0070_0000), writes pattern, verifies all three,
+    // unmaps with sys_munmap, shrinks heap with sys_brk, and exits 42.
+    let mem_alloc_caps = CapSet::new();
+    let pid_alloc = proc::spawn_user("mem_alloc", mem_alloc_caps, proc::mem_alloc_code_slice())
+        .expect("spawn mem_alloc");
+    let alloc_exit = proc::run_user_process(pid_alloc);
+    check(
+        alloc_exit == proc::ProcessExitReason::Exited(42),
+        "k6-1: ring 3 anonymous brk and mmap succeed and verify memory (exit 42)",
+        "mem_alloc did not exit 42",
+    );
+    sprintln!("K6_MEM_PROBE alloc_exit={:?}", alloc_exit);
+    let _ = proc::reap_process(pid_alloc);
+
+    // 11b. Guard-page fault: accessing unmapped guard page directly below user stack (0x007F_E000)
+    // CPU must trigger #PF with P=0 (page not present), U=1 (user mode), CR2 = 0x007F_E000, CPL 3.
+    // Process is killed cleanly and kernel continues.
+    let guard_caps = CapSet::new();
+    let pid_guard = proc::spawn_user("guard_probe", guard_caps, proc::guard_page_code_slice())
+        .expect("spawn guard_probe");
+    let guard_exit = proc::run_user_process(pid_guard);
+    let guard_faulted = match guard_exit {
+        proc::ProcessExitReason::Fault {
+            vector,
+            code,
+            cr2,
+            cs,
+            ..
+        } => {
+            vector == 14
+                && cr2 == proc::USER_GUARD_PAGE
+                && (code & 1) == 0
+                && (code & 4) != 0
+                && (cs & 3) == 3
+        }
+        _ => false,
+    };
+    check(
+        guard_faulted,
+        "k6-1: access to stack guard page (0x007FE000) causes #PF (P=0, U=1) and kills process",
+        "guard page access did not trigger expected page fault",
+    );
+    sprintln!("K6_MEM_PROBE guard_exit={:?}", guard_exit);
+    let _ = proc::reap_process(pid_guard);
+
+    // 11c. Memory isolation: Process B cannot access Process A's heap memory
+    // Process A (mem_owner) allocates heap memory at 0x0050_0000, writes secret (0x5345_4352_4554_3121), exits 10.
+    let owner_caps = CapSet::new();
+    let pid_owner = proc::spawn_user("mem_owner", owner_caps, proc::mem_owner_code_slice())
+        .expect("spawn mem_owner");
+    let owner_cr3 = proc::get_process_cr3(pid_owner).expect("owner cr3");
+    let owner_exit = proc::run_user_process(pid_owner);
+    check(
+        owner_exit == proc::ProcessExitReason::Exited(10),
+        "k6-1: process A (mem_owner) populates heap and exits cleanly (exit 10)",
+        "mem_owner did not exit 10",
+    );
+
+    // Verify Process A's secret was written to Process A's 0x0050_0000 in physical memory
+    let pa_owner = crate::paging::translate_cr3(owner_cr3, 0x0050_0000).expect("owner phys addr");
+    let secret_val_before = unsafe {
+        let ptr = (hhdm + pa_owner) as *const u64;
+        core::ptr::read_volatile(ptr)
+    };
+    assert!(
+        secret_val_before == 0x5345_4352_4554_3121,
+        "mem_owner secret not written"
+    );
+
+    // Process B (mem_snooper) runs in a separate address space and attempts to read 0x0050_0000.
+    // Must fault with #PF (vector 14, cr2=0x0050_0000, P=0, U=1) and be killed.
+    let snooper_caps = CapSet::new();
+    let pid_snooper = proc::spawn_user("mem_snooper", snooper_caps, proc::mem_snooper_code_slice())
+        .expect("spawn mem_snooper");
+    let snooper_exit = proc::run_user_process(pid_snooper);
+    let snooper_faulted = match snooper_exit {
+        proc::ProcessExitReason::Fault {
+            vector,
+            code,
+            cr2,
+            cs,
+            ..
+        } => {
+            vector == 14
+                && cr2 == 0x0050_0000
+                && (code & 1) == 0
+                && (code & 4) != 0
+                && (cs & 3) == 3
+        }
+        _ => false,
+    };
+
+    // K6-0 N2: Measure secret_intact AFTER Process B has run to verify A's memory remained intact
+    let secret_val_after = unsafe {
+        let ptr = (hhdm + pa_owner) as *const u64;
+        core::ptr::read_volatile(ptr)
+    };
+    let secret_intact = secret_val_after == 0x5345_4352_4554_3121;
+
+    check(
+        snooper_faulted && secret_intact,
+        "k6-1: process B cannot access process A's memory (faults #PF P=0 U=1; A's memory intact)",
+        "process memory isolation failed",
+    );
+    sprintln!(
+        "K6_MEM_PROBE snooper_exit={:?} secret_intact={}",
+        snooper_exit,
+        secret_intact
+    );
+    let _ = proc::reap_process(pid_owner);
+    let _ = proc::reap_process(pid_snooper);
+
+    // 11d. Read-only mmap fault: writing to a page mapped with PROT_READ (K6-0 N4)
+    // CPU must trigger #PF with P=1 (protection violation), W=1 (write), U=1 (user mode), CR2 = 0x0071_0000, CPL 3.
+    let ro_caps = CapSet::new();
+    let pid_ro =
+        proc::spawn_user("ro_probe", ro_caps, proc::ro_mem_code_slice()).expect("spawn ro_probe");
+    let ro_exit = proc::run_user_process(pid_ro);
+    let ro_faulted = match ro_exit {
+        proc::ProcessExitReason::Fault {
+            vector,
+            code,
+            cr2,
+            cs,
+            ..
+        } => {
+            vector == 14
+                && cr2 == 0x0071_0000
+                && (code & 1) != 0
+                && (code & 2) != 0
+                && (code & 4) != 0
+                && (cs & 3) == 3
+        }
+        _ => false,
+    };
+    check(
+        ro_faulted,
+        "k6-1: write to read-only mmap mapping (PROT_READ) causes #PF (P=1, W=1, U=1)",
+        "write to read-only mapping did not trigger expected page fault",
+    );
+    sprintln!("K6_MEM_PROBE ro_exit={:?}", ro_exit);
+    let _ = proc::reap_process(pid_ro);
+
+    // 12. K6-2 Linux Syscall Dispatch: Unknown syscall logged and returns -ENOSYS (-38)
+    let unk_caps = CapSet::new();
+    let pid_unk = proc::spawn_user("unk_syscall", unk_caps, proc::unk_syscall_code_slice())
+        .expect("spawn unk_syscall");
+    let unk_exit = proc::run_user_process(pid_unk);
+    check(
+        unk_exit == proc::ProcessExitReason::Exited(42),
+        "k6-2: unknown syscall number logged and returns -ENOSYS (-38) to ring 3 (exit 42)",
+        "unknown syscall did not return -ENOSYS or exited with wrong code",
+    );
+    sprintln!("K6_SYSCALL_PROBE unk_exit={:?}", unk_exit);
+    let _ = proc::reap_process(pid_unk);
+
+    // 13. K6-3 Linux Syscalls: write, exit, exit_group (A2.24)
+    // 13a. write to fd 1 and fd 2 succeeds, fd 3 and 0 return -EBADF (-9), exit(77)
+    let write_caps = CapSet::new();
+    let pid_write = proc::spawn_user("write_probe", write_caps, proc::write_syscall_code_slice())
+        .expect("spawn write_probe");
+    let write_exit = proc::run_user_process(pid_write);
+    check(
+        write_exit == proc::ProcessExitReason::Exited(77),
+        "k6-3: write to fd 1 and 2 succeeds, invalid fds return -EBADF (exit 77)",
+        "write syscall failed validation or did not exit with code 77",
+    );
+    sprintln!("K6_WRITE_PROBE write_exit={:?}", write_exit);
+    let _ = proc::reap_process(pid_write);
+
+    // 13b. exit_group (231) reaches kernel and sets exit status 88
+    let grp_caps = CapSet::new();
+    let pid_grp = proc::spawn_user("exit_grp", grp_caps, proc::exit_group_code_slice())
+        .expect("spawn exit_grp");
+    let grp_exit = proc::run_user_process(pid_grp);
+    check(
+        grp_exit == proc::ProcessExitReason::Exited(88),
+        "k6-3: exit_group (231) reaches kernel and sets exit status 88",
+        "exit_group syscall failed to set expected exit code 88",
+    );
+    sprintln!("K6_EXIT_GROUP_PROBE grp_exit={:?}", grp_exit);
+    let _ = proc::reap_process(pid_grp);
+
+    // 14. K6-4 Linux Syscalls: arch_prctl(ARCH_SET_FS) and set_tid_address (A2.25)
+    // 14a. Process 1 sets FS base via arch_prctl, verifies set_tid_address, reads %fs:0, exits 91
+    let fs1_caps = CapSet::new();
+    let pid_fs1 = proc::spawn_user("fs_probe1", fs1_caps, proc::fs_user1_code_slice())
+        .expect("spawn fs_probe1");
+    let fs1_exit = proc::run_user_process(pid_fs1);
+    check(
+        fs1_exit == proc::ProcessExitReason::Exited(91),
+        "k6-4: process 1 sets FS base via arch_prctl, verifies %fs:0 and tid_address (exit 91)",
+        "fs_probe1 failed arch_prctl or %fs:0 read",
+    );
+    sprintln!("K6_FS_PROBE1 fs1_exit={:?}", fs1_exit);
+    let p1_fs_base = proc::get_process(pid_fs1).map(|p| p.fs_base).unwrap_or(0);
+    assert!(p1_fs_base != 0, "p1_fs_base must be non-zero");
+
+    // 14b. Process 2 sets distinct FS base, verifies set_tid_address, reads %fs:0, exits 92
+    let fs2_caps = CapSet::new();
+    let pid_fs2 = proc::spawn_user("fs_probe2", fs2_caps, proc::fs_user2_code_slice())
+        .expect("spawn fs_probe2");
+    let fs2_exit = proc::run_user_process(pid_fs2);
+    check(
+        fs2_exit == proc::ProcessExitReason::Exited(92),
+        "k6-4: process 2 sets distinct FS base, verifies %fs:0 and tid_address (exit 92)",
+        "fs_probe2 failed arch_prctl or %fs:0 read",
+    );
+    sprintln!("K6_FS_PROBE2 fs2_exit={:?}", fs2_exit);
+    let p2_fs_base = proc::get_process(pid_fs2).map(|p| p.fs_base).unwrap_or(0);
+    assert!(p2_fs_base != 0, "p2_fs_base must be non-zero");
+    assert!(
+        p1_fs_base != p2_fs_base,
+        "p1 and p2 must have distinct FS bases"
+    );
+
+    // 14c. Save and restore MSR_FS_BASE per process across switch_to
+    proc::switch_to(pid_fs1);
+    let sw_fs1 = unsafe { proc::rdmsr(proc::MSR_FS_BASE) };
+    let sw1_match = sw_fs1 == p1_fs_base;
+
+    proc::switch_to(pid_fs2);
+    let sw_fs2 = unsafe { proc::rdmsr(proc::MSR_FS_BASE) };
+    let sw2_match = sw_fs2 == p2_fs_base;
+
+    proc::switch_to(proc::PID_KERNEL);
+    let sw_k_fs = unsafe { proc::rdmsr(proc::MSR_FS_BASE) };
+    let sw_k_match = sw_k_fs == 0;
+
+    check(
+        sw1_match && sw2_match && sw_k_match,
+        "k6-4: switch_to saves and restores MSR_FS_BASE per process across context switches",
+        "switch_to failed to restore MSR_FS_BASE for switched processes",
+    );
+    sprintln!(
+        "K6_FS_SWITCH sw1_match={} sw2_match={} sw_k_match={} (fs1={:#x}, fs2={:#x})",
+        sw1_match,
+        sw2_match,
+        sw_k_match,
+        sw_fs1,
+        sw_fs2
+    );
+
+    // 14d. Ring 3 process reading %fs:0 with FS base restored by switch_to (without calling arch_prctl)
+    let rdr_caps = CapSet::new();
+    let pid_rdr = proc::spawn_user("fs_reader", rdr_caps, proc::fs_reader_code_slice())
+        .expect("spawn fs_reader");
+    let rdr_cr3 = proc::get_process_cr3(pid_rdr).expect("rdr cr3");
+    let rdr_target_va: u64 = 0x007F_F800;
+    let rdr_pa = crate::paging::translate_cr3(rdr_cr3, rdr_target_va).expect("rdr phys addr");
+    unsafe {
+        let ptr = (hhdm + rdr_pa) as *mut u64;
+        core::ptr::write_volatile(ptr, 0x2233_4455_6677_8899);
+    }
+    if let Some(p3) = proc::get_process_mut(pid_rdr) {
+        p3.fs_base = rdr_target_va;
+    }
+    let rdr_exit = proc::run_user_process(pid_rdr);
+    check(
+        rdr_exit == proc::ProcessExitReason::Exited(93),
+        "k6-4: process reads %fs:0 with FS base restored by switch_to without arch_prctl (exit 93)",
+        "fs_reader failed to read %fs:0 with restored FS base",
+    );
+    sprintln!("K6_FS_READER rdr_exit={:?}", rdr_exit);
+
+    let _ = proc::reap_process(pid_fs1);
+    let _ = proc::reap_process(pid_fs2);
+    let _ = proc::reap_process(pid_rdr);
+
+    // 15. K6-5 Linux Syscalls: clock_gettime(CLOCK_MONOTONIC) (228) (A2.26)
+    // 15a. Ring 3 process calls clock_gettime(CLOCK_MONOTONIC) 1,000 times: value never goes backwards (exit 95)
+    let clock_caps = CapSet::new();
+    let pid_clock = proc::spawn_user("clock_mono", clock_caps, proc::clock_monotonic_code_slice())
+        .expect("spawn clock_mono");
+    let clock_exit = proc::run_user_process(pid_clock);
+    check(
+        clock_exit == proc::ProcessExitReason::Exited(95),
+        "k6-5: clock_gettime(CLOCK_MONOTONIC) never goes backwards across 1,000 calls (exit 95)",
+        "clock_mono process failed monotonicity check or exited with error",
+    );
+    sprintln!("K6_CLOCK_MONO clock_exit={:?}", clock_exit);
+    let _ = proc::reap_process(pid_clock);
+
+    // 15b. Over at least 3 seconds, clock_gettime(CLOCK_MONOTONIC) agrees with CMOS RTC (+-500ms tolerance)
+    let rtc_sec_start = loop {
+        if let Ok(dt) = crate::rtc::read_datetime() {
+            break dt.second;
+        }
+    };
+    loop {
+        if let Ok(dt) = crate::rtc::read_datetime() {
+            if dt.second != rtc_sec_start {
+                break;
+            }
+        }
+        core::hint::spin_loop();
+    }
+    let (mono_start_s, mono_start_ns) = proc::monotonic_now();
+    let rtc_s0 = match crate::rtc::read_datetime() {
+        Ok(dt) => dt.second,
+        Err(_) => 0,
+    };
+
+    let target_ticks = 3u32;
+    let mut last_sec = rtc_s0;
+    let mut ticks_elapsed = 0u32;
+    loop {
+        if let Ok(dt) = crate::rtc::read_datetime() {
+            if dt.second != last_sec {
+                ticks_elapsed += 1;
+                last_sec = dt.second;
+                if ticks_elapsed >= target_ticks {
+                    break;
+                }
+            }
+        }
+        core::hint::spin_loop();
+    }
+    let (mono_end_s, mono_end_ns) = proc::monotonic_now();
+
+    let elapsed_mono_ns =
+        (mono_end_s - mono_start_s) * 1_000_000_000 + mono_end_ns.saturating_sub(mono_start_ns);
+    let elapsed_mono_ms = elapsed_mono_ns / 1_000_000;
+    let elapsed_rtc_ms = (target_ticks as u64) * 1000;
+
+    // Documented tolerance: 500 ms (0.500 s) over 3 seconds
+    let tolerance_ms = 500u64;
+    let diff_ms = elapsed_mono_ms.abs_diff(elapsed_rtc_ms);
+    let rtc_agreed = diff_ms <= tolerance_ms;
+    sprintln!(
+        "K6_CLOCK_RTC elapsed_mono={}ms elapsed_rtc={}ms diff={}ms tolerance={}ms agreed={}",
+        elapsed_mono_ms,
+        elapsed_rtc_ms,
+        diff_ms,
+        tolerance_ms,
+        rtc_agreed
+    );
+    check(
+        rtc_agreed,
+        "k6-5: clock_gettime(CLOCK_MONOTONIC) agrees with CMOS RTC over at least 3 seconds (+-500ms)",
+        "clock_gettime monotonic timer drifted beyond tolerance from CMOS RTC",
+    );
+
+    // 15c. Argument validation: unknown clock returns -EINVAL (-22), null ptr returns -EFAULT (-14)
+    let einval_res = proc::sys_clock_gettime(999, 0x007F_F000);
+    let efault_res = proc::sys_clock_gettime(proc::CLOCK_MONOTONIC, 0);
+    check(
+        einval_res == proc::ERR_LINUX_EINVAL && efault_res == proc::ERR_FAULT,
+        "k6-5: clock_gettime validates arguments (unknown clock -> -EINVAL, null ptr -> -EFAULT)",
+        "sys_clock_gettime failed argument validation",
+    );
+
+    // 16. K6-6 Linux Fallback Syscalls: ioctl, prlimit64, getrandom, fstat, newfstatat, mprotect, munmap (A2.27)
+    // 16a. sys_ioctl (16) returns -ENOTTY (-25) for console descriptors 1, 2 and invalid descriptors
+    let ioctl_fd1 = proc::sys_ioctl(1, 0x5413, 0);
+    let ioctl_fd2 = proc::sys_ioctl(2, 0x5413, 0);
+    let ioctl_fd99 = proc::sys_ioctl(99, 0, 0);
+    check(
+        ioctl_fd1 == proc::ERR_NOTTY
+            && ioctl_fd2 == proc::ERR_NOTTY
+            && ioctl_fd99 == proc::ERR_NOTTY,
+        "k6-6: ioctl (16) returns -ENOTTY (-25) for console and query operations",
+        "sys_ioctl did not return -ENOTTY",
+    );
+
+    // 16b. sys_getrandom (318) and sys_prlimit64 (302) return -ENOSYS (-38)
+    let cur_cs = proc::current_process().last_syscall_cs;
+    let getrandom_res = proc::syscall_dispatch(proc::SYS_LINUX_GETRANDOM, 0, 16, 0, 0, cur_cs);
+    let prlimit_res = proc::syscall_dispatch(proc::SYS_LINUX_PRLIMIT64, 0, 3, 0, 0, cur_cs);
+    check(
+        getrandom_res == proc::ERR_NOSYS && prlimit_res == proc::ERR_NOSYS,
+        "k6-6: getrandom (318) and prlimit64 (302) return -ENOSYS (-38) allowing libc fallback",
+        "getrandom or prlimit64 did not return -ENOSYS",
+    );
+
+    // 16c. sys_mprotect (10) validation: unaligned address returns -EINVAL (-22), len 0 returns 0
+    let mprotect_unaligned =
+        proc::sys_mprotect(0x0070_0001, 4096, proc::PROT_READ | proc::PROT_WRITE);
+    let mprotect_len0 = proc::sys_mprotect(0x0070_0000, 0, proc::PROT_READ);
+    let mprotect_below_heap = proc::sys_mprotect(0x0010_0000, 4096, proc::PROT_READ);
+    check(
+        mprotect_unaligned == proc::ERR_LINUX_EINVAL
+            && mprotect_len0 == 0
+            && mprotect_below_heap == proc::ERR_LINUX_EINVAL,
+        "k6-6: mprotect (10) validates range and alignment (unaligned -> -EINVAL, len 0 -> 0)",
+        "sys_mprotect failed argument validation",
+    );
+
+    // 16d. sys_fstat (5) on console fd 1 returns character device mode (S_IFCHR | 0620), invalid fd returns -EBADF (-9)
+    let mut statbuf = proc::LinuxStat::default();
+    let stat_slice = unsafe {
+        core::slice::from_raw_parts_mut(
+            &mut statbuf as *mut _ as *mut u8,
+            core::mem::size_of::<proc::LinuxStat>(),
+        )
+    };
+    let stat_scratch_va = 0x007E_0000;
+    let stat_frame = crate::pmm::alloc_frame().expect("stat frame");
+    crate::pmm::zero_frame(stat_frame);
+    let kernel_cr3 = crate::paging::current_cr3();
+    let _ = crate::paging::map_user_page(kernel_cr3, stat_scratch_va, stat_frame, true);
+
+    let fstat_null = proc::sys_fstat(1, 0);
+    let fstat_badf = proc::sys_fstat(99, stat_scratch_va);
+    let fstat_stdout = proc::sys_fstat(1, stat_scratch_va);
+    let _ = proc::copy_from_user(stat_scratch_va, stat_slice);
+    let _ = crate::paging::unmap_user_page(kernel_cr3, stat_scratch_va);
+    check(
+        fstat_null == proc::ERR_FAULT
+            && fstat_badf == proc::ERR_BADF
+            && fstat_stdout == 0
+            && (statbuf.st_mode & 0o170000) == proc::S_IFCHR
+            && statbuf.st_size == 0,
+        "k6-6: fstat (5) on stdout returns S_IFCHR and size 0; invalid fd returns -EBADF; null returns -EFAULT",
+        "sys_fstat on stdout or invalid descriptor failed",
+    );
+
+    // 16e. sys_fstat (5) on open FAT32 file SIMPLE.TXT returns S_IFREG and exact size matching host mcopy (16 bytes)
+    let fstat_caps = CapSet::from_manifest(&[("fs:read", true)]).expect("fstat caps");
+    let pid_fstat = proc::spawn_user("fstat_reader", fstat_caps, proc::file_reader_code_slice())
+        .expect("spawn fstat_reader");
+    proc::switch_to(pid_fstat);
+    let path_va = 0x007D_F000;
+    let path_frame = crate::pmm::alloc_frame().expect("path frame");
+    crate::pmm::zero_frame(path_frame);
+    let fstat_frame = crate::pmm::alloc_frame().expect("fstat frame");
+    crate::pmm::zero_frame(fstat_frame);
+    let p_cr3 = proc::get_process_cr3(pid_fstat).expect("cr3");
+    let _ = crate::paging::map_user_page(p_cr3, path_va, path_frame, true);
+    let _ = crate::paging::map_user_page(p_cr3, stat_scratch_va, fstat_frame, true);
+    let _ = proc::copy_to_user(path_va, b"SIMPLE.TXT\0");
+    let open_fd = proc::sys_open(path_va, 10, 0);
+    assert_eq!(open_fd, 3, "open_fd must be 3");
+
+    let fstat_res = proc::sys_fstat(3, stat_scratch_va);
+    let _ = proc::copy_from_user(stat_scratch_va, stat_slice);
+    // Also verify user-stack statbuf works and unmapped guard-page pointer returns -EFAULT
+    let stack_stat_va = proc::USER_STACK_PAGE + 2048;
+    let fstat_stack_res = proc::sys_fstat(3, stack_stat_va);
+    let fstat_guard_res = proc::sys_fstat(3, proc::USER_GUARD_PAGE);
+    check(
+        fstat_res == 0
+            && fstat_stack_res == 0
+            && fstat_guard_res == proc::ERR_FAULT
+            && (statbuf.st_mode & 0o170000) == proc::S_IFREG
+            && statbuf.st_size == 16,
+        "k6-6: fstat (5) on FAT32 SIMPLE.TXT reports exact size 16 matching host mcopy oracle",
+        "sys_fstat on SIMPLE.TXT failed or size mismatch with mcopy",
+    );
+    sprintln!(
+        "K6_FSTAT_PROBE size={} mode={:#o} blocks={}",
+        statbuf.st_size,
+        statbuf.st_mode,
+        statbuf.st_blocks
+    );
+
+    // 16f. sys_newfstatat (262) on SIMPLE.TXT returns exact size 16 matching host mcopy; non-existent returns -ENOENT
+    let newfstat_null = proc::sys_newfstatat(proc::AT_FDCWD, path_va, 0, 0);
+    let newfstat_res = proc::sys_newfstatat(proc::AT_FDCWD, path_va, stat_scratch_va, 0);
+    let _ = proc::copy_from_user(stat_scratch_va, stat_slice);
+    let nonexist_va = 0x007D_E000;
+    let nonexist_frame = crate::pmm::alloc_frame().expect("nonexist frame");
+    crate::pmm::zero_frame(nonexist_frame);
+    let _ = crate::paging::map_user_page(p_cr3, nonexist_va, nonexist_frame, true);
+    let _ = proc::copy_to_user(nonexist_va, b"NOFILE.TXT\0");
+    let newfstat_enoent = proc::sys_newfstatat(proc::AT_FDCWD, nonexist_va, stat_scratch_va, 0);
+    check(
+        newfstat_null == proc::ERR_FAULT
+            && newfstat_res == 0
+            && (statbuf.st_mode & 0o170000) == proc::S_IFREG
+            && statbuf.st_size == 16
+            && newfstat_enoent == proc::ERR_ENOENT,
+        "k6-6: newfstatat (262) on SIMPLE.TXT reports exact size 16; non-existent returns -ENOENT",
+        "sys_newfstatat failed or size mismatch with mcopy",
+    );
+    sprintln!(
+        "K6_NEWFSTATAT_PROBE size={} mode={:#o} enoent={}",
+        statbuf.st_size,
+        statbuf.st_mode,
+        newfstat_enoent
+    );
+    let _ = proc::sys_close(3);
+    proc::switch_to(proc::PID_KERNEL);
+    let _ = proc::reap_process(pid_fstat);
+
+    // 16g. Ring 3 process without fs:read capability calling newfstatat is DENIED and logged
+    let unpriv_caps = CapSet::new();
+    let pid_unpriv = proc::spawn_user("stat_denied", unpriv_caps, proc::file_reader_code_slice())
+        .expect("spawn stat_denied");
+    proc::switch_to(pid_unpriv);
+    let unpriv_cr3 = proc::get_process_cr3(pid_unpriv).expect("unpriv cr3");
+    let unpriv_path_frame = crate::pmm::alloc_frame().expect("unpriv path frame");
+    crate::pmm::zero_frame(unpriv_path_frame);
+    let unpriv_stat_frame = crate::pmm::alloc_frame().expect("unpriv stat frame");
+    crate::pmm::zero_frame(unpriv_stat_frame);
+    let _ = crate::paging::map_user_page(unpriv_cr3, path_va, unpriv_path_frame, true);
+    let _ = crate::paging::map_user_page(unpriv_cr3, stat_scratch_va, unpriv_stat_frame, true);
+    let _ = proc::copy_to_user(path_va, b"SIMPLE.TXT\0");
+    let unpriv_stat = proc::sys_newfstatat(proc::AT_FDCWD, path_va, stat_scratch_va, 0);
+    proc::switch_to(proc::PID_KERNEL);
+    check(
+        unpriv_stat == proc::ERR_PERM,
+        "k6-6: newfstatat without fs:read capability is DENIED with -EPERM (-1)",
+        "unprivileged newfstatat was not denied with -EPERM",
+    );
+    let _ = proc::reap_process(pid_unpriv);
+
+    // 16h. Ring 3 process fallback_probe executes ioctl, prlimit64, getrandom, mmap, mprotect, munmap (exit 96)
+    let fallback_caps = CapSet::new();
+    let pid_fallback = proc::spawn_user(
+        "fallback_probe",
+        fallback_caps,
+        proc::fallback_syscall_code_slice(),
+    )
+    .expect("spawn fallback_probe");
+    let fallback_exit = proc::run_user_process(pid_fallback);
+    check(
+        fallback_exit == proc::ProcessExitReason::Exited(96),
+        "k6-6: ring 3 process executes ioctl, prlimit64, getrandom, mprotect, munmap cleanly (exit 96)",
+        "fallback_probe process failed in ring 3 execution",
+    );
+    sprintln!("K6_FALLBACK_PROBE fallback_exit={:?}", fallback_exit);
+    let _ = proc::reap_process(pid_fallback);
+
+    // 17. K6-7 Linux Process Start & Initial Stack Setup (A2.28)
+    // 17a. Linux stack layout: setup_linux_stack produces a 16-byte aligned user_rsp (rsp % 16 == 0)
+    let test_stack_frame = crate::pmm::alloc_frame().expect("test stack frame");
+    crate::pmm::zero_frame(test_stack_frame);
+    let test_argv = ["test", "arg1", "arg2"];
+    let test_envp = ["K=V"];
+    let test_auxv = proc::LinuxAuxv {
+        phdr: 0x0040_0040,
+        phent: 56,
+        phnum: 4,
+        pagesz: 4096,
+        entry: 0x0040_0000,
+    };
+    let test_rsp = proc::setup_linux_stack(test_stack_frame, &test_argv, &test_envp, &test_auxv)
+        .expect("setup_linux_stack");
+    check(
+        test_rsp.is_multiple_of(16)
+            && (proc::USER_STACK_PAGE..proc::USER_STACK_TOP).contains(&test_rsp),
+        "k6-7: initial stack setup produces 16-byte aligned rsp within user stack page (rsp % 16 == 0)",
+        "setup_linux_stack failed alignment or stack bounds",
+    );
+    sprintln!("K6_LINUX_STACK test_rsp={:#x}", test_rsp);
+
+    // 17b. argc on stack equals argv.len() (3)
+    let k_buf = (hhdm + test_stack_frame) as *const u64;
+    let table_offset = (test_rsp - proc::USER_STACK_PAGE) as usize / 8;
+    let stack_argc = unsafe { *k_buf.add(table_offset) };
+    check(
+        stack_argc == 3,
+        "k6-7: initial stack argc matches argv count (argc = 3)",
+        "stack argc mismatch",
+    );
+
+    // 17c. argv[0..2] pointers valid and point to matching strings, argv[3] is NULL
+    let argv0_ptr = unsafe { *k_buf.add(table_offset + 1) };
+    let argv3_term = unsafe { *k_buf.add(table_offset + 4) };
+    let argv0_off = (argv0_ptr - proc::USER_STACK_PAGE) as usize;
+    let argv0_bytes = unsafe {
+        core::slice::from_raw_parts((hhdm + test_stack_frame + argv0_off as u64) as *const u8, 5)
+    };
+    check(
+        argv3_term == 0 && argv0_bytes == b"test\0",
+        "k6-7: argv array contains valid string pointers and is terminated by NULL",
+        "argv array layout or string content corrupted",
+    );
+
+    // 17d. envp[0] pointer valid and points to matching string, envp[1] is NULL
+    let envp0_ptr = unsafe { *k_buf.add(table_offset + 5) };
+    let envp1_term = unsafe { *k_buf.add(table_offset + 6) };
+    let envp0_off = (envp0_ptr - proc::USER_STACK_PAGE) as usize;
+    let envp0_bytes = unsafe {
+        core::slice::from_raw_parts((hhdm + test_stack_frame + envp0_off as u64) as *const u8, 4)
+    };
+    check(
+        envp1_term == 0 && envp0_bytes == b"K=V\0",
+        "k6-7: envp array contains valid string pointers and is terminated by NULL",
+        "envp array layout or string content corrupted",
+    );
+
+    // 17e. Auxv table contains AT_PHDR, AT_PHNUM, AT_PAGESZ (4096), AT_ENTRY, AT_RANDOM (points to 16 bytes), terminated by AT_NULL
+    let mut found_phdr = false;
+    let mut found_phnum = false;
+    let mut found_pagesz = false;
+    let mut found_entry = false;
+    let mut found_random = false;
+    let mut auxv_idx = table_offset + 7;
+    loop {
+        let tag = unsafe { *k_buf.add(auxv_idx) };
+        let val = unsafe { *k_buf.add(auxv_idx + 1) };
+        if tag == proc::AT_NULL {
+            break;
+        }
+        if tag == proc::AT_PHDR && val == 0x0040_0040 {
+            found_phdr = true;
+        } else if tag == proc::AT_PHNUM && val == 4 {
+            found_phnum = true;
+        } else if tag == proc::AT_PAGESZ && val == 4096 {
+            found_pagesz = true;
+        } else if tag == proc::AT_ENTRY && val == 0x0040_0000 {
+            found_entry = true;
+        } else if tag == proc::AT_RANDOM && val == proc::USER_STACK_TOP - 16 {
+            found_random = true;
+        }
+        auxv_idx += 2;
+    }
+    check(
+        found_phdr && found_phnum && found_pagesz && found_entry && found_random,
+        "k6-7: auxv table contains AT_PHDR, AT_PHNUM, AT_PAGESZ, AT_ENTRY, AT_RANDOM and ends with AT_NULL",
+        "auxv table entries missing or corrupted",
+    );
+    crate::pmm::free_frame(test_stack_frame);
+
+    // 17f. Ring 3 process linux_stack_probe spawned with Linux stack layout executes, verifies stack, and exits 97
+    let linux_proc_caps = CapSet::new();
+    let pid_linux = proc::spawn_user_linux(
+        "linux_probe",
+        linux_proc_caps,
+        proc::linux_stack_code_slice(),
+        &test_argv,
+        &test_envp,
+        &test_auxv,
+    )
+    .expect("spawn linux_probe");
+    let linux_kstack_top = proc::get_process(pid_linux)
+        .map(|p| p.kstack_top)
+        .unwrap_or(0);
+    let kstack_pages = proc::KERNEL_STACK_SIZE as u64 / 4096;
+    let kstack_base = linux_kstack_top.saturating_sub(proc::KERNEL_STACK_SIZE as u64);
+    let kstack_guard_unmapped = linux_kstack_top != 0
+        && crate::paging::translate(kstack_base.saturating_sub(4096)).is_none();
+    let kstack_pages_mapped = linux_kstack_top != 0
+        && (0..kstack_pages).all(|i| crate::paging::translate(kstack_base + i * 4096).is_some());
+    let linux_exit = proc::run_user_process(pid_linux);
+    check(
+        linux_exit == proc::ProcessExitReason::Exited(97),
+        "k6-7: ring 3 process linux_probe verifies initial stack (argc, argv, envp, auxv, rsp % 16 == 0) and exits 97",
+        "linux_probe failed stack inspection in user mode",
+    );
+    sprintln!("K6_LINUX_PROBE linux_exit={:?}", linux_exit);
+    let _ = proc::reap_process(pid_linux);
+    let kstack_reaped_unmapped = linux_kstack_top != 0
+        && (0..kstack_pages).all(|i| crate::paging::translate(kstack_base + i * 4096).is_none());
+    check(
+        kstack_guard_unmapped && kstack_pages_mapped && kstack_reaped_unmapped,
+        "proc: per-process kernel stack is 16 KiB with unmapped guard page and unmaps on reap",
+        "per-process kernel stack guard or 16 KiB mapping/reap invariant failed",
     );
 
     // Verify Kernel PID 0 is still uncorrupted and active

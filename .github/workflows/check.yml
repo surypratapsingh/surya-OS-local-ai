@@ -17,7 +17,7 @@ jobs:
       - name: Install toolchains
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf gdisk dosfstools mtools poppler-utils pandoc
+          sudo apt-get install -y qemu-system-x86 ovmf gdisk dosfstools mtools python3-tk poppler-utils pandoc
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target x86_64-unknown-none
 
       - name: Clippy (deny warnings)
@@ -29,6 +29,14 @@ jobs:
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           cd kernel && cargo fmt --check
+
+      # AUDIT-4: user-pointer rules (kernel/src/uaccess.rs) as host unit tests.
+      - name: uaccess host tests
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          mkdir -p build
+          rustc --edition 2021 --test kernel/src/uaccess.rs -o build/uaccess-test
+          build/uaccess-test
 
       - name: Run full check
         run: |

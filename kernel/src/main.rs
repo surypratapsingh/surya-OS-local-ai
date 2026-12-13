@@ -49,6 +49,7 @@ mod shell;
 mod test_root_key;
 mod trust;
 mod trustselftest;
+mod uaccess;
 mod xhci;
 mod xhciselftest;
 

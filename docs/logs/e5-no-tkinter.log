@@ -1,0 +1,327 @@
+python : test_confirmed_request_is_still_only_a_stub_event 
+(test_capabilities.CapabilityBrokerTests.test_confirmed_request_is_still_only_a_stub_event) ... ok
+At line:1 char:1
++ python -u -c "import sys; sys.path.insert(0, 'novacore/src'); sys.mod ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_confirmed_...b_event) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+test_high_impact_request_needs_confirmation_and_emits_no_event 
+(test_capabilities.CapabilityBrokerTests.test_high_impact_request_needs_confirmation_and_emits_no_event) ... ok
+test_non_json_serializable_arguments_are_denied 
+(test_capabilities.CapabilityBrokerTests.test_non_json_serializable_arguments_are_denied) ... ok
+test_stub_capability_is_absent_from_the_production_boundary 
+(test_capabilities.CapabilityBrokerTests.test_stub_capability_is_absent_from_the_production_boundary) ... ok
+test_unavailable_capability_with_confirmation_returns_unavailable 
+(test_capabilities.CapabilityBrokerTests.test_unavailable_capability_with_confirmation_returns_unavailable) ... ok
+test_unknown_capability_is_denied (test_capabilities.CapabilityBrokerTests.test_unknown_capability_is_denied) ... ok
+test_two_events_at_the_same_microsecond_get_distinct_ids 
+(test_capabilities.EventIdTests.test_two_events_at_the_same_microsecond_get_distinct_ids) ... ok
+test_add_math_case_with_invalid_evidence_parameters_refused 
+(test_casememory.CaseMemoryTests.test_add_math_case_with_invalid_evidence_parameters_refused) ... ok
+test_add_math_case_with_unverified_verdicts_refused 
+(test_casememory.CaseMemoryTests.test_add_math_case_with_unverified_verdicts_refused) ... ok
+test_add_math_case_with_verified_evidence_succeeds 
+(test_casememory.CaseMemoryTests.test_add_math_case_with_verified_evidence_succeeds) ... ok
+test_add_math_case_without_evidence_refused 
+(test_casememory.CaseMemoryTests.test_add_math_case_without_evidence_refused) ... ok
+test_add_non_math_case_succeeds_without_evidence 
+(test_casememory.CaseMemoryTests.test_add_non_math_case_succeeds_without_evidence) ... ok
+test_anchor_tail_mismatch_detected (test_casememory.CaseMemoryTests.test_anchor_tail_mismatch_detected) ... ok
+test_find_similar_cosine_ranking (test_casememory.CaseMemoryTests.test_find_similar_cosine_ranking) ... ok
+test_implicit_math_query_requires_verified_evidence 
+(test_casememory.CaseMemoryTests.test_implicit_math_query_requires_verified_evidence)
+A maths answer without domain='maths' is still detected and requires Verified evidence. ... ok
+test_paraphrase_fixture_evaluation_and_false_replay_rate 
+(test_casememory.CaseMemoryTests.test_paraphrase_fixture_evaluation_and_false_replay_rate)
+
+=== PARAPHRASE FIXTURE REPLAY EVALUATION ===
+Fixed Similarity Threshold: 0.8
+Total Queries: 13
+True Positives: 5/7 (Recall: 71.43%)
+False Positives: 2/6
+True Negatives: 4/6
+False Negatives: 2/7
+False Replay Rate: 0.3333 (33.33%)
+  [TP] sim=0.8729 replayed=True | Find the derivative of x^3 with respect to x
+  [FN] sim=0.7230 replayed=False | Differentiate x^3 with respect to x
+  [FP] sim=0.9200 replayed=True | What is the integral of x^3 with respect to x?
+  [TP] sim=0.8667 replayed=True | Calculate the indefinite integral of cos(x) dx
+  [TP] sim=0.8667 replayed=True | Evaluate the indefinite integral of cos(x) dx
+  [TN] sim=0.6983 replayed=False | Compute the derivative of cos(x) with respect to x
+  [TP] sim=0.9048 replayed=True | Factorize the quadratic polynomial x^2 - 5*x + 6
+  [FP] sim=1.0000 replayed=True | Factor the quadratic polynomial x^2 + 5*x + 6
+  [FN] sim=0.5714 replayed=False | How to set static IP address with systemd-networkd?
+  [TN] sim=0.4286 replayed=False | How do I configure Wi-Fi credentials using wpa_supplicant?
+  [TP] sim=0.8889 replayed=True | How do I make a compressed tarball archive from a directory?
+  [TN] sim=0.4201 replayed=False | How do I extract a zip archive in Linux?
+  [TN] sim=0.5427 replayed=False | What is the capital of Australia?
+============================================
+
+Evaluate paraphrase fixture, assert provenance, and measure false-replay rate. ... ok
+test_replay_formatting_states_replay_and_names_case 
+(test_casememory.CaseMemoryTests.test_replay_formatting_states_replay_and_names_case) ... ok
+test_tampered_chain_hash_detected (test_casememory.CaseMemoryTests.test_tampered_chain_hash_detected) ... ok
+test_tampered_content_detected (test_casememory.CaseMemoryTests.test_tampered_content_detected) ... ok
+test_conversation_does_not_persist_memory_implicitly 
+(test_companion.CompanionTests.test_conversation_does_not_persist_memory_implicitly) ... ok
+test_explicit_memory_is_recalled_as_untrusted_data 
+(test_companion.CompanionTests.test_explicit_memory_is_recalled_as_untrusted_data) ... ok
+test_config_requires_prompt_file_placeholder 
+(test_config_and_llm.ConfigAndLlmTests.test_config_requires_prompt_file_placeholder) ... ok
+test_missing_runner_fails_truthfully (test_config_and_llm.ConfigAndLlmTests.test_missing_runner_fails_truthfully) ... 
+ok
+test_runner_receives_prompt_file_without_a_shell 
+(test_config_and_llm.ConfigAndLlmTests.test_runner_receives_prompt_file_without_a_shell) ... ok
+test_add_and_list_demand (test_demand.TestDemandStore.test_add_and_list_demand) ... ok
+test_alias_equivalence (test_demand.TestDemandStore.test_alias_equivalence) ... ok
+test_corrupted_file_detection (test_demand.TestDemandStore.test_corrupted_file_detection) ... ok
+test_export_to_directory (test_demand.TestDemandStore.test_export_to_directory) ... ok
+test_persistence_across_instances (test_demand.TestDemandStore.test_persistence_across_instances) ... ok
+test_status_lifecycle (test_demand.TestDemandStore.test_status_lifecycle) ... ok
+test_validation_rules (test_demand.TestDemandStore.test_validation_rules) ... ok
+test_bounded_output_does_not_hang_or_buffer_runaway_output 
+(test_llm_privacy.LLMPrivacyTests.test_bounded_output_does_not_hang_or_buffer_runaway_output)
+A model runner producing runaway output must be bounded and not hang until timeout. ... ok
+test_config_defaults_use_stdin_to_true (test_llm_privacy.LLMPrivacyTests.test_config_defaults_use_stdin_to_true)
+use_stdin must default to True when omitted from [model] configuration. ... ok
+test_environment_is_scrubbed (test_llm_privacy.LLMPrivacyTests.test_environment_is_scrubbed)
+F3: Runner inherits only documented scrubbed environment variables. ... ok
+test_full_companion_turn_with_stored_memory 
+(test_llm_privacy.LLMPrivacyTests.test_full_companion_turn_with_stored_memory)
+Store a memory with a token, run a full Companion turn, and verify no leak outside memory store. ... ok
+test_no_prompt_leak_on_nonzero_exit (test_llm_privacy.LLMPrivacyTests.test_no_prompt_leak_on_nonzero_exit)
+Canary: a failing stub model should not leave prompt file behind. ... ok
+test_no_prompt_leak_on_timeout (test_llm_privacy.LLMPrivacyTests.test_no_prompt_leak_on_timeout)
+Canary: a timed-out stub model should not leave prompt file behind. ... ok
+test_no_prompt_leak_to_system_temp_via_stdin 
+(test_llm_privacy.LLMPrivacyTests.test_no_prompt_leak_to_system_temp_via_stdin)
+Canary: a stub model running via stdin should not leak content to system temp. ... ok
+test_prompt_file_and_dir_permissions_posix 
+(test_llm_privacy.LLMPrivacyTests.test_prompt_file_and_dir_permissions_posix)
+F2 (POSIX): Prompt file must have mode 0o600 and prompt directory mode 0o700 on POSIX. ... skipped 'POSIX file 
+permission bits only'
+test_prompt_file_creation_exclusive_collision_fails_safe 
+(test_llm_privacy.LLMPrivacyTests.test_prompt_file_creation_exclusive_collision_fails_safe)
+F2 (portable): Prompt file creation uses O_CREAT | O_EXCL. ... ok
+test_runner_large_stderr_volume_does_not_fail 
+(test_llm_privacy.LLMPrivacyTests.test_runner_large_stderr_volume_does_not_fail)
+F1: A model runner emitting large stderr volume (e.g. llama.cpp model loading logs) ... ok
+test_runner_memory_is_bounded_during_large_output 
+(test_llm_privacy.LLMPrivacyTests.test_runner_memory_is_bounded_during_large_output)
+Verify that streaming runner output does not accumulate unbounded memory. ... ok
+test_scanner_finds_planted_token_control (test_llm_privacy.LLMPrivacyTests.test_scanner_finds_planted_token_control)
+Control test: scanner must find a token planted deep in temp without being cut off by depth/file limits. ... ok
+test_iter_summaries_does_not_read_the_log_until_iterated 
+(test_memory.IterSummariesTests.test_iter_summaries_does_not_read_the_log_until_iterated) ... ok
+test_iter_summaries_yields_the_verified_records_in_order 
+(test_memory.IterSummariesTests.test_iter_summaries_yields_the_verified_records_in_order) ... ok
+test_add_refuses_to_extend_a_broken_chain (test_memory.MemoryStoreTests.test_add_refuses_to_extend_a_broken_chain)
+A broken log must not get a fresh chain appended to it. ... ok
+test_anchor_refuses_a_broken_chain (test_memory.MemoryStoreTests.test_anchor_refuses_a_broken_chain)
+anchor() must not bless a log that does not verify. ... ok
+test_cache_notices_size_change_with_restored_mtime 
+(test_memory.MemoryStoreTests.test_cache_notices_size_change_with_restored_mtime)
+W6 item 3: the cache is keyed on mtime and size, so restoring mtime is not enough. ... ok
+test_chain_detects_record_deletion (test_memory.MemoryStoreTests.test_chain_detects_record_deletion)
+Mutation: delete a record from the middle. ... ok
+test_chain_detects_record_swap (test_memory.MemoryStoreTests.test_chain_detects_record_swap)
+Mutation: swap two records. ... ok
+test_chain_detects_stale_chain_link (test_memory.MemoryStoreTests.test_chain_detects_stale_chain_link)
+Mutation: append a record whose digest is correctly computed over a stale link. ... ok
+test_chain_detects_text_change_bypassing_content_hash 
+(test_memory.MemoryStoreTests.test_chain_detects_text_change_bypassing_content_hash)
+Chain detection: attacker changes text and updates content_sha256 but forgets chain. ... ok
+test_chain_detects_timestamp_change (test_memory.MemoryStoreTests.test_chain_detects_timestamp_change)
+Mutation: alter a record's timestamp. ... ok
+test_chain_detects_truncation (test_memory.MemoryStoreTests.test_chain_detects_truncation)
+Mutation: truncate the file mid-chain. ... ok
+test_deleted_log_is_detected (test_memory.MemoryStoreTests.test_deleted_log_is_detected)
+Deleting the log but not its anchor must not read as an empty store. ... ok
+test_memory_is_created_only_by_explicit_add (test_memory.MemoryStoreTests.test_memory_is_created_only_by_explicit_add) 
+... ok
+test_tampered_memory_is_rejected (test_memory.MemoryStoreTests.test_tampered_memory_is_rejected) ... ok
+test_truncation_at_record_boundary_is_detected 
+(test_memory.MemoryStoreTests.test_truncation_at_record_boundary_is_detected)
+Mutation: drop the last records at a line boundary. What is left is a valid, shorter chain. ... ok
+test_unanchored_log_is_refused_until_the_owner_anchors_it 
+(test_memory.MemoryStoreTests.test_unanchored_log_is_refused_until_the_owner_anchors_it)
+Migration: a log written outside add() has no anchor; anchor() adopts it once. ... ok
+test_v1_record_is_refused (test_memory.MemoryStoreTests.test_v1_record_is_refused)
+W6 item 5: a v1 record (no chain_hash) is refused, not silently accepted. ... ok
+test_a_short_note_outranks_a_long_note_with_the_same_match 
+(test_memory.SearchRankingTests.test_a_short_note_outranks_a_long_note_with_the_same_match) ... ok
+test_covering_more_query_terms_still_ranks_higher 
+(test_memory.SearchRankingTests.test_covering_more_query_terms_still_ranks_higher) ... ok
+test_unmatched_and_empty_queries_return_nothing 
+(test_memory.SearchRankingTests.test_unmatched_and_empty_queries_return_nothing) ... ok
+test_applied_must_be_false (test_metamorph.TestMetamorphPart1.test_applied_must_be_false)
+Project invariant: proposal.applied must strictly be False. ... ok
+test_applied_true_plant_fails (test_metamorph.TestMetamorphPart1.test_applied_true_plant_fails)
+Constructing a proposal with applied=True must fail ValueError. ... ok
+test_determinism_same_input_same_proposals 
+(test_metamorph.TestMetamorphPart1.test_determinism_same_input_same_proposals)
+The same input must always yield identical proposals deterministically. ... ok
+test_forbidden_code_extensions_rejected (test_metamorph.TestMetamorphPart1.test_forbidden_code_extensions_rejected)
+Proposals attempting to target code files must be rejected immediately. ... ok
+test_rule3_conflicting_answers_detected (test_metamorph.TestMetamorphPart1.test_rule3_conflicting_answers_detected)
+RULE-3: Near-identical question with different answers generates disambiguation. ... ok
+test_tampered_anchor_yields_no_proposals (test_metamorph.TestMetamorphPart1.test_tampered_anchor_yields_no_proposals)
+A tampered tail anchor must fail closed and yield zero proposals. ... ok
+test_tampered_chainlog_yields_no_proposals 
+(test_metamorph.TestMetamorphPart1.test_tampered_chainlog_yields_no_proposals)
+A tampered chain log or anchor must fail closed and yield zero proposals. ... ok
+test_target_traversal_rejected (test_metamorph.TestMetamorphPart1.test_target_traversal_rejected)
+Proposals targeting path traversal or absolute paths must be rejected. ... ok
+test_apply_real_rejects_code_files (test_metamorph.TestMetamorphPart2.test_apply_real_rejects_code_files)
+apply_proposal_real strictly forbids modifying code files. ... ok
+test_apply_real_saves_snapshot_first (test_metamorph.TestMetamorphPart2.test_apply_real_saves_snapshot_first)
+apply_proposal_real is explicit and creates a versioned snapshot before changing data_dir. ... ok
+test_rollback_corrupted_backup_fails_sha256_verification 
+(test_metamorph.TestMetamorphPart2.test_rollback_corrupted_backup_fails_sha256_verification)
+If backup bytes are altered, rollback must fail SHA-256 verification. ... ok
+test_rollback_restores_exact_bytes_checked_by_sha256 
+(test_metamorph.TestMetamorphPart2.test_rollback_restores_exact_bytes_checked_by_sha256)
+Rollback restores exact bytes to data_dir, verified by SHA-256. ... ok
+test_sandboxed_validation_runs_tests_and_stores_evidence 
+(test_metamorph.TestMetamorphPart2.test_sandboxed_validation_runs_tests_and_stores_evidence)
+Sandboxed validation applies proposal to temp copy only and captures test evidence. ... ok
+test_audit_hook_detects_socket_events_when_recording 
+(test_no_sockets.NoSocketsTests.test_audit_hook_detects_socket_events_when_recording)
+Verify the audit hook oracle detects socket operations when active. ... ok
+test_cli_interactive_session_opens_zero_sockets 
+(test_no_sockets.NoSocketsTests.test_cli_interactive_session_opens_zero_sockets)
+Verify cli.main interactive loop with slash commands opens zero sockets (G2). ... ok
+test_cli_session_opens_zero_sockets (test_no_sockets.NoSocketsTests.test_cli_session_opens_zero_sockets)
+Verify cli.main session with LocalCommandBackend opens zero sockets (G1). ... ok
+test_demand_and_shuttle_open_zero_sockets (test_no_sockets.NoSocketsTests.test_demand_and_shuttle_open_zero_sockets)
+pack-shuttle: STUB test root key used
+Verify DemandStore and ShuttleImporter open zero network sockets. ... ok
+test_normal_session_opens_zero_sockets (test_no_sockets.NoSocketsTests.test_normal_session_opens_zero_sockets)
+Run standard session workflow and assert zero socket events occur. ... ok
+test_cut_short_event_is_refused_with_its_line (test_outbox.OutboxTests.test_cut_short_event_is_refused_with_its_line) 
+... ok
+test_deleted_middle_event_is_refused_with_its_line 
+(test_outbox.OutboxTests.test_deleted_middle_event_is_refused_with_its_line) ... ok
+test_deleted_outbox_with_anchor_is_refused (test_outbox.OutboxTests.test_deleted_outbox_with_anchor_is_refused) ... ok
+test_event_dropped_at_a_line_boundary_is_refused 
+(test_outbox.OutboxTests.test_event_dropped_at_a_line_boundary_is_refused) ... ok
+test_events_are_chained_numbered_and_anchored (test_outbox.OutboxTests.test_events_are_chained_numbered_and_anchored) 
+... ok
+test_malformed_events_are_refused_with_their_line 
+(test_outbox.OutboxTests.test_malformed_events_are_refused_with_their_line) ... ok
+test_sequence_gap_in_a_valid_chain_is_refused (test_outbox.OutboxTests.test_sequence_gap_in_a_valid_chain_is_refused) 
+... ok
+test_tampered_event_is_refused_with_its_line (test_outbox.OutboxTests.test_tampered_event_is_refused_with_its_line) 
+... ok
+test_unanchored_outbox_is_refused_until_the_owner_anchors_it 
+(test_outbox.OutboxTests.test_unanchored_outbox_is_refused_until_the_owner_anchors_it) ... ok
+test_budget_constant_matches_the_contract (test_prompts.PromptBudgetTests.test_budget_constant_matches_the_contract) 
+... ok
+test_owner_message_and_closing_line_survive_truncation 
+(test_prompts.PromptBudgetTests.test_owner_message_and_closing_line_survive_truncation) ... ok
+test_prompt_is_capped_and_keeps_the_newest_entries 
+(test_prompts.PromptBudgetTests.test_prompt_is_capped_and_keeps_the_newest_entries) ... ok
+test_small_prompt_keeps_every_entry (test_prompts.PromptBudgetTests.test_small_prompt_keeps_every_entry) ... ok
+test_dotted_name_extractor_on_probes (test_prompts.PromptTests.test_dotted_name_extractor_on_probes)
+Verify the dotted name extractor catches hyphens and single letters, ... ok
+test_every_catalogue_capability_is_named_in_the_prompt 
+(test_prompts.PromptTests.test_every_catalogue_capability_is_named_in_the_prompt) ... ok
+test_prompt_names_no_capability_outside_the_vocabulary 
+(test_prompts.PromptTests.test_prompt_names_no_capability_outside_the_vocabulary) ... ok
+test_prompt_still_carries_the_hard_rules (test_prompts.PromptTests.test_prompt_still_carries_the_hard_rules) ... ok
+test_gui_smoke_or_skip_loudly (test_shellgui.TestShellGUI.test_gui_smoke_or_skip_loudly)
+GUI initialization must skip loudly when display/tkinter is unavailable. ... skipped 'SKIP LOUDLY: Graphical display 
+unavailable: import of tkinter halted; None in sys.modules'
+test_shellgui_import_does_not_require_tkinter 
+(test_shellgui.TestShellGUI.test_shellgui_import_does_not_require_tkinter)
+Importing shellgui module must succeed even when tkinter is absent. ... ok
+test_clock_formatting_and_updates (test_shellmodel.TestShellModel.test_clock_formatting_and_updates)
+Clock displays formatted time and date strings. ... ok
+test_demand_notifications_sync (test_shellmodel.TestShellModel.test_demand_notifications_sync)
+Demand notifications update dynamically from DemandStore. ... ok
+test_gui_smoke_or_skip_loudly (test_shellmodel.TestShellModel.test_gui_smoke_or_skip_loudly)
+GUI smoke test verifies ShellGUI initializes, and SKIPs loudly when no display exists. ... skipped 'SKIP LOUDLY: 
+Graphical display unavailable: import of tkinter halted; None in sys.modules'
+test_nova_status_updates (test_shellmodel.TestShellModel.test_nova_status_updates)
+NOVA status and message update as expected. ... ok
+test_plant_ignoring_capability_fails (test_shellmodel.TestShellModel.test_plant_ignoring_capability_fails)
+Plant check: a shutter tile that allows 'on' without capability violates invariant. ... ok
+test_shutter_tile_allows_on_only_when_capability_granted 
+(test_shellmodel.TestShellModel.test_shutter_tile_allows_on_only_when_capability_granted)
+Shutter tile can only transition to 'on' when capability is explicitly granted. ... ok
+test_shutter_tile_shows_off_when_camera_not_granted 
+(test_shellmodel.TestShellModel.test_shutter_tile_shows_off_when_camera_not_granted)
+Whenever camera capability is not granted, the shutter tile MUST show off. ... ok
+pack-shuttle: STUB test root key used
+test_clean_package_import_creates_proposal_with_applied_false 
+(test_shuttle.TestShuttleImporter.test_clean_package_import_creates_proposal_with_applied_false) ... ok
+pack-shuttle: STUB test root key used
+test_store_byte_unchanged_on_added_capability 
+(test_shuttle.TestShuttleImporter.test_store_byte_unchanged_on_added_capability) ... ok
+test_store_byte_unchanged_on_malformed_manifest_schema 
+(test_shuttle.TestShuttleImporter.test_store_byte_unchanged_on_malformed_manifest_schema)
+pack-shuttle: STUB test root key used
+Malformed manifest without release dictionary raises ShuttleVerificationError, not KeyError. ... ok
+test_store_byte_unchanged_on_missing_manifest 
+(test_shuttle.TestShuttleImporter.test_store_byte_unchanged_on_missing_manifest) ... ok
+pack-shuttle: STUB test root key used
+pack-shuttle: STUB test root key used
+test_store_byte_unchanged_on_payload_tamper 
+(test_shuttle.TestShuttleImporter.test_store_byte_unchanged_on_payload_tamper) ... ok
+pack-shuttle: STUB test root key used
+test_store_byte_unchanged_on_untrusted_signing_key 
+(test_shuttle.TestShuttleImporter.test_store_byte_unchanged_on_untrusted_signing_key) ... ok
+pack-shuttle: STUB test root key used
+test_store_byte_unchanged_on_version_rollback 
+(test_shuttle.TestShuttleImporter.test_store_byte_unchanged_on_version_rollback) ... ok
+test_capabilities_broker_decides_high_risk_and_unavailable 
+(test_skills.TestSkills.test_capabilities_broker_decides_high_risk_and_unavailable)
+Declared capabilities are governed fail-closed by capabilities.py. ... ok
+test_clean_recipe_execution (test_skills.TestSkills.test_clean_recipe_execution) ... ok
+test_cli_clean_recipe_runs_without_demands (test_skills.TestSkills.test_cli_clean_recipe_runs_without_demands)
+Recipes that need no camera, voice, or model file execute cleanly. ... ok
+test_cli_recipe_refusal_creates_demand_entry (test_skills.TestSkills.test_cli_recipe_refusal_creates_demand_entry)
+Recipes requiring camera, voice, or model are refused and append a demand entry. ... ok
+test_cli_recipes_listing (test_skills.TestSkills.test_cli_recipes_listing)
+Verify /recipes command lists available recipes with resource markings. ... ok
+test_extra_unknown_slot_rejected (test_skills.TestSkills.test_extra_unknown_slot_rejected)
+A caller cannot pass undeclared slots to a recipe. ... ok
+test_hostile_slot_values_newlines_rejected_in_string_slots 
+(test_skills.TestSkills.test_hostile_slot_values_newlines_rejected_in_string_slots)
+Newlines are rejected in STRING and IDENTIFIER slots. ... ok
+test_hostile_slot_values_shell_metacharacters_rejected 
+(test_skills.TestSkills.test_hostile_slot_values_shell_metacharacters_rejected)
+Single-line STRING and IDENTIFIER slots reject shell metacharacters. ... ok
+test_identifier_slot_validation (test_skills.TestSkills.test_identifier_slot_validation)
+IDENTIFIER slots accept only [a-zA-Z0-9_.-]+. ... ok
+test_integer_slot_validation (test_skills.TestSkills.test_integer_slot_validation)
+INTEGER slots reject non-integers, booleans, and bounds violations. ... ok
+test_slot_value_cannot_add_a_step (test_skills.TestSkills.test_slot_value_cannot_add_a_step)
+A slot value containing text that looks like a step cannot add steps. ... ok
+test_slot_value_cannot_inject_commands (test_skills.TestSkills.test_slot_value_cannot_inject_commands)
+Slash commands in slot values are never parsed or executed as commands. ... ok
+test_text_slot_rejects_expansion_syntax (test_skills.TestSkills.test_text_slot_rejects_expansion_syntax)
+TEXT slots reject shell parameter expansion syntax like $(cmd) or ${VAR}. ... ok
+test_undeclared_capability_is_strictly_denied (test_skills.TestSkills.test_undeclared_capability_is_strictly_denied)
+A recipe step cannot invoke a capability that was not explicitly declared. ... ok
+test_answers_stay_in_ram_w5_privacy (test_study.TestStudySession.test_answers_stay_in_ram_w5_privacy)
+Answers stay in RAM; no answer files written to disk. ... ok
+test_load_questions_from_file (test_study.TestStudySession.test_load_questions_from_file)
+Questions load accurately from JSON and JSONL files. ... ok
+test_missing_mathd_cli_appends_demand_and_never_guesses_verdict 
+(test_study.TestStudySession.test_missing_mathd_cli_appends_demand_and_never_guesses_verdict)
+When mathd-cli is missing, a demand entry is logged and verdict is NEVER guessed. ... ok
+test_real_mathd_cli_integration_or_skip_loudly 
+(test_study.TestStudySession.test_real_mathd_cli_integration_or_skip_loudly)
+Tests use the real mathd-cli binary when built, and SKIP loudly when not. ... skipped 'SKIP LOUDLY: mathd-cli binary 
+is not built on this host; skipping live mathd-cli verification tests per A3.9 requirement.'
+test_create_takes_no_rollback_plan_and_stays_fail_closed 
+(test_updates.RollbackPlanContractTests.test_create_takes_no_rollback_plan_and_stays_fail_closed) ... ok
+test_proposal_is_unverified_and_never_applied 
+(test_updates.UpdateProposalTests.test_proposal_is_unverified_and_never_applied) ... ok
+
+----------------------------------------------------------------------
+Ran 134 tests in 3193.700s
+
+OK (skipped=4)
