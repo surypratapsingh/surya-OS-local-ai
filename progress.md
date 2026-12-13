@@ -17,6 +17,22 @@ Newest entry first. Each entry: Done / In progress / Next / Blockers.
 - Next (exact): continue `tests/tools/` with verify-disk (pure GPT/FAT checks), gen-fat32-corpus helpers, fuzz-disk classify(), mutate-mathd extract_failure_summary(); then decide on the rest. Lead decides: fix the three tool defects, the `cryptography` dependency in gen-test-key, and whether `check.sh` should run `tests/tools/`.
 - Blockers (owner): commit author on this machine is the owner's name and noreply email (matches main history, see entry 2026-11-08 on the commit email).
 
+## 2026-12-10 13:20 IST - Handoff: Claude usage limit reached mid-integration (claude)
+- Done: see the 13:00 entry. Issue #15 is pinned as the status board.
+- In progress when the limit hit: five Haiku builders on branches `int/k6-chain`, `int/audits`, `int/novacore-tests`, `int/lanes` and `int/n-series`. Any of them may be pushed, half pushed, or missing, and their PRs may or may not exist. The `check` run on `main` for 2d57e66 was not finished.
+- Next model, in this order:
+  1. Run `gh run list --branch main --limit 3`. If `check` is still red on `test_rollback_chain_and_refusals`, read `decisions.md` 2026-12-10 before changing anything.
+  2. Run `gh pr list` and `git branch -r | grep int/`. For each integration branch: if the PR exists with green CI, review it (read one test closely, plant one fault), then merge. If the branch is half done, redo its group from `docs/deadline-2026-12-16.md` on a fresh branch. Never force-push.
+  3. After each merge, close the source PRs it covers (#10, #11, #13, #14) with a link, and post status on issue #15.
+  4. Check `Documents/nova-autorun-state/<date>.log` for the 12:41 autorun run's result.
+- Blockers: same as the 13:00 entry.
+
+## 2026-12-10 13:00 IST - Restart for the 2026-12-16 deadline (claude)
+- Done: `check` on `main` was red since 1e58639 (and on every branch since about 2026-11-17) on `test_rollback_chain_and_refusals`. The cause was a stale buffered handle in the test, reproduced locally with a 128 KiB buffer and fixed in 2d57e66 (decision in `decisions.md`). The autorun task never ran from Task Scheduler because its copy lived in a virtualized AppData. It now lives in `Documents/nova-autorun-state`, falls back to `OPENROUTER_API_KEY` for its own process, and a run started at 12:41. `docs/deadline-2026-12-16.md` holds goals G1 to G6 and the pending-branch list. GitHub issue #15 is pinned as the shared status board.
+- In progress: five Haiku builders, each opening one integration PR: `int/k6-chain`, `int/audits`, `int/novacore-tests`, `int/lanes`, `int/n-series`.
+- Next: when each PR's CI is green, review it (one test read closely, one plant), merge it, close the source PRs #10, #11, #13 and #14 with a link, and post on issue #15. Then start G3 (K6 gate) and G5 (truth-backed plan ticks).
+- Blockers: the owner's `ANTHROPIC_*` user environment variables are gone (only `OPENROUTER_API_KEY` remains). The llm.asm module still needs WSL2.
+
 ## 2026-11-08 17:40 IST - Hourly autorun lane installed (claude)
 - Done: `tools/autorun/nova-autorun.ps1` is installed as Windows task `NOVA autorun`. It runs every hour from midnight with no end date, and at logon, and catches up after sleep (StartWhenAvailable). It runs Claude Code headless on `nvidia/nemotron-3-ultra-550b-a55b:free` through OpenRouter, in its own clone `Documents/nova-autorun`, on `docs/autorun-queue.md`. The script, not the agent, decides each push. Commits in the clone and, from now on, in the shared tree use the GitHub noreply address `<owner-email>`, so they count on the profile graph.
 - Test runs: run 1 failed on an inherited Claude login (fixed). Run 2: the agent made AR.1 and AR.2 in 35 turns and wrote "Test passes". The runner found 0 tests and held the push. Run 3: the agent started AR.3, then hit `429 ... free-models-per-day`. The runner pushed run 2's commits (316a267, 529ab2f) because its test gate ran the uncommitted AR.3 test, which passed. The gate is fixed: it now tests a worktree at HEAD, and each test file must run at least one test. `test_team_times.py` on `main` is still a bare function that runs 0 tests, and the log lines saying AR.1 and AR.2 are DONE are false. The lead wrote that into the next prompt (`last-hold.txt`).
