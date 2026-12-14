@@ -82,6 +82,18 @@ class DecodingTests(unittest.TestCase):
         tags = [intent.TAGS.index(t) for t in ("I-query", "I-query", "O", "B-query", "O", "O", "O", "O", "O")]
         self.assertEqual({"query": (0, 1)}, intent.first_spans(words, tags))
 
+    def test_a_repeated_start_tag_continues_the_span(self) -> None:
+        # v4 (N4e): "field trip consent form" tagged B B I I is one span, not "field".
+        words = intent.tokens("show me the field trip consent form")
+        tags = [intent.TAGS.index(t) for t in ("O", "O", "O", "B-query", "B-query", "I-query", "I-query")]
+        self.assertEqual({"query": (3, 6)}, intent.first_spans(words, tags))
+        # A start tag of another slot still begins that slot, and an O still ends a span.
+        words = intent.tokens("make a note called errands saying pick up milk")
+        tags = [intent.TAGS.index(t) for t in ("O", "O", "O", "O", "B-title", "O", "B-text", "B-text", "I-text")]
+        self.assertEqual({"title": (4, 4), "text": (6, 8)}, intent.first_spans(words, tags))
+        tags = [intent.TAGS.index(t) for t in ("O", "O", "O", "O", "B-title", "B-text", "I-text", "O", "B-title")]
+        self.assertEqual({"title": (4, 4), "text": (5, 6)}, intent.first_spans(words, tags))
+
     def test_app_names(self) -> None:
         offered = ("vscode", "calculator", "spotify")
         self.assertEqual("vscode", intent.match_app(["vs", "code"], offered))

@@ -315,7 +315,10 @@ def parse_minutes(span: str) -> int | None:
 
 
 def first_spans(words: list[Token], tags: list[int]) -> dict[str, tuple[int, int]]:
-    """slot -> (first token, last token) of its first span."""
+    """slot -> (first token, last token) of its first span.
+
+    v4 (N4e): inside a span, a B- tag of the same slot continues it (the
+    tagger often marks each new word of an unfamiliar name as a start)."""
     spans: dict[str, tuple[int, int]] = {}
     current: str | None = None
     for index, tag_id in enumerate(tags):
@@ -324,7 +327,7 @@ def first_spans(words: list[Token], tags: list[int]) -> dict[str, tuple[int, int
             current = None
             continue
         kind, slot = tag.split("-", 1)
-        if current == slot and kind == "I":
+        if current == slot:
             spans[slot] = (spans[slot][0], index)
             continue
         current = None

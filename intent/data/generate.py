@@ -105,7 +105,9 @@ chaiyya chaiyya|raabta|zinda|malang|the weeknd|taylor swift|ed sheeran|imagine d
 the beatles|ar rahman|shreya ghoshal|lata mangeshkar|kishore kumar|atif aslam|bts|eminem|adele|rock|pop
 hip hop|country|blues|reggae|edm|bollywood|punjabi|sufi|ghazals|instrumental|piano|white noise|ocean waves
 study beats|chill vibes|party playlist|focus playlist|road trip playlist|sleep playlist|morning playlist
-90s hits|old bollywood|guitar covers|kids songs playlist|meditation music playlist""".replace("\n", "|").split("|")))
+90s hits|old bollywood|guitar covers|kids songs playlist|meditation music playlist
+rain sounds|forest sounds|bird sounds|nature sounds|soft piano|soft rock|calm guitar|fireplace sounds
+lofi hip hop|carnatic violin|old ghazals|motivational songs|workout songs|sad songs|romantic songs""".replace("\n", "|").split("|")))
 
 TITLES = sorted(set("""lab results|chemistry homework|trip plan|packing list|book summary|monthly budget|exam timetable
 study plan|birthday invitation|cover letter|resignation letter|complaint letter|recipe ideas|movie list
@@ -140,11 +142,51 @@ def pseudo_word(rng: random.Random) -> str:
     return "".join(rng.choice(SYLLABLES) for _ in range(rng.randint(1, 3)))
 
 
-def filler(rng: random.Random, low: int = 1, high: int = 4) -> str:
-    """1-4 unfamiliar tokens: words from words.txt, made-up words, sometimes a number."""
-    parts = [rng.choice(WORDS) if rng.random() < 0.6 else pseudo_word(rng) for _ in range(rng.randint(low, high))]
-    if rng.random() < 0.15:
+# N4e: test3 showed spans stopping at the first small word inside a value
+# ("blue in green" -> "blue", "Rohan owes me 300" -> "Rohan owes"): words.txt
+# has no such words, so random values never held one. Now they sometimes do.
+CONNECTORS = ("in", "to", "for", "the", "of", "on", "with", "and", "from", "at", "me", "my", "up", "new",
+              "a", "is", "for the", "to the", "of the", "in the", "on the", "is in", "needs", "owes me", "by")
+
+
+def _template_words() -> list[str]:
+    """N4e: every word the templates and fixed chat use. A random value sometimes
+    borrows one ("wedding guest list", "music festival tickets", "pick up the
+    dry cleaning"), so a word that is often outside a span ("list", "music",
+    "pick") is still read by its place in the sentence."""
+    found: set[str] = set()
+    for lines in TEMPLATES.values():
+        for line in lines:
+            found.update(tokens(PART.sub(" ", line)))
+    for line in CHAT_FIXED + HARD_NEGATIVE_TEMPLATES + CHAT_FRAMES:
+        found.update(tokens(re.sub(r"\{\w+\}", " ", line)))
+    for values in (QUERIES, MUSIC, TITLES, LABELS):
+        for value in values:
+            found.update(tokens(value))
+    return sorted(found)
+
+
+_BORROWED: list[str] = []
+
+
+def _word(rng: random.Random, borrow: bool) -> str:
+    if not _BORROWED:
+        _BORROWED.extend(_template_words())
+    roll = rng.random()
+    if borrow and roll < 0.3:
+        return rng.choice(_BORROWED)
+    return rng.choice(WORDS) if roll < 0.72 else pseudo_word(rng)
+
+
+def filler(rng: random.Random, low: int = 1, high: int = 4, borrow: bool = False) -> str:
+    """1-4 unfamiliar tokens: words from words.txt, made-up words, sometimes a number.
+    N4e: from two parts on, small words sometimes join them."""
+    parts = [_word(rng, borrow) for _ in range(rng.randint(low, high))]
+    if rng.random() < 0.25:  # N4e: was 0.15; numbers inside names ("grade 11 chemistry")
         parts.insert(rng.randrange(len(parts) + 1), str(rng.randint(1, 2030)))
+    if len(parts) >= 2 and rng.random() < 0.45:
+        for _ in range(rng.randint(1, len(parts) - 1)):
+            parts.insert(rng.randrange(1, len(parts)), rng.choice(CONNECTORS))
     return " ".join(parts)
 
 
@@ -182,12 +224,14 @@ def duration(rng: random.Random) -> str:
 
 TEMPLATES: dict[str, list[str]] = {
     "music.play": [
+        "i want to hear {music}", "play {music} for me", "play the song {music}", "play some {music} songs please",  # N4e
         "play {music}", "play some {music}", "play {music} music", "play {music} songs", "play {music} on spotify",
         "put on {music}", "put on some {music} music", "i want to listen to {music}", "listen to {music}",
         "start playing {music}", "can you play {music}", "play my {music}", "play {music} from spotify",
         "i'd like to hear {music}", "queue up {music}", "play me {music}", "play {music} please",
     ],
     "docs.pdf": [
+        "make a pdf named {title}", "create a new pdf called {title}",  # N4e
         "make a pdf called {title}", "create a pdf named {title}", "make a pdf titled {title}",
         "create a pdf about {title}", "write a pdf named {title}", "new pdf called {title}",
         "make a pdf called {title} with {body}", "create a pdf named {title} saying {body}",
@@ -195,6 +239,7 @@ TEMPLATES: dict[str, list[str]] = {
         "generate a pdf called {title}", "make a pdf on {title}",
     ],
     "docs.word": [
+        "make a word file named {title}", "start a word document named {title}",  # N4e
         "create a word document named {title}", "make a word doc called {title}", "make a new document called {title}",
         "create a document about {title}", "start a new word file called {title}", "new document titled {title}",
         "make a docx called {title}", "create a document called {title} with {body}",
@@ -202,6 +247,7 @@ TEMPLATES: dict[str, list[str]] = {
         "create a new word document about {title}", "make a document titled {title}", "new word doc named {title}",
     ],
     "docs.text": [
+        "create a note called {title} saying {body}", "start a new text file called {title}", "make a text file called {title} with the text {body}",  # N4e
         "create a text file named {title}", "create a note called {title}", "make a text file called {title}",
         "new text document named {title}", "create a text document called {title} saying {body}",
         "make a txt file named {title}", "make a note called {title} with {body}", "create a plain text file called {title}",
@@ -216,6 +262,7 @@ TEMPLATES: dict[str, list[str]] = {
         "open a {app}", "open an {app}", "start a {app}", "get me a {app}", "launch a new {app} window",
     ],
     "files.find": [
+        "find anything named {query}", "find the {query}", "where did i keep the {query}", "find a file named {query}", "search my computer for {query}",  # N4e
         "find {query}", "find my {query}", "search for {query}", "look for {query}", "where is my {query}",
         "where are my {query}", "locate {query}", "locate my {query}", "search my files for {query}",
         "find files named {query}", "find the file {query}", "list files about {query}", "find the {query}",
@@ -225,6 +272,7 @@ TEMPLATES: dict[str, list[str]] = {
         "search the folder for {query}", "find every file with {query}", "is there a file named {query}",
     ],
     "files.open": [
+        "show me the {query}", "open the {query} papers", "open my {query} please", "show me my {query} file", "open up the {query}",  # N4e
         "open the file {query}", "open my {query}", "open the document {query}",
         "open the {query} file", "open my {query} file", "show me the {query} file", "pull up the {query}",
         "pull up my {query}", "open the {query} document", "open {query} file", "can you open my {query}",
@@ -233,6 +281,7 @@ TEMPLATES: dict[str, list[str]] = {
         "open the {query}", "bring up my {query} document", "open {query}",
     ],
     "media.play_pause": [
+        "resume playing", "hold the song for a second", "hold the music for a minute", "pause for a second", "unpause the music", "pause what is playing", "resume the playback",  # N4e
         "pause", "pause the music", "pause music", "play", "resume", "resume the music", "resume playback",
         "play music", "continue playing", "stop the music", "pause the video", "play the song",
         "unpause", "hit play", "hold the music", "pause the song", "pause playback", "resume the song",
@@ -240,24 +289,28 @@ TEMPLATES: dict[str, list[str]] = {
         "play it", "keep playing", "continue playing the song", "pause the movie", "resume the video",
     ],
     "media.next": [
+        "skip to the next one", "move on to the next track", "play another one",  # N4e
         "next song", "next track", "skip", "skip this song", "skip track", "play the next song",
         "go to the next track", "next", "change the song", "skip ahead", "skip this one", "next one",
         "play the next track", "move to the next song", "skip to the next song", "next song please",
         "i don't like this song skip it", "another song", "skip this track", "go to the next song",
     ],
     "media.previous": [
+        "go back one track", "go back to the previous one", "previous track nova",  # N4e
         "previous song", "previous track", "go back a song", "go back a track", "play the previous track",
         "back one track", "replay the previous song", "previous", "go to the previous song",
         "play the last track again", "back to the previous song", "previous one", "go back to the last song",
         "previous track please", "rewind to the previous song", "play the song before this",
     ],
     "volume.up": [
+        "volume up a little", "turn it up a little", "raise the volume a little bit", "make it a bit louder",  # N4e
         "volume up", "turn up the volume", "turn the volume up", "turn it up", "louder", "make it louder",
         "increase the volume", "raise the volume", "crank it up", "turn the sound up", "more volume",
         "boost the volume", "increase volume", "a bit louder", "louder please", "pump up the volume",
         "turn it up a bit", "up the volume", "can you make it louder", "i can barely hear it turn it up",
     ],
     "volume.down": [
+        "volume down a little", "turn it down a little", "lower the volume a bit", "make it a little quieter",  # N4e
         "volume down", "turn down the volume", "turn the volume down", "turn it down", "quieter",
         "make it quieter", "lower the volume", "decrease the volume", "too loud", "it is too loud",
         "reduce the volume", "softer", "a bit quieter", "lower it", "turn the sound down", "less volume",
@@ -293,6 +346,7 @@ TEMPLATES: dict[str, list[str]] = {
         "remind me in {num}", "set an alarm for {num} from now", "start a countdown of {num}",
     ],
     "memory.save": [
+        "make a note that {text}", "write down that {text}", "note down {text}", "save a note saying {text}",  # N4e
         "remember that {text}", "remember {text}", "note that {text}", "make a note that {text}",
         "save a note {text}", "save this note {text}", "write down that {text}", "don't let me forget that {text}",
         "keep in mind that {text}", "jot down {text}", "add a note {text}", "please remember {text}",
@@ -382,6 +436,24 @@ HARD_NEGATIVE_TEMPLATES = [
     "lock and key {thing5}", "set an example for {person}", "create a {thing5} for the world",
     "what does {verb2} mean", "time for {thing4}", "volume of {thing4}", "notes on {topic}", "music to my ears",
     "can you play a {game} with me", "let's play {game}", "play {game} with me", "write {topic} in my own words",
+    # N4e, from test3's and dev-hand's false actions (both are development data now).
+    "i love playing {game}", "i love {game}", "i enjoy playing {game}", "we were playing {game} all day",
+    "find a way to {verb}", "help me find a way to {verb}", "how can i find time to {verb}",
+    "lock in your answer", "lock in the answer", "lock screen wallpaper ideas", "lock screen ideas for my {device}",
+    "go back to sleep", "go back to {place}", "i want to go back to {place}", "let's go back to {concept}",
+    "that's okay", "it's okay", "that is okay with me", "okay that works",
+    "write a short note to {person}", "write a note to {person}", "write a thank you note to {person}",
+    "is it okay to skip {meal}", "should i skip {meal}", "skipping {meal} is bad",
+    "play is important for children", "play is good for {person}", "music is important to me",
+    "remember to {verb}", "remember to smile", "always remember to {verb}",
+    "open minded people", "an open minded {person}", "open book exams", "the door is open",
+    "i opened a new {thing4}", "my files are a mess", "my notes are messy", "the volume knob is broken",
+    "i set a new record", "the timer on my {device} is broken", "i lost my {object}",
+    "open the {physical}", "please open the {physical}", "can you open the {physical} for me", "close the {physical}",
+    "time flies", "time flies when you are having fun", "time heals everything", "time is precious", "time is up",
+    "the song stuck in my head is {w_adj}", "this song is stuck in my head", "i can't get this song out of my head",
+    "the last song was {w_adj}", "that song was {w_adj}", "the previous episode was {w_adj}", "the next episode is {w_adj}",
+    "time to go", "time to {verb}", "it's time to {verb}", "what a time to be alive", "time and tide wait for none",
 ]
 
 # N4c chat: frames around random words, random statements, arithmetic, short replies.
@@ -454,6 +526,9 @@ FILLS = {
     "game": ["chess", "ludo", "cricket", "carrom", "monopoly", "sudoku"],
     "thing4": ["visa", "loan", "bank account", "driving licence", "admission", "job"],
     "thing5": ["license", "community", "project", "model", "idea", "theory"],
+    "meal": ["breakfast", "lunch", "dinner", "a meal"],  # N4e
+    "w_adj": ["annoying", "great", "so catchy", "too long", "boring", "amazing", "sad"],
+    "physical": ["door", "window", "gate", "jar", "bottle", "curtains", "fridge", "box", "garage door", "main door"],
 }
 
 PREFIXES = ["", "", "", "", "please ", "hey nova ", "nova ", "can you ", "could you ", "would you ",
@@ -469,19 +544,19 @@ def fill_slot(rng: random.Random, slot: str) -> str:
         return rng.choice(APP_NAMES)
     random_value = rng.random() < 0.5
     if slot == "query":
-        return filler(rng) + rng.choice(FILE_SUFFIXES) if random_value else file_query(rng)
+        return filler(rng, borrow=True) + rng.choice(FILE_SUFFIXES) if random_value else file_query(rng)
     if slot == "music":
-        return filler(rng) if random_value else rng.choice(MUSIC)
+        return filler(rng, borrow=True) if random_value else rng.choice(MUSIC)
     if slot == "title":
-        return filler(rng) if random_value else rng.choice(TITLES)
+        return filler(rng, borrow=True) if random_value else rng.choice(TITLES)
     if slot == "body":
-        return filler(rng, 2, 7) if random_value else rng.choice(BODIES)
+        return filler(rng, 2, 7, borrow=True) if random_value else rng.choice(BODIES)
     if slot == "num":
         return duration(rng)
     if slot == "label":
-        return filler(rng, 1, 4) if rng.random() < 0.5 else rng.choice(LABELS)
+        return filler(rng, 1, 4, borrow=True) if rng.random() < 0.5 else rng.choice(LABELS)
     if slot == "text":
-        return filler(rng, 2, 9) if rng.random() < 0.5 else rng.choice(NOTES)
+        return filler(rng, 2, 9, borrow=True) if rng.random() < 0.5 else rng.choice(NOTES)
     raise KeyError(slot)
 
 
@@ -536,6 +611,8 @@ def decorate(rng: random.Random, text: str, tags: list[str], intent: str) -> tup
     if intent in {"time.now", "chat"} and prefix in VERB_ONLY:
         prefix = ""
     suffix = rng.choice(SUFFIXES) if intent != "chat" else rng.choice(["", "", "", " please", " nova"])
+    if intent.startswith(("media.", "volume.")) and rng.random() < 0.2:  # N4e
+        suffix = rng.choice([" a little", " a bit", " a little bit", " for a second", " for a moment"]) + suffix
     ending = rng.choice(ENDINGS)
     full = prefix + text + suffix + ending
     full_tags = ["O"] * len(tokens(prefix)) + tags + ["O"] * len(tokens(suffix + ending))
