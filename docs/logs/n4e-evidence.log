@@ -34,3 +34,28 @@ dev-hand {'lines': 57, 'action_lines': 31, 'chat_lines': 26, 'right_actions': 30
 ## 6. Rust/Python agreement, decoding test with a plant
 fixture regenerated: intent-train fixture -> 14 cases; test_intent: Ran 18 tests OK
 plant (old rule 'continue only on I-'): FAIL test_a_repeated_start_tag_continues_the_span (and the dev gate)
+
+## 7. The one-time scoring on test4 at 0.95 (after commit 7180f18 froze the model)
+test4 {'lines': 153, 'action_lines': 98, 'chat_lines': 55, 'right_actions': 84, 'missed_actions': 7, 'wrong_actions': 7, 'false_actions': 3}
+   ('missed', 'open microsoft word for me nova', {'route': 'chat'})
+   ('WRONG ACTION', 'open the insurance policy document', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'insurance policy'}})
+   ('missed', 'where is my offer letter', {'route': 'chat'})
+   ('missed', 'hit pause on the lecture video', {'route': 'chat'})
+   ('missed', 'skip this boring song', {'route': 'chat'})
+   ('missed', 'increase the volume by a notch', {'route': 'chat'})
+   ('WRONG ACTION', 'lock the computer while I am away', {'route': 'action', 'capability': 'files.find', 'args': {'query': 'while'}})
+   ('missed', "what's the time in my place now", {'route': 'chat'})
+   ('missed', 'wake me up in 25 minutes', {'route': 'chat'})
+   ('WRONG ACTION', 'put on arijit singh songs', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'arijit singh'}})
+   ('WRONG ACTION', 'i want to listen to old hindi songs', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'old hindi'}})
+   ('WRONG ACTION', 'play classical guitar music', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'classical guitar'}})
+   ('WRONG ACTION', 'can you play a r rahman', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'rahman'}})
+   ('WRONG ACTION', 'make a text file called quotes with the text stay hungry stay foolish', {'route': 'action', 'capability': 'docs.create', 'args': {'title': 'quotes', 'format': 'txt', 'text': ''}})
+   ('FALSE ACTION', 'my sister plays the violin', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'sister'}})
+   ('FALSE ACTION', 'search engines are amazing', {'route': 'action', 'capability': 'files.find', 'args': {'query': 'engines'}})
+   ('FALSE ACTION', 'can you keep a secret', {'route': 'action', 'capability': 'media.control', 'args': {'action': 'play_pause'}})
+
+Gate (N4c numbers, unchanged): 0 actions on chat lines, at most 2 wrong, at least 85% right (84 of 98).
+RESULT: FAILS. 3 chat lines read as actions (need 0) and 7 wrong actions (need at most 2); 84 of 98 right meets the 85% line.
+Note: 3 of the 7 wrong are names ending in 'songs' or 'music' that the generator's templates ('play {music} songs') tag outside the name while test4's labels keep them; one ('a r rahman') loses single letters. These are my labelling choices in test4 and stay as written: test4 was committed first and is not changed.
+test4 is now spent and may guide a v5; a v5 needs a new test set committed first.
