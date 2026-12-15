@@ -207,16 +207,27 @@ class Fuzzer:
         fd, self.tmp_name = tempfile.mkstemp(prefix="d3-fat32-", suffix=".img")
         os.close(fd)
         self.tmp = Path(self.tmp_name)
-        self.tmp.write_bytes(self.original)
-        self.fh = open(self.tmp, "r+b")
+        self.fh = None
+        try:
+            self.tmp.write_bytes(self.original)
+            self.fh = open(self.tmp, "r+b")
 
-        self.probes: list[tuple[str, int, int]] = []  # (label, offset, new byte)
-        # offset -> mask of bits whose change violates an invariant. FAT32
-        # entries are 28-bit (spec 4.1), so the top nibble of a FAT[1] byte is
-        # reserved: a flip there is NOT a violation and must not be graded.
-        self.exact_offsets: dict[int, int] = {}
-        self.crash_kinds: dict[str, int] = {}
-        self._build_probes()
+            self.probes: list[tuple[str, int, int]] = []  # (label, offset, new byte)
+            # offset -> mask of bits whose change violates an invariant. FAT32
+            # entries are 28-bit (spec 4.1), so the top nibble of a FAT[1] byte is
+            # reserved: a flip there is NOT a violation and must not be graded.
+            self.exact_offsets: dict[int, int] = {}
+            self.crash_kinds: dict[str, int] = {}
+            self._build_probes()
+        except Exception:
+            self.close()
+            raise
+
+    def __enter__(self) -> Fuzzer:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
 
     # -- probe construction -------------------------------------------------
 
@@ -487,7 +498,8 @@ class Fuzzer:
         return fp_by_region, crashes, crash_examples
 
     def close(self) -> None:
-        self.fh.close()
+        if self.fh is not None and not self.fh.closed:
+            self.fh.close()
         try:
             self.tmp.unlink()
         except OSError:
@@ -506,8 +518,7 @@ def main() -> int:
         print(f"fuzz-fat32: image {image} not found", file=sys.stderr)
         return 2
 
-    fz = Fuzzer(load_target(), image, args.iterations, args.seed)
-    try:
+    with Fuzzer(load_target(), image, args.iterations, args.seed) as fz:
         lay = fz.layout
         print(f"fuzz-fat32: image {image} ({len(fz.original)} bytes), "
               f"{args.iterations} iterations, seed {args.seed:#x}")
@@ -536,8 +547,6 @@ def main() -> int:
         ok = total_crashes == 0 and struct_fp == 0 and probe_fp == 0
         print(f"fuzz-fat32: {'PASS' if ok else 'FAIL'}")
         return 0 if ok else 1
-    finally:
-        fz.close()
 
 
 if __name__ == "__main__":
