@@ -14,11 +14,16 @@ Order of decisions for a line that is not a slash command:
    runs its action without asking the router; a "chat" lesson sends the words
    to chat; a "not" lesson lets the router answer, but not with the capability
    the owner refused for these words.
-3. Otherwise the router (if configured) sees the owner's words and the
+3. (N7, only with `[desktop] pc_control = true`) A quick command, a fixed
+   sentence such as "set the volume to 40" or "close spotify" that names an
+   available action and, where it takes one, a name the owner listed
+   (pccontrol.quick_command), proposes that action without the router. A
+   "not" lesson for those words and that capability still stops it.
+4. Otherwise the router (if configured) sees the owner's words and the
    offered actions, and nothing else (router.py).
-4. A chat route goes to the companion, which does see recalled notes and
+5. A chat route goes to the companion, which does see recalled notes and
    history, and has no way to act.
-5. An action is shown to the owner for confirmation when the capability
+6. An action is shown to the owner for confirmation when the capability
    requires it, or when the owner turned on `confirm_all_actions` and the
    action is not a "do" lesson the owner trusts (`trust_learned`, on by
    default). Otherwise the broker runs it at once. The broker checks every
@@ -40,6 +45,7 @@ import re
 from .capabilities import CATALOGUE, CapabilityBroker, DispatchResult, argument_problem
 from .companion import Companion
 from .desktop import DesktopBridge
+from .pccontrol import quick_command
 from .router import CHAT_ROUTE, Router
 from .teaching import NEVER_LEARNED, TeachingStore, key
 
@@ -126,6 +132,10 @@ class Assistant:
                 return self._propose_or_run(text, lesson.capability, lesson.arguments, learned=True)
             note = f"\n[learned: the lesson for these words no longer fits ({stale}); it was not used]"
 
+        quick = self._quick(text)
+        if quick is not None and not (lesson is not None and lesson.verdict == "not" and quick[0] == lesson.capability):
+            return self._propose_or_run(text, quick[0], quick[1], learned=False) + note
+
         if self.router is None:
             return self.companion.reply(text) + note
         route = self.router.route(text)
@@ -151,6 +161,15 @@ class Assistant:
         self.pending = Pending(capability, dict(arguments), text, learned)
         what = self.bridge.describe(capability, arguments) if self.bridge else capability
         return f"NOVA would {what} ({capability}). Type yes to do it, or no to cancel.{mark}"
+
+    def _quick(self, text: str) -> tuple[str, dict[str, object]] | None:
+        """N7: the action a quick command names, if it may be offered now."""
+        if self.bridge is None or not self.bridge.config.pc_control:
+            return None
+        found = quick_command(text, self.bridge.available(), self.bridge.config.apps, self.bridge.config.sites)
+        if found is None or not self.broker.runnable(found[0]) or self._unusable(*found) is not None:
+            return None
+        return found
 
     def _unusable(self, capability: str, arguments: Mapping[str, object]) -> str | None:
         """Why a learned action cannot be offered now (configuration changed), or None."""

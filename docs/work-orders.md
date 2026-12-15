@@ -1309,6 +1309,39 @@ speech recognisers write it, is not read as yes.
 > **Done when** an overheard canary line said while an offer waits reaches no
 > file and does not cancel the offer; an expired offer cannot be confirmed; and
 > planted breaks of each rule are caught.
+
+## N7 · PC control, after OpenUltron — lead (claude)
+
+The owner asked on 2026-12-15, after an Instagram reel of OpenUltron
+(github.com/codeWithNitish01/OpenUltron, Apache-2.0, built on Stanford's
+OpenJarvis), for an assistant that "can physically open app, change things",
+"more than better than this". Ideas only; no OpenUltron code is copied. Built
+on its own branch; main stays as it was for the 2026-12-16 demo.
+
+> 1. `[desktop] pc_control = true` (off by default) offers five actions:
+>    **`system.info`** (CPU load, memory, disk, battery, uptime; observe only),
+>    **`volume.set`** `{level}` 0-100, **`web.open`** `{site}` (a name from
+>    `[desktop.sites]`, each an `https://` address the owner wrote),
+>    **`apps.close`** `{app}` (a name from `[desktop.apps]`; the owner's own
+>    processes of that program get SIGTERM, never SIGKILL), and
+>    **`temp.clean`** (the owner's own regular files in the temp folder, not
+>    changed for a day; links, pipes and linked folders are left alone).
+> 2. `apps.close` and `temp.clean` are HIGH risk and always wait for the
+>    owner's typed yes, whatever `confirm_all_actions` says. The offer says
+>    how many copies are running, or how many files and how many MB would go.
+>    MCP clients may not be given either.
+> 3. Quick commands: fixed sentences ("set the volume to 40", "close
+>    notepad", "how is my pc doing", "open youtube", "clean my temp files")
+>    reach these actions without any model, through the same broker and the
+>    same confirmation rules. A listed app wins over a site of the same name.
+> 4. Stdlib only, no shell. Windows parts are written from Microsoft's
+>    documentation and marked UNVERIFIED.
+>
+> **Oracles:** procps `free -b` and coreutils `df -B1` for the numbers; real
+> processes for closing (the listed one ends by SIGTERM, a plain `sleep` and
+> another user's copy survive); a real folder tree for cleaning; pactl(1) for
+> the argv. **Done when** every new test passes, every plant is caught, and the
+> rest of the suite is unchanged.
 ---
 
 # The scorecard, as gates

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from types import MappingProxyType
 import tomllib
 
 from .capabilities import CATALOGUE
@@ -40,6 +41,11 @@ class DesktopConfig:
     # music.play may hand the words to Spotify's own search (Spotify goes online).
     documents_folder: Path | None = None
     spotify_search: bool = False
+    # N7: PC control (system.info, volume.set, apps.close, web.open, temp.clean)
+    # and the quick commands; off unless the owner turns it on. web.open opens
+    # only these sites, by name.
+    pc_control: bool = False
+    sites: Mapping[str, str] = MappingProxyType({})
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,8 @@ class McpConfig:
 NOT_FOR_MCP = {
     "memory.save": "it needs your typed yes, and MCP cannot carry that from NOVA's own window",
     "timer.set": "it announces in NOVA's own window, and an MCP server has none",
+    "apps.close": "it needs your typed yes, and MCP cannot carry that from NOVA's own window",
+    "temp.clean": "it deletes files and needs your typed yes, which MCP cannot carry",
 }
 
 
@@ -93,6 +101,9 @@ class RuntimeConfig:
 
 # An application name the owner says or types: short, lower case, no spaces.
 APP_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}\Z")
+# N7: a site web.open may open. https only; printable ASCII with no spaces,
+# quotes or angle brackets; at most 300 characters.
+SITE_URL = re.compile(r"(?=[\x21-\x7e]{9,300}\Z)https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[^\s\"'<>\\^`{|}]*)?")
 SCHEMA_FILE_TOKEN = "{schema_file}"
 
 
@@ -245,7 +256,7 @@ def _model_config(model_raw: dict[str, object], section: str) -> ModelConfig:
 
 def _desktop_config(table: dict[str, object]) -> DesktopConfig:
     """[desktop]: absolute paths only, nothing expanded, unknown keys refused."""
-    unknown = sorted(set(table) - {"apps", "folders", "confirm_all_actions", "documents_folder", "spotify_search"})
+    unknown = sorted(set(table) - {"apps", "folders", "confirm_all_actions", "documents_folder", "spotify_search", "pc_control", "sites"})
     if unknown:
         raise ConfigError("[desktop] has unknown key(s): " + ", ".join(unknown))
 
@@ -291,6 +302,19 @@ def _desktop_config(table: dict[str, object]) -> DesktopConfig:
     spotify_search = table.get("spotify_search", False)
     if not isinstance(spotify_search, bool):
         raise ConfigError("desktop.spotify_search must be a boolean")
+    pc_control = table.get("pc_control", False)
+    if not isinstance(pc_control, bool):
+        raise ConfigError("desktop.pc_control must be a boolean")
+    sites_raw = _table(table.get("sites", {}), "desktop.sites")
+    sites: dict[str, str] = {}
+    for name, url in sites_raw.items():
+        if not APP_NAME.match(name):
+            raise ConfigError(f"desktop.sites: {name!r} must be 1-32 lower-case letters, digits, '-' or '_'")
+        if not isinstance(url, str) or not SITE_URL.fullmatch(url):
+            raise ConfigError(
+                f"desktop.sites.{name} must be an https:// address of at most 300 characters with no spaces"
+            )
+        sites[name] = url
 
     return DesktopConfig(
         apps=apps,
@@ -298,4 +322,6 @@ def _desktop_config(table: dict[str, object]) -> DesktopConfig:
         confirm_all_actions=confirm_all,
         documents_folder=documents_folder,
         spotify_search=spotify_search,
+        pc_control=pc_control,
+        sites=MappingProxyType(sites),
     )

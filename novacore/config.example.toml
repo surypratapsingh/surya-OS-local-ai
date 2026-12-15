@@ -39,11 +39,21 @@ max_output_chars = 2000
 confirm_all_actions = true
 # files.find and files.open search only inside these folders (absolute paths).
 folders = ["C:/Users/you/Documents", "C:/Users/you/Music"]
+# N7: PC control. true adds system.info, volume.set, web.open (the sites
+# below), apps.close (the apps below) and temp.clean, and quick commands such
+# as "set the volume to 40" or "close notepad" that need no model.
+# apps.close and temp.clean always wait for your typed yes.
+pc_control = false
 
 # apps.open starts only these, by name. The program must be an absolute path.
 [desktop.apps]
 notepad = ["C:/Windows/System32/notepad.exe"]
 calculator = ["C:/Windows/System32/calc.exe"]
+
+# N7: web.open opens only these, by name. https:// addresses only.
+[desktop.sites]
+youtube = "https://www.youtube.com"
+gmail = "https://mail.google.com"
 
 # Optional (N2): always-on voice, offline. Run with --voice. A listener program
 # hears the microphone and prints text; NovaCore acts only on lines that start

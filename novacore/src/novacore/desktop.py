@@ -13,6 +13,12 @@ with arguments the broker has already checked against `arg_specs()`:
 - No executor uses a shell. Helper programs are found by name on PATH and run
   with a fixed argv (Linux), or reached through documented Windows API calls.
 
+- N7 (`pc_control = true` only): `system.info` reads the computer's state;
+  `volume.set` sets a level 0-100; `web.open` opens a site the owner listed
+  by name; `apps.close` asks a listed app to quit and `temp.clean` deletes the
+  owner's old temp files, both only after the owner's typed yes. The parts
+  that read and change the computer live in `pccontrol.py`.
+
 The Windows back-end is written from Microsoft's documentation and has not
 been run by this work order's tests (they run on Linux).
 """
@@ -27,11 +33,12 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from typing import Protocol
 
 from urllib.parse import quote
 
-from . import documents
+from . import documents, pccontrol
 from .capabilities import ActionResult, ArgSpec, ChoiceArg, IntArg, TextArg
 from .config import DesktopConfig
 from .memory import MemoryStore
@@ -71,6 +78,11 @@ ACTION_ORDER = (
     "timer.set",
     "memory.save",
     "docs.create",
+    "system.info",
+    "volume.set",
+    "web.open",
+    "apps.close",
+    "temp.clean",
 )
 
 
@@ -106,6 +118,13 @@ class Platform(Protocol):
     def volume(self, action: str) -> None: ...
 
     def lock(self) -> None: ...
+
+    # N7. Only called with pc_control = true.
+    def set_volume(self, level: int) -> None: ...
+
+    def running(self, program: str) -> int: ...
+
+    def close(self, program: str) -> int: ...
 
 
 class LinuxPlatform:
@@ -169,8 +188,9 @@ class LinuxPlatform:
         self._detach((self._tool("xdg-open"), str(path)))
 
     def open_uri(self, uri: str) -> None:
-        # Only "spotify:search:" + percent-encoded words reach here (desktop.py,
-        # _play_music): it cannot start with "-", so it is not read as an option.
+        # Only "spotify:search:" + percent-encoded words (_play_music) and an
+        # owner-listed "https://" address (web.open, checked by config.SITE_URL)
+        # reach here: neither can start with "-", so neither is read as an option.
         self._detach((self._tool("xdg-open"), uri))
 
     def media(self, action: str) -> None:
@@ -187,6 +207,18 @@ class LinuxPlatform:
 
     def lock(self) -> None:
         self._call((self._tool("loginctl"), "lock-session"))
+
+    # --- N7 ---
+
+    def set_volume(self, level: int) -> None:
+        # pactl(1): set-sink-volume SINK VOLUME, where "40%" is a level, not a step.
+        self._call((self._tool("pactl"), "set-sink-volume", "@DEFAULT_SINK@", f"{int(level)}%"))
+
+    def running(self, program: str) -> int:
+        return len(pccontrol.linux_processes(program))
+
+    def close(self, program: str) -> int:
+        return pccontrol.linux_close(pccontrol.linux_processes(program))
 
 
 class WindowsPlatform:
@@ -257,6 +289,39 @@ class WindowsPlatform:
         if not self._user32.LockWorkStation():
             raise PlatformError(f"LockWorkStation failed (Windows error {self._ctypes.get_last_error()})")
 
+    # --- N7 (UNVERIFIED) ---
+
+    def set_volume(self, level: int) -> None:
+        # No stdlib call sets an exact level, so: 50 steps down to 0, then up.
+        # Each volume key press moves the Windows mixer by 2 points.
+        self._press(self._VK["down"], 50)
+        self._press(self._VK["up"], round(int(level) / 2))
+
+    def _tasklist(self, image: str) -> int:
+        tool = shutil.which("tasklist")
+        if not tool:
+            raise PlatformError("tasklist is not available on this computer")
+        done = subprocess.run(
+            [tool, "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+        )
+        rows = done.stdout.decode("utf-8", "replace").splitlines()
+        return sum(1 for row in rows if row.casefold().startswith(f'"{image.casefold()}"'))
+
+    def running(self, program: str) -> int:
+        return self._tasklist(Path(program).name)
+
+    def close(self, program: str) -> int:
+        image = Path(program).name
+        count = self._tasklist(image)
+        if count:
+            tool = shutil.which("taskkill")
+            if not tool:
+                raise PlatformError("taskkill is not available on this computer")
+            # Without /F, taskkill asks each window to close, as its own X button would.
+            subprocess.run([tool, "/IM", image], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        return count
+
 
 def host_platform() -> Platform | None:
     """The back-end for this computer, or None where none exists (then the
@@ -298,6 +363,9 @@ class DesktopBridge:
         notify: Callable[[str], None] = print_notice,
         clock: Callable[[], datetime] = _local_now,
         start_timer: Callable[[float, Callable[[], None]], None] = _start_timer,
+        info_reader: Callable[[], pccontrol.SystemInfo] | None = None,
+        temp_root: Path | None = None,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.config = config
         self.platform = platform
@@ -309,6 +377,10 @@ class DesktopBridge:
         self._documents = Path(_canonical(config.documents_folder)) if config.documents_folder else None
         self._lock = threading.Lock()
         self._active_timers = 0
+        # N7
+        self._info_reader = info_reader if info_reader is not None else pccontrol.host_info_reader()
+        self._temp_root = Path(os.path.realpath(temp_root)) if temp_root is not None else pccontrol.temp_folder()
+        self._wall_clock = wall_clock
 
     # --- what the broker and the router ask -------------------------------
 
@@ -328,6 +400,17 @@ class DesktopBridge:
                 names.add("music.play")
         if self._documents is not None:
             names.add("docs.create")
+        if self.config.pc_control:
+            if self._info_reader is not None:
+                names.add("system.info")
+            if self._temp_root.parent != self._temp_root:  # never a whole drive
+                names.add("temp.clean")
+            if self.platform is not None:
+                names.add("volume.set")
+                if self.config.apps:
+                    names.add("apps.close")
+                if self.config.sites:
+                    names.add("web.open")
         return frozenset(names)
 
     def arg_specs(self, name: str) -> Mapping[str, ArgSpec]:
@@ -347,6 +430,11 @@ class DesktopBridge:
                 "format": ChoiceArg(documents.FORMATS),
                 "text": TextArg(0, 2000),
             },
+            "system.info": {},
+            "volume.set": {"level": IntArg(0, 100)},
+            "web.open": {"site": ChoiceArg(tuple(self.config.sites))},
+            "apps.close": {"app": ChoiceArg(tuple(self.config.apps))},
+            "temp.clean": {},
         }
         return specs[name]
 
@@ -385,6 +473,15 @@ class DesktopBridge:
                 "make a pdf called physics notes",
                 {"title": "physics notes", "format": "pdf", "text": ""},
             ),
+            "system.info": ("Tell the computer's CPU, memory, disk, battery and uptime.", "how is my pc doing", {}),
+            "volume.set": ("Set the speaker volume to a level from 0 to 100.", "set the volume to 40", {"level": 40}),
+            "web.open": (
+                "Open a website the owner listed, by its name.",
+                f"open {next(iter(self.config.sites), 'youtube')}",
+                {"site": next(iter(self.config.sites), "youtube")},
+            ),
+            "apps.close": ("Close a running application by its name.", f"close {first_app}", {"app": first_app}),
+            "temp.clean": ("Delete old temporary files to free disk space.", "clean my temp files", {}),
         }
         available = self.available()
         result = []
@@ -428,7 +525,35 @@ class DesktopBridge:
         if name == "docs.create":
             body = f' with the text "{arguments["text"]}"' if arguments["text"] else ""
             return f'create a {arguments["format"]} document "{arguments["title"]}"{body}'
+        if name == "system.info":
+            return "tell you how this computer is doing (CPU, memory, disk, battery)"
+        if name == "volume.set":
+            return f"set the volume to {arguments['level']}%"
+        if name == "web.open":
+            site = str(arguments["site"])
+            return f'open the website "{site}" ({self.config.sites.get(site, "not listed")})'
+        if name == "apps.close":
+            return self._describe_close(str(arguments["app"]))
+        if name == "temp.clean":
+            scan = pccontrol.scan_temp(self._temp_root, now=self._wall_clock())
+            more = "+" if scan.cut_short else ""
+            return (
+                f"delete {len(scan.files)}{more} of your files ({pccontrol.megabytes(scan.total_bytes)}) "
+                f"older than a day from {self._temp_root}"
+            )
         raise KeyError(name)
+
+    def _describe_close(self, app: str) -> str:
+        line = f'close the application "{app}"'
+        if self.platform is None or app not in self.config.apps:
+            return line
+        try:
+            count = self.platform.running(self.config.apps[app][0])
+        except PlatformError:
+            return line + " (could not check whether it is running)"
+        if count == 0:
+            return line + " (it does not seem to be running)"
+        return line + f" ({count} running; unsaved work in it may be lost)"
 
     def run(self, name: str, arguments: dict[str, object]) -> ActionResult:
         handlers: dict[str, Callable[[dict[str, object]], ActionResult]] = {
@@ -443,6 +568,11 @@ class DesktopBridge:
             "memory.save": self._save_note,
             "music.play": self._play_music,
             "docs.create": self._create_document,
+            "system.info": self._system_info,
+            "volume.set": self._set_volume,
+            "web.open": self._open_site,
+            "apps.close": self._close_app,
+            "temp.clean": self._clean_temp,
         }
         try:
             return handlers[name](arguments)
@@ -628,3 +758,40 @@ class DesktopBridge:
             # The file exists either way: say so, and say what did not happen.
             return ActionResult(True, f"Created {path.name} in your documents folder, but could not open it: {error}")
         return ActionResult(True, f"Created {path.name} in your documents folder and opened it.")
+
+    # --- N7 PC control ---------------------------------------------------------------
+
+    def _system_info(self, arguments: dict[str, object]) -> ActionResult:
+        assert self._info_reader is not None
+        return ActionResult(True, pccontrol.format_info(self._info_reader()))
+
+    def _set_volume(self, arguments: dict[str, object]) -> ActionResult:
+        assert self.platform is not None
+        level = int(arguments["level"])  # type: ignore[call-overload]
+        self.platform.set_volume(level)
+        return ActionResult(True, f"Volume set to {level}%.")
+
+    def _open_site(self, arguments: dict[str, object]) -> ActionResult:
+        assert self.platform is not None
+        site = str(arguments["site"])
+        url = self.config.sites[site]
+        self.platform.open_uri(url)
+        return ActionResult(True, f'Opened "{site}" in your browser. The browser, not NOVA, goes online.')
+
+    def _close_app(self, arguments: dict[str, object]) -> ActionResult:
+        assert self.platform is not None
+        name = str(arguments["app"])
+        closed = self.platform.close(self.config.apps[name][0])
+        if closed == 0:
+            return ActionResult(True, f'"{name}" is not running; nothing was closed.')
+        return ActionResult(True, f'Asked "{name}" to quit ({closed} process{"es" if closed != 1 else ""}).')
+
+    def _clean_temp(self, arguments: dict[str, object]) -> ActionResult:
+        now = self._wall_clock()
+        scan = pccontrol.scan_temp(self._temp_root, now=now)
+        if not scan.files:
+            return ActionResult(True, "No old temp files of yours to delete.")
+        deleted, freed, skipped = pccontrol.clean_temp(self._temp_root, scan, now=now)
+        note = f" {skipped} could not be deleted (in use, or changed) and were left." if skipped else ""
+        more = " There were more; say it again to continue." if scan.cut_short else ""
+        return ActionResult(True, f"Deleted {deleted} old temp files, {pccontrol.megabytes(freed)} freed.{note}{more}")

@@ -18,6 +18,12 @@ and a narrow future path to capabilities and signed update review.
   note. Actions run only through the capability broker, by the rules in
   [SCOPE.md](SCOPE.md), after your typed `yes` where confirmation applies.
   Voice comes in N2.
+- (N7, `[desktop] pc_control = true`) PC control: how the computer is doing
+  (CPU, memory, disk, battery), an exact volume level, websites you list by
+  name, closing an app you list and deleting your old temp files. The last
+  two always wait for your typed yes. Quick commands such as "set the volume
+  to 40" work without any model. Ideas credited to OpenUltron in the top
+  README.
 
 ## What this is not
 

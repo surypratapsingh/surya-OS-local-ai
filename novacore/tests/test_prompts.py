@@ -51,6 +51,12 @@ VOCABULARY = frozenset(
         # N5 skills (same three-place rule).
         "music.play",
         "docs.create",
+        # N7 PC control.
+        "system.info",
+        "volume.set",
+        "web.open",
+        "apps.close",
+        "temp.clean",
     }
 )
 

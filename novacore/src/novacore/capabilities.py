@@ -259,6 +259,33 @@ CATALOGUE: dict[str, Capability] = {
         "Create a new PDF, Word or text document in the owner's documents folder and open it.",
         "desktop",
     ),
+    # N7 PC control. Off unless [desktop] pc_control = true. Closing an app and
+    # deleting temp files always wait for the owner's typed yes.
+    "system.info": Capability(
+        "system.info", Risk.OBSERVE, False, True,
+        "Tell this computer's CPU load, memory, disk space, battery and uptime.",
+        "desktop",
+    ),
+    "volume.set": Capability(
+        "volume.set", Risk.LOW, False, True,
+        "Set the speaker volume to a level from 0 to 100.",
+        "desktop",
+    ),
+    "web.open": Capability(
+        "web.open", Risk.LOW, False, True,
+        "Open one website the owner listed by name in the default browser.",
+        "desktop",
+    ),
+    "apps.close": Capability(
+        "apps.close", Risk.HIGH, True, True,
+        "Ask a running application the owner listed by name to quit (unsaved work may be lost).",
+        "desktop",
+    ),
+    "temp.clean": Capability(
+        "temp.clean", Risk.HIGH, True, True,
+        "Delete the owner's own files older than a day from the temp folder, after showing how many and how big.",
+        "desktop",
+    ),
     "updates.apply": Capability(
         "updates.apply", Risk.CRITICAL, True, False,
         "Blocked until signed packages, rollback, and the kernel capability system exist.",
