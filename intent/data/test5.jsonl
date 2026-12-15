@@ -51,7 +51,7 @@
 {"text": "lock up my laptop", "route": "action", "capability": "system.lock", "args": {}}
 {"text": "what's the time right now nova", "route": "action", "capability": "time.now", "args": {}}
 {"text": "tell me what time it is", "route": "action", "capability": "time.now", "args": {}}
-{"text": "tell me today's date", "route": "action", "capability": "time.now", "args": {}}
+{"text": "what date is it today nova", "route": "action", "capability": "time.now", "args": {}}
 {"text": "which day of the week is it", "route": "action", "capability": "time.now", "args": {}}
 {"text": "can you check the time for me", "route": "action", "capability": "time.now", "args": {}}
 {"text": "set a timer for 8 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 8, "label": ""}}
@@ -111,7 +111,7 @@
 {"text": "what is the difference between pdf and docx", "route": "chat"}
 {"text": "I need to find a new hobby", "route": "chat"}
 {"text": "how do I find the median of a list", "route": "chat"}
-{"text": "why do leaves change colour", "route": "chat"}
+{"text": "why does the moon change shape", "route": "chat"}
 {"text": "I feel sleepy today", "route": "chat"}
 {"text": "that was very useful", "route": "chat"}
 {"text": "what should I eat for breakfast", "route": "chat"}
