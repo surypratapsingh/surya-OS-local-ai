@@ -1,6 +1,7 @@
 # NOVA — Super-Senior Architecture Blueprint & 20–40 Hour Sprint (`todo.md`)
 
 > **Date:** 2026-10-22
+> **Updated 2026-12-15:** section 3 reconciled with main at b3dc077; live goals are in docs/deadline-2026-12-16.md.
 > **Authority:** Super-Senior Architecture & Verification Review (`AGENTS.md`, `docs/work-orders.md`, `docs/team.md`)
 > **Agents:** `antigravity` (Google Antigravity — AG) and `freebuff` (Freebuff — FB)
 > **Rule:** Every work order requires (1) the author's `AGENTS.md` end-of-task block with verbatim command output, and (2) the partner agent's adversarial cross-review in `docs/reviews/<wo>-<reviewer>.log` ending `VERDICT: PASS` with at least one planted fault proven caught.
@@ -122,8 +123,10 @@
 - [ ] **Task AG-5 (6–10h) · B7 Prove-It CLI + Mistake Ledger & B8 Verified Card Store:**
   - Implement `mathd/src/ledger.rs` (append-only hash-chained JSONL mistake ledger) and `mathd/src/bin/mathd-cli.rs` (step-by-step derivation checker).
   - Implement `mathd/src/card_store.rs` where `Card` can only be constructed by consuming a `VerifiedToken` from `verifier.rs` (compile-fail doctest proving unverified `Card` construction is impossible), plus the 100k-card `< 1 ms` lookup benchmark.
+  - **Status 2026-12-15:** not done. B8 is done: `874364a` and `bb3adf9`, with `docs/reviews/b8-freebuff.log` ending `VERDICT: PASS for bb3adf9`, ticked in `plan.md` by `43571b1`. B7 is not: the L1 to L4 fixes are in `01450cc` with `docs/logs/b7-fix-l1-l4.log`, but `docs/reviews/b7-mutate-freebuff.log` says `VERDICT: not reviewed` and the lead's B7 FAIL in `docs/reviews/sprint-1024-claude.log` has no re-review. B7-L5 (the owner's twenty-problem session) is open.
 - [ ] **Task AG-6 (2–3h) · Cross-Test FB's R5 & R15:**
   - Review FB's 5 R5 commits (`docs/reviews/r5-antigravity.log`) and R15 reproducible-build gate (`docs/reviews/r15-antigravity.log`) with planted faults.
+  - **Status 2026-12-15:** not done. The antigravity R5 and R15 review logs named in this item are not on main. The R5 and R15 reviews on main are the lead's: `docs/reviews/sprint-1024-claude.log` (R15 PASS, R5 PASS with 3 of 3 plants caught), commit `5bada81`.
 
 ---
 
@@ -139,14 +142,16 @@
   - Write `mathd/corpus/generate_corpus.py` using SymPy to deterministically generate 500+ Class 11–12 problems (algebraic identities, trig identities, derivatives, polynomial/transcendental roots, domain restrictions) and 1,000+ plausible LLM wrong answers.
   - Write `mathd/tests/corpus.rs` asserting 0 false `Verified` across all wrong answers and ≥ 95% `Verified` across all true answers, printing the exact confusion matrix (`TP`, `FN`, `TN`, `FP`, `Abstain`).
   - Commit `mathd/corpus/corpus.json`, the generator, the test, and `docs/logs/b6-corpus.log`.
-- [ ] **Task FB-4 (5–8h) · Implement R5 (5 Deferred `novacore` Hardening Items):**
+  - **Status 2026-12-15:** not done as written. B6 is ticked in `plan.md` (lead PASS in `docs/reviews/b6-fix-1030-claude.log`; commits `c5dfd23`, `b20b92d`). On main: `mathd/corpus/generate_corpus.py`, `mathd/corpus/ground_truth.jsonl`, `mathd/corpus/wrong_answers.jsonl`, `mathd/tests/corpus.rs`, `mathd/corpus/b6-evidence.log`. Missing: the `corpus.json` and the B6 corpus log named in this item. Count gap, unresolved: `wc -l` gives 551 lines in `wrong_answers.jsonl` against the 1,000+ this item asks for, while the lead's review cites 746 wrong answers.
+- [x] **Task FB-4 (5–8h) · Implement R5 (5 Deferred `novacore` Hardening Items):**
   - Make 5 separate commits in `novacore/`, each with a unit test that fails before the fix and passes after:
     1. `prompts.py`: enforce hard character/token budget on injected memories and capabilities.
     2. `memory.py`: guard against `event_id` collisions on rapid/same-millisecond writes.
     3. `memory.py`: make `iter_summaries()` a lazy generator instead of loading all files into RAM.
     4. `memory.py`: add document-length normalisation to `search()` scoring so long entries do not dominate short exact matches.
     5. `updates.py`: enforce non-empty `rollback_plan` validation and align comments with `nova_trust.py`.
-  - Commit `docs/logs/r5-novacore-hardening.log`.
+  - Commit the single R5 log named above (not on main; see the note below). **DONE** (commits `d609a27`, `2f048a7`, `acd9331`, `7e8d815`, `a98d626`, `bfe4d01`; logs `docs/logs/r5-1-prompt-budget.log`, `docs/logs/r5-2-event-id.log`, `docs/logs/r5-3-iter-summaries.log`, `docs/logs/r5-4-search-normalisation.log`, `docs/logs/r5-5-rollback-comment.log`, `docs/logs/r5-ci-39996992942.log`; lead PASS, 3 of 3 plants caught, in `docs/reviews/sprint-1024-claude.log`). The single R5 log named in this item is not on main; the five per-item logs above are the evidence.
 - [ ] **Task FB-5 (5–8h) · Implement R15 (C5 Reproducible Builds) & Cross-Test AG's K4, B7, B8:**
   - Measure two clean builds (`build-a/`, `build-b/`), record byte diffs in `docs/logs/r15-repro-build.log`, fix non-determinism in `tools/make-esp.py` and `scripts/build-disk.sh` (`SOURCE_DATE_EPOCH`, deterministic GUIDs, `--remap-path-prefix`), add `scripts/repro-check.sh` to `.github/workflows/check.yml`.
   - Cross-review AG's K4 (`docs/reviews/k4-freebuff.log`), B7 (`docs/reviews/b7-freebuff.log`), and B8 (`docs/reviews/b8-freebuff.log`) with planted faults.
+  - **Status 2026-12-15:** not done. R15 is done: `docs/logs/r15-repro-build.log` ends `RESULT: reproducible`; `scripts/repro-check.sh` runs in `.github/workflows/check.yml`; lead PASS in `docs/reviews/sprint-1024-claude.log`. C5 cross-host is ticked in `plan.md` (`docs/reviews/c5-xhost-freebuff.log`, `VERDICT: PASS`). Cross-reviews: B8 PASS (`docs/reviews/b8-freebuff.log`); K4 gate fix PASS (`docs/reviews/k4-freebuff.log`), but K4-T is `VERDICT: FAIL` (`docs/reviews/k4t-freebuff.log`) and K4 is not ticked; B7 has no cross-review: the B7 cross-review log named in this item is not on main, and `docs/reviews/b7-mutate-freebuff.log` says `VERDICT: not reviewed`.
