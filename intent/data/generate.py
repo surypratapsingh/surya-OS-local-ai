@@ -23,6 +23,7 @@ appear verbatim in train.tsv, and the score without them.
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import random
 import re
 
@@ -575,6 +576,9 @@ def fill_slot(rng: random.Random, slot: str) -> str:
     if slot == "label":
         return filler(rng, 1, 4, borrow=True) if rng.random() < 0.5 else rng.choice(LABELS)
     if slot == "text":
+        if rng.random() < 0.12:  # N4f: notes that end in a number ("the locker code is 2580")
+            kind = rng.choice(["code", "pin", "number", "room number", "seat number", "combination"])
+            return f"{rng.choice(['the', 'my', 'our'])} {filler(rng, 1, 2)} {kind} is {rng.randint(1, 99999)}"
         return filler(rng, 2, 9, borrow=True) if rng.random() < 0.5 else rng.choice(NOTES)
     raise KeyError(slot)
 
@@ -649,6 +653,23 @@ def decorate(rng: random.Random, text: str, tags: list[str], intent: str) -> tup
     return full, full_tags
 
 
+def _hand_written_lines() -> set[str]:
+    """N4f: every line of the hand-written sets (intent test and dev sets and the
+    novacore command eval). A generated line equal to one of them is dropped, so
+    no hand-written line is ever trained on (novacore/tests/test_eval.py checks
+    the eval set; N4e let "go back one track" and "open the door" through)."""
+    lines: set[str] = set()
+    paths = sorted(OUT.glob("*.jsonl")) + [OUT.parent.parent / "novacore" / "eval" / "commands.jsonl"]
+    for path in paths:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                lines.add(json.loads(line)["text"].casefold().strip())
+    return lines
+
+
+HAND_WRITTEN = _hand_written_lines()
+
+
 def examples(rng: random.Random, count: int) -> list[tuple[str, str, list[str]]]:
     # Share of each kind (N4c): 44% chat (fixed, hard negatives, framed and random), the rest the actions.
     out: list[tuple[str, str, list[str]]] = []
@@ -670,6 +691,8 @@ def examples(rng: random.Random, count: int) -> list[tuple[str, str, list[str]]]
         if not tokens(text):
             continue
         text, tags = decorate(rng, text, tags, intent)
+        if text.casefold().strip() in HAND_WRITTEN:
+            continue
         out.append((intent, text, tags))
     return out
 
@@ -682,7 +705,7 @@ def write(path: Path, rows: list[tuple[str, str, list[str]]]) -> None:
 
 
 def main() -> None:
-    write(OUT / "train.tsv", examples(random.Random(20261031), 40_000))
+    write(OUT / "train.tsv", examples(random.Random(20261031), 60_000))
     write(OUT / "dev.tsv", examples(random.Random(31102026), 3_000))
 
 

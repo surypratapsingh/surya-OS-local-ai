@@ -59,3 +59,76 @@ test4 {'lines': 153, 'action_lines': 98, 'chat_lines': 55, 'right_actions': 91, 
 ## 7. Rust/Python agreement
 fixture regenerated: intent-train fixture -> 14 cases
 test_intent: 19 tests, all pass except the gate test, which still points at the spent test4
+
+## 8. Bug found in full testing, fixed, model refrozen (supersedes 'shipped' in section 3)
+novacore test_eval failed: 'go back one track' and 'open the door' (hand-written eval lines) were in train/dev.tsv since N4e.
+fix: generate.py drops any generated line equal to a hand-written line (intent/data/*.jsonl and novacore/eval/commands.jsonl). test_eval OK.
+retrained (run c): shipped f32 model on dev: loss 0.0692 intent accuracy 0.9953 tag accuracy 0.9930 chat lines read as an action 4 of 1278
+sha256 f5aebdeaa44773011f110d5f3a4713a05b1215553658a43afcfd3887fb8bce3c
+threshold rule:
+threshold 0.5: 7 of 136 hand-written dev chat lines read as an action
+threshold 0.6: 7 of 136 hand-written dev chat lines read as an action
+threshold 0.7: 6 of 136 hand-written dev chat lines read as an action
+threshold 0.8: 6 of 136 hand-written dev chat lines read as an action
+threshold 0.9: 6 of 136 hand-written dev chat lines read as an action
+threshold 0.95: 6 of 136 hand-written dev chat lines read as an action
+chosen threshold (rule in docs/work-orders.md N4c): 0.95
+development scores at 0.95:
+test3 {'lines': 152, 'action_lines': 97, 'chat_lines': 55, 'right_actions': 94, 'missed_actions': 1, 'wrong_actions': 2, 'false_actions': 0}
+   ('WRONG ACTION', 'open the grade 11 chemistry worksheet', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'grade'}})
+   ('missed', 'open the canteen menu', {'route': 'chat'})
+   ('WRONG ACTION', 'find the music festival tickets', {'route': 'action', 'capability': 'files.find', 'args': {'query': 'festival tickets'}})
+dev-hand {'lines': 57, 'action_lines': 31, 'chat_lines': 26, 'right_actions': 30, 'missed_actions': 0, 'wrong_actions': 1, 'false_actions': 1}
+   ('WRONG ACTION', 'open the home loan papers', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'home loan'}})
+   ('FALSE ACTION', 'the next match is on sunday', {'route': 'action', 'capability': 'media.control', 'args': {'action': 'next'}})
+test4 {'lines': 153, 'action_lines': 98, 'chat_lines': 55, 'right_actions': 87, 'missed_actions': 5, 'wrong_actions': 6, 'false_actions': 0}
+   ('missed', 'open microsoft word for me nova', {'route': 'chat'})
+   ('missed', 'open the scanned aadhaar copy', {'route': 'chat'})
+   ('WRONG ACTION', 'show me the train ticket for diwali', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'train ticket'}})
+   ('WRONG ACTION', 'open the insurance policy document', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'insurance policy'}})
+   ('WRONG ACTION', 'search for the bank kyc form', {'route': 'action', 'capability': 'files.find', 'args': {'query': 'bank kyc'}})
+   ('missed', "it's way too loud, turn it down", {'route': 'chat'})
+   ('missed', 'nova what time is it at the moment', {'route': 'chat'})
+   ('missed', 'note that the landlord comes on Sunday', {'route': 'chat'})
+   ('WRONG ACTION', 'put on arijit singh songs', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'arijit singh'}})
+   ('WRONG ACTION', 'i want to listen to old hindi songs', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'old hindi'}})
+   ('WRONG ACTION', 'play classical guitar music', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'classical guitar'}})
+fixture regenerated: 14 cases
+
+## 9. Second bug from full testing, model refrozen again (supersedes section 8's model)
+the run-c model failed 3 novacore voice tests: 'remember that the gate code is 4321' read as chat (0.70); a run with
+number notes added (run d) still gave 0.90, under the 0.95 threshold, and failed the same tests.
+fix: notes that end in a number added to the generator (12% of note values), training set 40,000 -> 60,000 generated lines.
+run e: shipped f32 model on dev: loss 0.0310 intent accuracy 0.9983 tag accuracy 0.9953 chat lines read as an action 3 of 1289
+voice line now memory.save 0.987; full novacore suite: 430 tests, only the gate test fails (still on spent test4); intent cargo tests pass
+sha256 3e15eaa6b82bc045d93b8583ee26fa03c696073152d645c6b4cabe65c5ee8bf1
+threshold rule:
+threshold 0.5: 7 of 136 hand-written dev chat lines read as an action
+threshold 0.6: 7 of 136 hand-written dev chat lines read as an action
+threshold 0.7: 7 of 136 hand-written dev chat lines read as an action
+threshold 0.8: 7 of 136 hand-written dev chat lines read as an action
+threshold 0.9: 6 of 136 hand-written dev chat lines read as an action
+threshold 0.95: 6 of 136 hand-written dev chat lines read as an action
+chosen threshold (rule in docs/work-orders.md N4c): 0.95
+development scores at 0.95:
+test3 {'lines': 152, 'action_lines': 97, 'chat_lines': 55, 'right_actions': 92, 'missed_actions': 1, 'wrong_actions': 4, 'false_actions': 0}
+   ('WRONG ACTION', 'show me the field trip consent form', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'trip consent form'}})
+   ('WRONG ACTION', 'find the music festival tickets', {'route': 'action', 'capability': 'files.find', 'args': {'query': 'festival tickets'}})
+   ('missed', 'reduce the sound', {'route': 'chat'})
+   ('WRONG ACTION', 'make a word doc called parent meeting with points to discuss', {'route': 'action', 'capability': 'docs.create', 'args': {'title': 'parent meeting with points to', 'format': 'docx', 'text': 'discuss'}})
+   ('WRONG ACTION', 'create a note called errands saying pick up the dry cleaning', {'route': 'action', 'capability': 'docs.create', 'args': {'title': 'errands saying pick', 'format': 'txt', 'text': 'up the dry cleaning'}})
+dev-hand {'lines': 57, 'action_lines': 31, 'chat_lines': 26, 'right_actions': 29, 'missed_actions': 1, 'wrong_actions': 1, 'false_actions': 1}
+   ('WRONG ACTION', 'open the home loan papers', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'home loan'}})
+   ('missed', 'time please nova', {'route': 'chat'})
+   ('FALSE ACTION', 'what is the time in london', {'route': 'action', 'capability': 'time.now', 'args': {}})
+test4 {'lines': 153, 'action_lines': 98, 'chat_lines': 55, 'right_actions': 90, 'missed_actions': 4, 'wrong_actions': 4, 'false_actions': 1}
+   ('missed', 'open microsoft word for me nova', {'route': 'chat'})
+   ('WRONG ACTION', 'open the insurance policy document', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'insurance policy'}})
+   ('missed', 'turn the sound up on the speakers', {'route': 'chat'})
+   ('missed', "it's way too loud, turn it down", {'route': 'chat'})
+   ('missed', 'note that the landlord comes on Sunday', {'route': 'chat'})
+   ('WRONG ACTION', 'put on arijit singh songs', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'arijit singh'}})
+   ('WRONG ACTION', 'play classical guitar music', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'classical guitar'}})
+   ('WRONG ACTION', 'make a document called reading list for december', {'route': 'action', 'capability': 'docs.create', 'args': {'title': 'reading list', 'format': 'docx', 'text': 'december'}})
+   ('FALSE ACTION', 'my documents folder is huge', {'route': 'action', 'capability': 'files.find', 'args': {'query': 'huge'}})
+fixture regenerated: 14 cases
