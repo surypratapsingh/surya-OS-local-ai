@@ -205,7 +205,8 @@ def linux_processes(program: str, proc: Path = Path("/proc"), uid: int | None = 
     A process counts when its executable (/proc/PID/exe) resolves to the same
     file as `program`, or, for programs that a launcher script starts, when its
     name (/proc/PID/comm, cut to 15 bytes by the kernel) equals the program's
-    file name. Only processes of the same user id count, and never NOVA itself.
+    file name. Only processes of the same user id count, never NOVA itself,
+    and never a zombie (a process that has already exited).
     """
     owner = os.getuid() if uid is None else uid
     wanted_exe = os.path.realpath(program)
@@ -223,6 +224,11 @@ def linux_processes(program: str, proc: Path = Path("/proc"), uid: int | None = 
             if os.stat(folder).st_uid != owner:
                 continue
         except OSError:
+            continue
+        # proc(5): the state is the field after the ")" that ends the name.
+        # A zombie has already exited; it only waits for its parent to read it.
+        state = (_read(folder / "stat") or "").rpartition(")")[2].split()[:1]
+        if state == ["Z"]:
             continue
         try:
             exe = os.path.realpath(os.readlink(folder / "exe"))

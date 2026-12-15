@@ -256,11 +256,12 @@ class TempCleanTests(BridgeBase):
         self.pipe = self.temp / "pipe"
         os.mkfifo(self.pipe)
         _age(self.pipe, 5)
+        # Only root can give a file to another user; elsewhere the file is left out.
         self.others = self.temp / "someone_else.tmp"
-        self.others.write_bytes(b"x")
-        _age(self.others, 5)
         self.other_owner = os.getuid() == 0
         if self.other_owner:
+            self.others.write_bytes(b"x")
+            _age(self.others, 5)
             os.chown(self.others, 65534, 65534)
 
     def test_the_offer_shows_count_and_size_and_deletes_nothing(self) -> None:
@@ -302,6 +303,12 @@ class TempCleanTests(BridgeBase):
 
 
 SLEEP = shutil.which("sleep")
+# A listed "app" that is a script: the kernel names its process after the
+# script file (/proc/PID/comm), while its executable is the Python interpreter.
+# (A copy of /bin/sleep is not used: on some systems sleep is a multi-call
+# program that refuses to run under another name.)
+SLEEPER = "#!" + os.path.realpath(sys.executable) + "\nimport time\ntime.sleep(300)\n"
+QUITTER = "#!" + os.path.realpath(sys.executable) + "\nraise SystemExit(0)\n"
 
 
 @unittest.skipUnless(sys.platform.startswith("linux") and SLEEP, "needs Linux /proc and sleep")
@@ -312,7 +319,7 @@ class CloseRealProcessTests(unittest.TestCase):
         base = Path(directory.name)
         os.chmod(base, 0o755)
         self.program = base / "novasleeper"
-        shutil.copy2(os.path.realpath(SLEEP), self.program)
+        self.program.write_text(SLEEPER)
         os.chmod(self.program, 0o755)
         self.events = base / "events.jsonl"
         self.children: list[subprocess.Popen] = []
@@ -349,6 +356,23 @@ class CloseRealProcessTests(unittest.TestCase):
             self.assertIsNone(foreign.poll())
         again = broker.request("apps.close", {"app": "sleeper"}, owner_confirmed=True)
         self.assertEqual('"sleeper" is not running; nothing was closed.', again.message)
+
+    def test_a_program_that_already_exited_is_not_running(self) -> None:
+        program = self.program.with_name("novaquitter")
+        program.write_text(QUITTER)
+        os.chmod(program, 0o755)
+        child = subprocess.Popen([str(program)])
+        self.addCleanup(child.wait)
+        for _ in range(100):  # until it has exited, unread by us: a zombie
+            if Path(f"/proc/{child.pid}/stat").read_text().rpartition(")")[2].split()[0] == "Z":
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the quitting program did not exit")
+        config = DesktopConfig(apps={"quitter": (str(program),)}, folders=(),
+                               confirm_all_actions=False, pc_control=True)
+        bridge = DesktopBridge(config, LinuxPlatform(), memory=None, info_reader=lambda: INFO)
+        self.assertIn("does not seem to be running", bridge.describe("apps.close", {"app": "quitter"}))
 
 
 class Silent:
