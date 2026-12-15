@@ -29,9 +29,9 @@ from novacore.capabilities import ChoiceArg, IntArg, TextArg
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "intent" / "model" / "nova-intent.bin"
 FIXTURE = ROOT / "intent" / "model" / "fixture.json"
-# N4e: the test is test4 (app names from test2-config, committed in 64f5be3
+# N4f: the test is test5 (committed in e32c8b0 and 1cf155b before any change). N4e: the test was test4 (app names from test2-config, committed in 64f5be3
 # before any v4 change). test.jsonl, test2.jsonl and test3.jsonl are seen data now.
-TEST_SET = ROOT / "intent" / "data" / "test4.jsonl"
+TEST_SET = ROOT / "intent" / "data" / "test5.jsonl"
 TEST_CONFIG = ROOT / "intent" / "data" / "test2-config.json"
 
 _MODEL: intent.Model | None = None
@@ -250,7 +250,7 @@ class RouterRunnerTests(unittest.TestCase):
 
 
 class GateTests(unittest.TestCase):
-    """docs/work-orders.md N4c gate, unchanged, on the new set test4 (N4e): 0 actions
+    """docs/work-orders.md N4c gate, unchanged, on the new set test5 (N4f; test4 was N4e): 0 actions
     on chat lines, at most 2 wrong actions, at least 85% of action lines (84 of 98)
     exactly right. Earlier results: docs/logs/n4-evidence.log, n4b-, n4c-, n4e-evidence.log."""
 
