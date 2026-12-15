@@ -1,0 +1,61 @@
+# N4f evidence: command model v5 (2026-12-15, claude)
+
+## 1. Test set first
+intent/data/test5.jsonl, hand-written, 153 lines (98 actions, 55 chat), test2-config apps.
+Committed in e32c8b0 and 1cf155b (two repeated lines swapped) before any change to the generator, decoder or model.
+No line repeats test, test2, test3, test4, dev-hand or the old train.tsv. After regeneration, 5 short
+lines also come out of older templates in train.tsv (make it softer please, play the next song please,
+set a timer for 8 minutes, turn the volume down please, what time does the post office close).
+
+## 2. Changes (from test4's failures; test4 is development data now)
+generator: templates for test4's misses (hit pause, skip this boring song, by a notch, local time,
+wake me up in, lock while I am away, where is the, open X for me nova, with the text bodies),
+music names with initials (a r rahman, r d burman ...), hard negatives (my sister plays the violin,
+search engines are amazing, can you keep a secret and their kin).
+decoding v5: tags are the most likely valid BIO sequence (Viterbi), not per-token argmax.
+  test: test_tags_are_decoded_as_valid_bio; plant (argmax) FAILS it.
+
+## 3. Runs
+run a: generator above, argmax decoding -> test3 91/1/5/1, dev-hand 27/0/4/1, test4 87/4/7/1 (right/missed/wrong/false)
+run a + Viterbi decoding -> test3 93/1/3/1, dev-hand 28/0/3/1, test4 91/4/3/1
+run b: + hard negatives from run a's false lines (long day, time in a city, find myself) -> with Viterbi
+  test3 88/5/4/0, dev-hand 29/0/2/1, test4 88/4/6/2: worse overall, dropped (generator reverted to run a).
+shipped: run a + Viterbi. Retrained from the committed generator: same file, sha256 c98386436b5bff60c64ba5ee518e633713da189ae96438140a8b53e25ad2d14f
+
+## 4. Training (run a)
+shipped f32 model on dev: loss 0.0769 intent accuracy 0.9957 tag accuracy 0.9938 chat lines read as an action 5 of 1291
+
+## 5. Threshold rule (test3 + dev-hand + test4, every app offered)
+threshold 0.5: 8 of 136 hand-written dev chat lines read as an action
+threshold 0.6: 8 of 136 hand-written dev chat lines read as an action
+threshold 0.7: 8 of 136 hand-written dev chat lines read as an action
+threshold 0.8: 7 of 136 hand-written dev chat lines read as an action
+threshold 0.9: 7 of 136 hand-written dev chat lines read as an action
+threshold 0.95: 6 of 136 hand-written dev chat lines read as an action
+no candidate keeps every line as chat; chosen threshold (rule in docs/work-orders.md N4c): 0.95
+
+## 6. Development scores at 0.95
+test3 {'lines': 152, 'action_lines': 97, 'chat_lines': 55, 'right_actions': 93, 'missed_actions': 1, 'wrong_actions': 3, 'false_actions': 1}
+   ('WRONG ACTION', 'show me the field trip consent form', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'trip consent form'}})
+   ('missed', 'open the canteen menu', {'route': 'chat'})
+   ('WRONG ACTION', 'find the music festival tickets', {'route': 'action', 'capability': 'files.find', 'args': {'query': 'festival tickets'}})
+   ('WRONG ACTION', 'play blue in green', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'in green'}})
+   ('FALSE ACTION', 'I had a long day', {'route': 'action', 'capability': 'time.now', 'args': {}})
+dev-hand {'lines': 57, 'action_lines': 31, 'chat_lines': 26, 'right_actions': 28, 'missed_actions': 0, 'wrong_actions': 3, 'false_actions': 1}
+   ('WRONG ACTION', 'open the home loan papers', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'home loan'}})
+   ('WRONG ACTION', 'ping me in two hours to stand up', {'route': 'action', 'capability': 'timer.set', 'args': {'minutes': 120, 'label': 'stand'}})
+   ('WRONG ACTION', 'play take five by dave brubeck', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'five by dave brubeck'}})
+   ('FALSE ACTION', 'what is the time in london', {'route': 'action', 'capability': 'time.now', 'args': {}})
+test4 {'lines': 153, 'action_lines': 98, 'chat_lines': 55, 'right_actions': 91, 'missed_actions': 4, 'wrong_actions': 3, 'false_actions': 1}
+   ('missed', 'open microsoft word for me nova', {'route': 'chat'})
+   ('WRONG ACTION', 'open the insurance policy document', {'route': 'action', 'capability': 'files.open', 'args': {'query': 'insurance policy'}})
+   ('missed', 'find the old python scripts', {'route': 'chat'})
+   ('missed', 'nova what time is it at the moment', {'route': 'chat'})
+   ('missed', 'play kesariya', {'route': 'chat'})
+   ('WRONG ACTION', 'put on arijit singh songs', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'arijit singh'}})
+   ('WRONG ACTION', 'play classical guitar music', {'route': 'action', 'capability': 'music.play', 'args': {'query': 'classical guitar'}})
+   ('FALSE ACTION', 'I need to find myself', {'route': 'action', 'capability': 'files.find', 'args': {'query': 'myself'}})
+
+## 7. Rust/Python agreement
+fixture regenerated: intent-train fixture -> 14 cases
+test_intent: 19 tests, all pass except the gate test, which still points at the spent test4

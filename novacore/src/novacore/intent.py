@@ -314,6 +314,47 @@ def parse_minutes(span: str) -> int | None:
     return minutes if 1 <= minutes <= 1440 else None
 
 
+def _allowed(previous: int | None, current: int) -> bool:
+    """BIO: an I- tag may only follow a B- or I- tag of the same slot."""
+    tag = TAGS[current]
+    if not tag.startswith("I-"):
+        return True
+    return previous is not None and TAGS[previous] != "O" and TAGS[previous][2:] == tag[2:]
+
+
+def best_tags(tag_probs: Sequence[Sequence[float]]) -> list[int]:
+    """v5 (N4f): the most likely tag sequence that is valid BIO (Viterbi over
+    log probabilities). Per-token argmax could leave an I- tag after an O, and
+    the span then lost its first word ("pick up the dry cleaning" -> "up ...")."""
+    if not tag_probs:
+        return []
+    size = len(TAGS)
+
+    def log(p: float) -> float:
+        return math.log(p) if p > 1e-300 else -690.0
+
+    impossible = float("-inf")
+    score = [log(tag_probs[0][c]) if _allowed(None, c) else impossible for c in range(size)]
+    back: list[list[int]] = []
+    for row in tag_probs[1:]:
+        new_score, pointers = [], []
+        for c in range(size):
+            best, best_score = 0, impossible
+            for p in range(size):
+                if score[p] > best_score and _allowed(p, c):
+                    best, best_score = p, score[p]
+            new_score.append(best_score + log(row[c]))
+            pointers.append(best)
+        score = new_score
+        back.append(pointers)
+    tag = max(range(size), key=score.__getitem__)
+    path = [tag]
+    for pointers in reversed(back):
+        tag = pointers[tag]
+        path.append(tag)
+    return path[::-1]
+
+
 def first_spans(words: list[Token], tags: list[int]) -> dict[str, tuple[int, int]]:
     """slot -> (first token, last token) of its first span.
 
@@ -409,7 +450,7 @@ def answer(reading: Reading | None, text: str, offer: Offer, threshold: float = 
     if capability not in offer.capabilities:
         return chat
     words = tokens(text)
-    tags = [max(range(len(row)), key=row.__getitem__) for row in tag_probs]
+    tags = best_tags(tag_probs)
     spans = first_spans(words, tags)
 
     def span_text(slot: str) -> str:

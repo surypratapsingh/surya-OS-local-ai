@@ -94,6 +94,27 @@ class DecodingTests(unittest.TestCase):
         tags = [intent.TAGS.index(t) for t in ("O", "O", "O", "O", "B-title", "B-text", "I-text", "O", "B-title")]
         self.assertEqual({"title": (4, 4), "text": (5, 6)}, intent.first_spans(words, tags))
 
+    def test_tags_are_decoded_as_valid_bio(self) -> None:
+        # v5 (N4f): per-token argmax gave O then I-text for "pick up", which cut the
+        # first word off the note. The decoder picks the best valid sequence.
+        def row(**probs: float) -> list[float]:
+            rest = (1.0 - sum(probs.values())) / (len(intent.TAGS) - len(probs))
+            return [probs.get(t.replace("-", "_"), rest) for t in intent.TAGS]
+
+        probs = [row(O=0.98), row(O=0.6, B_text=0.3), row(I_text=0.7, B_text=0.25), row(I_text=0.9)]
+        names = [intent.TAGS[t] for t in intent.best_tags(probs)]
+        self.assertEqual(["O", "B-text", "I-text", "I-text"], names)
+        # Clear tags are kept as they are, and an empty line decodes to nothing.
+        probs = [row(O=0.9), row(B_query=0.9), row(I_query=0.9), row(O=0.9)]
+        self.assertEqual(["O", "B-query", "I-query", "O"], [intent.TAGS[t] for t in intent.best_tags(probs)])
+        self.assertEqual([], intent.best_tags([]))
+        # An I- tag never follows an O or another slot.
+        probs = [row(O=0.9), row(I_label=0.9), row(B_num=0.5, O=0.4), row(I_title=0.9)]
+        tags = [intent.TAGS[t] for t in intent.best_tags(probs)]
+        for previous, current in zip(["O"] + tags, tags):
+            if current.startswith("I-"):
+                self.assertEqual(current[2:], previous[2:], tags)
+
     def test_app_names(self) -> None:
         offered = ("vscode", "calculator", "spotify")
         self.assertEqual("vscode", intent.match_app(["vs", "code"], offered))

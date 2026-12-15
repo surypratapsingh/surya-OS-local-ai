@@ -107,7 +107,8 @@ hip hop|country|blues|reggae|edm|bollywood|punjabi|sufi|ghazals|instrumental|pia
 study beats|chill vibes|party playlist|focus playlist|road trip playlist|sleep playlist|morning playlist
 90s hits|old bollywood|guitar covers|kids songs playlist|meditation music playlist
 rain sounds|forest sounds|bird sounds|nature sounds|soft piano|soft rock|calm guitar|fireplace sounds
-lofi hip hop|carnatic violin|old ghazals|motivational songs|workout songs|sad songs|romantic songs""".replace("\n", "|").split("|")))
+lofi hip hop|carnatic violin|old ghazals|motivational songs|workout songs|sad songs|romantic songs
+a r rahman|r d burman|s d burman|k k|a p dhillon|m s subbulakshmi|b praak|j cole|p diddy""".replace("\n", "|").split("|")))
 
 TITLES = sorted(set("""lab results|chemistry homework|trip plan|packing list|book summary|monthly budget|exam timetable
 study plan|birthday invitation|cover letter|resignation letter|complaint letter|recipe ideas|movie list
@@ -247,6 +248,7 @@ TEMPLATES: dict[str, list[str]] = {
         "create a new word document about {title}", "make a document titled {title}", "new word doc named {title}",
     ],
     "docs.text": [
+        "create a text file named {title} with the text {body}", "make a txt file called {title} with the words {body}", "make a note called {title} with the text {body}",  # N4f
         "create a note called {title} saying {body}", "start a new text file called {title}", "make a text file called {title} with the text {body}",  # N4e
         "create a text file named {title}", "create a note called {title}", "make a text file called {title}",
         "new text document named {title}", "create a text document called {title} saying {body}",
@@ -254,6 +256,7 @@ TEMPLATES: dict[str, list[str]] = {
         "write a text file named {title}", "new note titled {title}",
     ],
     "apps.open": [
+        "open {app} for me nova", "please open {app} for me", "open {app} for me please",  # N4f
         "open {app}", "launch {app}", "start {app}", "run {app}", "fire up {app}", "bring up {app}",
         "open up {app}", "open the {app} app", "launch the {app} application", "start up {app}",
         "i want to use {app}", "get {app} running", "load {app}", "open {app} app", "start the {app} program",
@@ -262,6 +265,7 @@ TEMPLATES: dict[str, list[str]] = {
         "open a {app}", "open an {app}", "start a {app}", "get me a {app}", "launch a new {app} window",
     ],
     "files.find": [
+        "where is the {query}", "where's my {query}", "where has my {query} gone", "where can i find my {query}",  # N4f
         "find anything named {query}", "find the {query}", "where did i keep the {query}", "find a file named {query}", "search my computer for {query}",  # N4e
         "find {query}", "find my {query}", "search for {query}", "look for {query}", "where is my {query}",
         "where are my {query}", "locate {query}", "locate my {query}", "search my files for {query}",
@@ -281,6 +285,7 @@ TEMPLATES: dict[str, list[str]] = {
         "open the {query}", "bring up my {query} document", "open {query}",
     ],
     "media.play_pause": [
+        "hit pause", "hit pause on the video", "hit pause on the lecture video", "pause the lecture", "pause the class recording", "hit play on the video",  # N4f
         "resume playing", "hold the song for a second", "hold the music for a minute", "pause for a second", "unpause the music", "pause what is playing", "resume the playback",  # N4e
         "pause", "pause the music", "pause music", "play", "resume", "resume the music", "resume playback",
         "play music", "continue playing", "stop the music", "pause the video", "play the song",
@@ -289,6 +294,7 @@ TEMPLATES: dict[str, list[str]] = {
         "play it", "keep playing", "continue playing the song", "pause the movie", "resume the video",
     ],
     "media.next": [
+        "skip this boring song", "skip this annoying song", "skip this sad one", "this song is boring skip it", "skip this slow song",  # N4f
         "skip to the next one", "move on to the next track", "play another one",  # N4e
         "next song", "next track", "skip", "skip this song", "skip track", "play the next song",
         "go to the next track", "next", "change the song", "skip ahead", "skip this one", "next one",
@@ -303,6 +309,7 @@ TEMPLATES: dict[str, list[str]] = {
         "previous track please", "rewind to the previous song", "play the song before this",
     ],
     "volume.up": [
+        "increase the volume by a notch", "turn it up a notch", "volume up a notch", "raise it by a notch", "increase the volume by a bit",  # N4f
         "volume up a little", "turn it up a little", "raise the volume a little bit", "make it a bit louder",  # N4e
         "volume up", "turn up the volume", "turn the volume up", "turn it up", "louder", "make it louder",
         "increase the volume", "raise the volume", "crank it up", "turn the sound up", "more volume",
@@ -310,6 +317,7 @@ TEMPLATES: dict[str, list[str]] = {
         "turn it up a bit", "up the volume", "can you make it louder", "i can barely hear it turn it up",
     ],
     "volume.down": [
+        "turn it down a notch", "lower the volume by a notch", "decrease the volume by a bit", "bring it down a notch",  # N4f
         "volume down a little", "turn it down a little", "lower the volume a bit", "make it a little quieter",  # N4e
         "volume down", "turn down the volume", "turn the volume down", "turn it down", "quieter",
         "make it quieter", "lower the volume", "decrease the volume", "too loud", "it is too loud",
@@ -323,12 +331,14 @@ TEMPLATES: dict[str, list[str]] = {
         "mute the computer",
     ],
     "system.lock": [
+        "lock the computer while i am away", "lock my pc while i am gone", "lock the screen before i leave", "i will be right back lock it", "lock the laptop while i am away",  # N4f
         "lock", "lock my computer", "lock the screen", "lock my pc", "lock the laptop", "lock it",
         "lock the system", "lock my screen", "screen lock", "lock the computer", "lock my laptop",
         "i'm stepping away lock the screen", "lock the pc now", "lock up the computer", "lock the desktop",
         "lock this machine", "secure the screen", "lock my machine",
     ],
     "time.now": [
+        "what's the time in my place now", "what time is it here", "what's the local time", "what is the time where i am", "tell me the local time",  # N4f
         "what time is it", "what's the time", "tell me the time", "time please", "current time",
         "what is the time now", "what's today's date", "what day is it", "what is the date today",
         "which day is today", "date and time", "what's the date", "what is the time", "the time please",
@@ -337,6 +347,7 @@ TEMPLATES: dict[str, list[str]] = {
         "what is today's date", "what's the day today",
     ],
     "timer.set": [
+        "wake me up in {num}", "wake me in {num}", "wake me up after {num}", "wake me up in {num} to {label}",  # N4f
         "set a timer for {num}", "timer {num}", "remind me in {num} to {label}", "set a {num} timer",
         "start a {num} timer for {label}", "in {num} remind me to {label}", "ping me in {num}",
         "count down {num}", "remind me to {label} in {num}", "{num} timer for {label}",
@@ -454,6 +465,12 @@ HARD_NEGATIVE_TEMPLATES = [
     "the song stuck in my head is {w_adj}", "this song is stuck in my head", "i can't get this song out of my head",
     "the last song was {w_adj}", "that song was {w_adj}", "the previous episode was {w_adj}", "the next episode is {w_adj}",
     "time to go", "time to {verb}", "it's time to {verb}", "what a time to be alive", "time and tide wait for none",
+    # N4f, from test4's false actions (test4 is development data now).
+    "my {relative} plays the {instrument}", "my {relative} plays {game}", "my {relative} plays the {instrument} very well",
+    "{relative} plays the {instrument} every evening", "i play the {instrument}", "i used to play the {instrument}",
+    "search engines are amazing", "search engines are {w_adj}", "search engine optimisation is {w_adj}", "how do search engines work",
+    "can you keep a secret", "keep a secret", "keep it a secret", "keep calm", "keep it up", "keep smiling",
+    "i keep forgetting things", "keep going you are doing great",
 ]
 
 # N4c chat: frames around random words, random statements, arithmetic, short replies.
@@ -527,6 +544,8 @@ FILLS = {
     "thing4": ["visa", "loan", "bank account", "driving licence", "admission", "job"],
     "thing5": ["license", "community", "project", "model", "idea", "theory"],
     "meal": ["breakfast", "lunch", "dinner", "a meal"],  # N4e
+    "relative": ["sister", "brother", "mother", "father", "cousin", "friend", "uncle", "aunt", "son", "daughter"],  # N4f
+    "instrument": ["violin", "guitar", "piano", "flute", "tabla", "drums", "sitar", "harmonium"],  # N4f
     "w_adj": ["annoying", "great", "so catchy", "too long", "boring", "amazing", "sad"],
     "physical": ["door", "window", "gate", "jar", "bottle", "curtains", "fridge", "box", "garage door", "main door"],
 }
