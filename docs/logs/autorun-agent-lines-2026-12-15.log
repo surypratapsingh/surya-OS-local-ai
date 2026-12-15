@@ -1,0 +1,74 @@
+# Agent-line report (AR.11) - autorun-agent-lines-2026-12-15
+# command: python3 tools/truth/agent_lines.py c7e63e3
+# run on commit: 069edb0
+# generated: 2026-12-15 16:18 UTC
+
+4a70525 surypratapsingh -> G3: write up why the K6 gate is not done by 2026-12-16
+43571b1 surypratapsingh -> G1, G2, G5, G6: status table, plan ticks, v0.1.0-rc1 release notes
+0f07479 surypratapsingh -> uaccess: refuse a zero-length copy at USER_TOP, pin the start check
+99d5fd8 surypratapsingh -> progress, decisions: AUDIT-4 user-pointer checks
+87d60a8 surypratapsingh -> kernel: copy_from_user/copy_to_user check U/S and R/W, copy per page (AUDIT-4)
+d0058ed surypratapsingh -> audit-2: fix k6-design citation, check tests/ in check-citations, ignore plant lines
+d485ec3 surypratapsingh -> audit-1: fix atomic-pointer-swap layout/cp1252 and add unit tests
+25192cd surypratapsingh -> llm: wrap runner start errors, stop false truncation marker; add 23 tests
+13c7c24 surypratapsingh -> cli: catch OSError in the command loop; add 31 cli and config tests
+49b64ee surypratapsingh -> study: fix verdict forging, OSError crash and brace crash; add 29 tests
+703bfbc surypratapsingh -> docs: make status audit paths repo-relative (no local user paths)
+7955a82 surypratapsingh -> docs: status audit 2026-11-21 (W1 truth pass findings)
+1295448 surypratapsingh -> tests: llm privacy scan only reads temp entries touched during the run
+e3910c4 surypratapsingh -> docs: redact local folder names from W3 cargo log
+88d6489 surypratapsingh -> docs: kernel cargo check evidence for wave 2 item 3
+93db3b2 surypratapsingh -> progress: H15-NOVA wave 2 status, tool suites partial
+303cf5f surypratapsingh -> tests: unittest suite for tools/gen-cap-manifest.py
+7331229 surypratapsingh -> tests: unittest suite for tools/status-audit.py helpers
+eb1342b surypratapsingh -> tests: unittest suite for tools/atomic-pointer-swap.py
+7f1510d surypratapsingh -> tests: unittest suite for tools/gen-elf64-fixture.py
+8eb44c6 surypratapsingh -> tests: unittest suite for tools/verify-elf64.py
+c07f33a surypratapsingh -> tests: unittest suites for tools/monitor-type.py and tools/gen-font.py
+5cd3a7f surypratapsingh -> tests: unittest suite for tools/check-citations.py
+3007743 surypratapsingh -> tests: unittest suite for tools/verify-tone.py
+b3627ed surypratapsingh -> docs: W1 truth pass table for ticked plan.md items
+8f261e5 surypratapsingh -> progress: H15-NOVA mathd state checked; cargo test blocked by missing linker
+f3bf21b surypratapsingh -> H15-NOVA B1: record cargo check PASS and cargo test link BLOCKED on this PC
+d26a82e surypratapsingh -> scrub: remove user paths and personal contact data re-added by this branch
+743f206 surypratapsingh -> scrub: remove user paths and personal contact data re-added by this branch
+5832ab4 surypratapsingh -> C5-pin: test that rust-toolchain.toml pins an exact version; run it in check.sh
+8f1032f Surya Pratap Singh -> scrub: remove local user paths and personal contact data from tracked files
+fc5eeff surypratapsingh -> novacore: report OSError from slash commands instead of crashing the CLI
+837ac8f surypratapsingh -> novacore: failing test, CLI session dies on OSError from a slash command
+99d1c7b surypratapsingh -> novacore: tests for load_config validation
+c837431 surypratapsingh -> novacore: updates tests for size limits, unique files and atomic write
+bfbea78 surypratapsingh -> novacore: companion tests for blank input, ModelUnavailable and history trimming
+a7e4378 surypratapsingh -> novacore: direct tests for chainlog (sha256sum vector, anchor round trip, check_tail)
+7ea9b48 Surya Pratap Singh -> F1.15 Review of A3.14\u2013A3.16 (thrift): add review log and team.md block
+73fcd2e Surya Pratap Singh -> F1.14 Review of A1.12 (B8): Fix findings N1, N2, N3 in card store
+372d30f Surya Pratap Singh -> team: F2.16 review (A2.31/32/33 VERDICT PASS) + F2 queue empty
+f745025 Surya Pratap Singh -> F2.16: review A2.31/32/33 (stage15 tee, vector check, W1#5/#7) - VERDICT PASS
+5abbd4e Surya Pratap Singh -> A2.22: verify K5a covered by Stage 15 mdir oracle and plant (Agent: antigravity)
+85f540b Surya Pratap Singh -> team: F2.15 truth pass (findings listed)
+d7cf741 Surya Pratap Singh -> F2.15: truth pass over Queue 4 (findings listed, no fixes)
+fe99e68 Surya Pratap Singh -> team: F2.14 N-series review (VERDICT PASS, merge-after-fixes)
+2fd8b51 Surya Pratap Singh -> F2.14: N-series branch review log (VERDICT PASS, merge-after-fixes)
+4c9ddec Surya Pratap Singh -> A2.21: fix K4-T by enforcing package verification in scheduler and process table (Agent: antigravity)
+3f4e125 Surya Pratap Singh -> F1.13 Review of A1.9 (B7) and A1.10 (mutate-mathd): add review log, mutate-sweep.log, and team.md block
+5d0d0fc Surya Pratap Singh -> F1.12 D4 fix review of A1.7 (b2bb7cb): add review log and team.md block
+8aea52c Surya Pratap Singh -> A3.18: Fix findings F1-F3 in skills-freebuff.log by rejecting float truncation on INTEGER slots
+1188550 Surya Pratap Singh -> A3.18: Fix finding F1 in e2-freebuff-r2.log by testing DemandStore.export status filter
+920ff49 Surya Pratap Singh -> A3.17: Clock tile with injected clock, RAM notifications newest first, and sensory privacy shutter coverage
+e6fb2f5 Surya Pratap Singh -> A3.16: Implement Idle Deferral Queue in RAM with FIFO release and plants
+c6873a0 Surya Pratap Singh -> A3.15: Implement pure Governor with 4-property input grid verification and plants
+da41908 Surya Pratap Singh -> A3.14: Implement Thrift resource probe from Linux sysfs with tests and plant
+0ff754f Surya Pratap Singh -> A3.13: Isolate tkinter import in shellgui and verify suite under blocked tkinter
+696498d Surya Pratap Singh -> F1.11: C5 cross-host gate review, PASS with hardening findings
+0131f32 Surya Pratap Singh -> lead: progress note, Queue 5 prompts go to the chats by hand
+344ae89 Surya Pratap Singh -> lead: Queue 5 dispatch 2026-11-07, add A1.14 and A2.34
+3b36b3b Surya Pratap Singh -> F2.11: K5c tone oracle review, flake fix holds, the oracle itself is unguarded
+1f7fb1c Surya Pratap Singh -> K3 F3.7 end-of-task block posted
+5aace5b Surya Pratap Singh -> K3 F3.7 E4 review: case memory verification gating weakened by planted faults
+d9b41cb Surya Pratap Singh -> K3 F3.6 end-of-task block posted
+004fe6d Surya Pratap Singh -> K3 F3.6 E2 review: shuttle importer fails-closed invariant broken by planted faults
+author: surypratapsingh count: 36
+author: Surya Pratap Singh count: 28
+findings: 64 commits_checked: 155
+
+# exit: 1
