@@ -356,5 +356,45 @@ class CommandLine(unittest.TestCase):
                              "a missing state file is an error, never an implicit 0")
 
 
+class NestingCheck(unittest.TestCase):
+    """Direct tests of nova_trust._check_nesting. The limit is read from the
+    module, so changing MAX_NESTING does not silently orphan these tests."""
+
+    def _mixed(self, n):
+        return "".join("[" if i % 2 == 0 else "{" for i in range(n))
+
+    def test_depth_exactly_max_is_accepted(self):
+        m = nt.MAX_NESTING
+        nt._check_nesting("[" * m + "]" * m)
+        nt._check_nesting("[" * m + "0" + "]" * m)
+
+    def test_one_past_max_is_rejected(self):
+        m = nt.MAX_NESTING
+        with self.assertRaises(nt.ManifestNestingError):
+            nt._check_nesting("[" * (m + 1) + "]" * (m + 1))
+        with self.assertRaises(nt.ManifestNestingError):
+            nt.parse_json("[" * (m + 1) + "]" * (m + 1))
+
+    def test_brackets_inside_a_string_do_not_count(self):
+        deep = "[" * (nt.MAX_NESTING * 4)
+        text = '{"s": "' + deep + '"}'
+        nt._check_nesting(text)
+        self.assertEqual(nt.parse_json(text)["s"], deep)
+
+    def test_escaped_quote_does_not_end_the_string(self):
+        deep = "[" * (nt.MAX_NESTING * 2)
+        # JSON text: {"s": "a\"[[[...]"}  -- the \" is an escaped quote, so the
+        # string runs on and the brackets stay inside it.
+        text = '{"s": "a\\"' + deep + '"}'
+        nt._check_nesting(text)
+        self.assertEqual(nt.parse_json(text)["s"], 'a"' + deep)
+
+    def test_mixed_objects_and_arrays_count_together(self):
+        m = nt.MAX_NESTING
+        nt._check_nesting(self._mixed(m))
+        with self.assertRaises(nt.ManifestNestingError):
+            nt._check_nesting(self._mixed(m + 1))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
