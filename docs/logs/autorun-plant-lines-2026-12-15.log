@@ -1,0 +1,6 @@
+# Command: python3 tools/truth/plant_lines.py (from repo root)
+# Commit: f44c580
+# Real output:
+skipped (no rule-15 plant line): 48
+checked: 7 not_checkable: 0 findings: 0
+# Exit code: 0
