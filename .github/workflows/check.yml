@@ -30,6 +30,14 @@ jobs:
           export PATH="$HOME/.cargo/bin:$PATH"
           cd kernel && cargo fmt --check
 
+      # AUDIT-4: user-pointer rules (kernel/src/uaccess.rs) as host unit tests.
+      - name: uaccess host tests
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          mkdir -p build
+          rustc --edition 2021 --test kernel/src/uaccess.rs -o build/uaccess-test
+          build/uaccess-test
+
       - name: Run full check
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"

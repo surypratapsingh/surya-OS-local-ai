@@ -112,15 +112,23 @@ class Fat16:
     @staticmethod
     def sfn(name: str) -> bytes:
         """Short 8.3 name, uppercase, space padded. Names that don't fit
-        (e.g. LIMINE.CONF) collapse to LFN-backed 8.3: LIMINE~1.CON.
-        '.' and '..' are the documented exception: dot, then space padding
-        [ECMA-107 2nd ed. §7.3]. Partitioning them like ordinary names
-        yielded eleven spaces, and fsck.fat rejects those as
+        (e.g. LIMINE.CONF or multi-dot names) collapse to LFN-backed 8.3:
+        LIMINE~1.CON. '.' and '..' are the documented exception: dot, then
+        space padding [ECMA-107 2nd ed. §7.3]. Partitioning them like ordinary
+        names yielded eleven spaces, and fsck.fat rejects those as
         'Bad short file name ()' (first seen in CI run 35999274766)."""
         if name in (".", ".."):
             return name.ljust(11).encode()
-        base, _, ext = name.partition(".")
-        if len(base) > 8 or len(ext) > 3:
+        if "." in name:
+            base_raw, _, ext = name.rpartition(".")
+            multi_dot = "." in base_raw
+            base = base_raw.replace(".", "")
+        else:
+            multi_dot = False
+            base, ext = name, ""
+        if not base:
+            raise ValueError(f"FAT16: invalid filename {name!r} (empty base)")
+        if multi_dot or len(base) > 8 or len(ext) > 3:
             base = base[:6] + "~1"
             ext = ext[:3]
         return base.upper().ljust(8).encode() + ext.upper().ljust(3).encode()
@@ -134,8 +142,12 @@ class Fat16:
 
     @classmethod
     def _needs_lfn(cls, name: str) -> bool:
-        base, _, ext = name.partition(".")
-        return len(base) > 8 or len(ext) > 3
+        if name in (".", ".."):
+            return False
+        if "." in name:
+            base_raw, _, ext = name.rpartition(".")
+            return "." in base_raw or len(base_raw) > 8 or len(ext) > 3
+        return len(name) > 8
 
     @classmethod
     def _lfn_entries(cls, name: str, short11: bytes) -> list[bytes]:
@@ -179,7 +191,8 @@ class Fat16:
     def add_file(self, dirbuf: bytearray, slot: int, name: str, content: bytes) -> None:
         short11 = self.sfn(name)
         first = self._alloc(len(content))
-        buf = bytearray(self.spc * SECTOR * ((len(content) + self.spc * SECTOR - 1) // (self.spc * SECTOR)))
+        nclus = max(1, (len(content) + self.spc * SECTOR - 1) // (self.spc * SECTOR))
+        buf = bytearray(self.spc * SECTOR * nclus)
         buf[: len(content)] = content
         self._write_cluster(first, bytes(buf))
         if self._needs_lfn(name):
@@ -231,6 +244,9 @@ class Fat16:
 
 
 def build_gpt_image(esp_fat: bytes) -> bytes:
+    expected_bytes = ESP_SECTORS * SECTOR
+    if len(esp_fat) != expected_bytes:
+        raise ValueError(f"ESP image size {len(esp_fat)} != expected {expected_bytes} bytes")
     img = bytearray(IMAGE_SECTORS * SECTOR)
 
     # Protective MBR (one 0xEE partition covering the disk).

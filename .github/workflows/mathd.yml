@@ -11,11 +11,19 @@ on:
   push:
     paths:
       - "mathd/**"
+      - "novacore/src/novacore/study.py"
+      - "novacore/src/novacore/cli.py"
+      - "novacore/packs/**"
+      - "novacore/tests/test_cli_study.py"
       - ".github/workflows/mathd.yml"
       - "rust-toolchain.toml"
   pull_request:
     paths:
       - "mathd/**"
+      - "novacore/src/novacore/study.py"
+      - "novacore/src/novacore/cli.py"
+      - "novacore/packs/**"
+      - "novacore/tests/test_cli_study.py"
       - ".github/workflows/mathd.yml"
       - "rust-toolchain.toml"
 
@@ -46,6 +54,11 @@ jobs:
       - name: Run B7 independent ledger oracle (Python json + hashlib)
         run: |
           python mathd/tests/check_b7_ledger.py
+
+      - name: Study CLI against the real mathd-cli (skips become failures)
+        run: |
+          NOVA_REQUIRE_MATHD=1 LANG=C.UTF-8 PYTHONPATH=novacore/src:novacore/tests \
+            python3 -m unittest test_cli_study -v
 
       - name: Clippy (deny warnings)
         run: |

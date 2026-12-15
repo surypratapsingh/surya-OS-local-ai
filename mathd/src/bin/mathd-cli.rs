@@ -161,6 +161,104 @@ impl CorpusProblem {
     }
 }
 
+/// Parses a non-identity claim into a problem kind and the answer to check.
+/// Returns None when the claim is not one of these kinds (identity claims
+/// keep their own path). The shapes are the ones `claim_string_for_answer`
+/// writes; `(var)` may be left out and then means `x`.
+pub fn parse_kind_claim(s: &str) -> Option<Result<(ProblemKind, String), String>> {
+    fn head_var(rest: &str) -> Result<(String, &str), String> {
+        let rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix('(') {
+            let (var, tail) = after
+                .split_once(')')
+                .ok_or_else(|| "missing ')' after the variable".to_string())?;
+            let var = var.trim();
+            if var.is_empty() || !var.chars().all(|c| c.is_ascii_alphabetic()) {
+                return Err(format!("invalid variable '{}'", var));
+            }
+            let tail = tail
+                .trim_start()
+                .strip_prefix(':')
+                .ok_or_else(|| "missing ':' after the variable".to_string())?;
+            Ok((var.to_string(), tail))
+        } else if let Some(tail) = rest.strip_prefix(':') {
+            Ok(("x".to_string(), tail))
+        } else {
+            Err("missing ':' after the claim kind".to_string())
+        }
+    }
+    if let Some(rest) = s.strip_prefix("integral") {
+        return Some((|| {
+            let (var, body) = head_var(rest)?;
+            let (integrand, answer) = body
+                .split_once("->")
+                .ok_or_else(|| "integral claim needs '<f> -> <F>'".to_string())?;
+            if integrand.trim().is_empty() || answer.trim().is_empty() {
+                return Err("integral claim has an empty side".to_string());
+            }
+            Ok((
+                ProblemKind::Integral {
+                    var,
+                    integrand: integrand.trim().to_string(),
+                    claimed_antiderivative: answer.trim().to_string(),
+                },
+                answer.trim().to_string(),
+            ))
+        })());
+    }
+    if let Some(rest) = s.strip_prefix("equation") {
+        return Some((|| {
+            let (var, body) = head_var(rest)?;
+            let body = body.trim();
+            let open = body
+                .rfind("[roots:")
+                .ok_or_else(|| "equation claim needs '[roots: ...]'".to_string())?;
+            let roots_part = body[open + "[roots:".len()..]
+                .trim()
+                .strip_suffix(']')
+                .ok_or_else(|| "missing ']' after the roots".to_string())?;
+            let eq = body[..open].trim();
+            let (lhs, rhs) = eq
+                .split_once("==")
+                .ok_or_else(|| "equation claim needs '<lhs> == <rhs>'".to_string())?;
+            if lhs.trim().is_empty() || rhs.trim().is_empty() {
+                return Err("equation claim has an empty side".to_string());
+            }
+            Ok((
+                ProblemKind::Equation {
+                    var,
+                    lhs: lhs.trim().to_string(),
+                    rhs: rhs.trim().to_string(),
+                    claimed_roots: Vec::new(),
+                },
+                roots_part.trim().to_string(),
+            ))
+        })());
+    }
+    if let Some(rest) = s.strip_prefix("factorisation") {
+        return Some((|| {
+            let body = rest
+                .trim_start()
+                .strip_prefix(':')
+                .ok_or_else(|| "missing ':' after 'factorisation'".to_string())?;
+            let (original, answer) = body
+                .split_once("==")
+                .ok_or_else(|| "factorisation claim needs '<p> == <factors>'".to_string())?;
+            if original.trim().is_empty() || answer.trim().is_empty() {
+                return Err("factorisation claim has an empty side".to_string());
+            }
+            Ok((
+                ProblemKind::Factorisation {
+                    original: original.trim().to_string(),
+                    claimed_factors: Vec::new(),
+                },
+                answer.trim().to_string(),
+            ))
+        })());
+    }
+    None
+}
+
 fn clean_integral_answer(raw: &str) -> String {
     let trimmed = raw.trim();
     for suffix in &["+ C", "+ c", "+C", "+c"] {
@@ -1261,6 +1359,35 @@ fn main() {
     // 4. Single claim mode
     if let Some(ref claim_raw) = single_claim {
         let s = claim_raw.trim();
+        // Integral, equation and factorisation claims use the same strings
+        // that `claim_string_for_answer` writes, so a study pack (novacore
+        // study.py) can check every kind the corpus has, not only identities.
+        match parse_kind_claim(s) {
+            Some(Ok((kind, answer))) => {
+                let problem = CorpusProblem {
+                    id: "claim".to_string(),
+                    topic: "claim".to_string(),
+                    kind,
+                    sympy_call: None,
+                    sympy_result: None,
+                };
+                let verdict = problem.verify_answer(&answer).unwrap_or_else(|e| {
+                    eprintln!("Claim parsing error: {}", e);
+                    std::process::exit(1);
+                });
+                print_verdict(&verdict);
+                match verdict {
+                    Verdict::Verified { .. } => std::process::exit(0),
+                    Verdict::Failed { .. } | Verdict::FailedDomain { .. } => std::process::exit(2),
+                    Verdict::Unverifiable { .. } => std::process::exit(3),
+                }
+            }
+            Some(Err(e)) => {
+                eprintln!("Claim parsing error: {}", e);
+                std::process::exit(1);
+            }
+            None => {}
+        }
         let (lhs_str, rhs_str) = if let Some(rest) = s.strip_prefix("identity:") {
             rest.split_once("==")
                 .or_else(|| rest.split_once('='))
@@ -1268,7 +1395,7 @@ fn main() {
         } else if s.contains("==") {
             s.split_once("==").unwrap()
         } else {
-            eprintln!("Claim parsing error: format must be 'identity: <lhs> == <rhs>'");
+            eprintln!("Claim parsing error: format must be one of 'identity: <lhs> == <rhs>', 'integral (x): <f> -> <F>', 'equation (x): <lhs> == <rhs> [roots: <r1>, <r2>]', 'factorisation: <p> == <f1> * <f2>'");
             std::process::exit(1);
         };
         let lhs = parse(lhs_str.trim()).unwrap_or_else(|e| {
@@ -1297,5 +1424,110 @@ fn main() {
     if let Err(e) = run_interactive(&corpus_path, &ledger_path, start_problem_id.as_deref()) {
         eprintln!("Error in Prove-it CLI: {}", e);
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::*;
+
+    fn corpus() -> Vec<CorpusProblem> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus/ground_truth.jsonl");
+        load_corpus(path).expect("corpus loads")
+    }
+
+    fn same_kind(a: &Verdict, b: &Verdict) -> bool {
+        std::mem::discriminant(a) == std::mem::discriminant(b)
+    }
+
+    /// Every non-identity corpus problem, written as the claim string that
+    /// study packs use, parses back and gets the same verdict as checking
+    /// the answer directly.
+    #[test]
+    fn every_corpus_claim_round_trips_through_single_claim_parsing() {
+        let mut checked = 0usize;
+        for p in corpus() {
+            if matches!(p.kind, ProblemKind::Identity { .. }) {
+                continue;
+            }
+            let answer = p.ground_truth_answer();
+            let claim = p.claim_string_for_answer(&answer);
+            let (kind, parsed_answer) = parse_kind_claim(&claim)
+                .unwrap_or_else(|| panic!("{}: claim not recognised: {}", p.id, claim))
+                .unwrap_or_else(|e| panic!("{}: claim did not parse: {} ({})", p.id, claim, e));
+            let rebuilt = CorpusProblem {
+                id: p.id.clone(),
+                topic: p.topic.clone(),
+                kind,
+                sympy_call: None,
+                sympy_result: None,
+            };
+            let direct = p.verify_answer(&answer).expect("direct verify");
+            let via_claim = rebuilt.verify_answer(&parsed_answer).expect("claim verify");
+            assert!(
+                same_kind(&direct, &via_claim),
+                "{}: direct {:?} but via claim {:?}",
+                p.id,
+                direct,
+                via_claim
+            );
+            checked += 1;
+        }
+        assert!(
+            checked > 100,
+            "only {} non-identity problems checked",
+            checked
+        );
+    }
+
+    /// Plant: a wrong answer written as a claim must not verify.
+    #[test]
+    fn wrong_answers_written_as_claims_do_not_verify() {
+        let cases = [
+            ("integral (x): 2*x -> x^3", false),
+            ("integral (x): 2*x -> x^2", true),
+            ("equation (x): x^2 - 4 == 0 [roots: 2, 3]", false),
+            ("equation (x): x^2 - 4 == 0 [roots: 2, -2]", true),
+            ("factorisation: x^2 - 1 == (x - 1) * (x - 1)", false),
+            ("factorisation: x^2 - 1 == (x - 1) * (x + 1)", true),
+        ];
+        for (claim, want) in cases {
+            let (kind, answer) = parse_kind_claim(claim).unwrap().unwrap();
+            let p = CorpusProblem {
+                id: "t".into(),
+                topic: "t".into(),
+                kind,
+                sympy_call: None,
+                sympy_result: None,
+            };
+            let v = p.verify_answer(&answer).unwrap();
+            assert_eq!(
+                matches!(v, Verdict::Verified { .. }),
+                want,
+                "{}: {:?}",
+                claim,
+                v
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_claims_are_errors_and_identities_pass_through() {
+        assert!(parse_kind_claim("identity: x == x").is_none());
+        assert!(parse_kind_claim("x + 1 == 1 + x").is_none());
+        for bad in [
+            "integral (1): 2 -> x",
+            "integral: 2*x",
+            "equation: x == 1",
+            "equation: x == 1 [roots: 1",
+            "factorisation x^2 - 1 == (x-1)*(x+1)",
+            "factorisation: == (x-1)",
+        ] {
+            assert!(
+                matches!(parse_kind_claim(bad), Some(Err(_))),
+                "{} should be an error",
+                bad
+            );
+        }
     }
 }

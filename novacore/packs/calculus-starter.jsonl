@@ -1,0 +1,9 @@
+{"id": "d1", "prompt": "Integrate 2*x with respect to x.", "claim_template": "integral (x): 2*x -> {answer}", "category": "integration"}
+{"id": "d2", "prompt": "Integrate 3*x^2 + 1 with respect to x.", "claim_template": "integral (x): 3*x^2 + 1 -> {answer}", "category": "integration"}
+{"id": "d3", "prompt": "Integrate cos(x) with respect to x.", "claim_template": "integral (x): cos(x) -> {answer}", "category": "integration"}
+{"id": "a1", "prompt": "Expand (x + 1)^2.", "claim_template": "identity: (x + 1)^2 == {answer}", "category": "algebra"}
+{"id": "a2", "prompt": "Simplify sin(x)^2 + cos(x)^2.", "claim_template": "identity: sin(x)^2 + cos(x)^2 == {answer}", "category": "trigonometry"}
+{"id": "e1", "prompt": "Solve x^2 - 5*x + 6 = 0. Give the roots separated by commas.", "claim_template": "equation (x): x^2 - 5*x + 6 == 0 [roots: {answer}]", "category": "equations"}
+{"id": "e2", "prompt": "Solve 2*x - 8 = 0.", "claim_template": "equation (x): 2*x - 8 == 0 [roots: {answer}]", "category": "equations"}
+{"id": "f1", "prompt": "Factorise x^2 - 9. Write the factors joined by *.", "claim_template": "factorisation: x^2 - 9 == {answer}", "category": "factorisation"}
+{"id": "f2", "prompt": "Factorise x^2 + 5*x + 6. Write the factors joined by *.", "claim_template": "factorisation: x^2 + 5*x + 6 == {answer}", "category": "factorisation"}
