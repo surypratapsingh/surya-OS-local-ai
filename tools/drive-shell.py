@@ -97,13 +97,15 @@ class ShellSession:
     def wait_tail(self, suffix, timeout, what):
         """Wait until the serial stream's tail equals `suffix` (no sleeps:
         poll via short recv timeouts; every arrival is appended first)."""
+        if bytes(self.buf).endswith(suffix):
+            return True
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             closed = self.recv_some(0.2)
-            if closed:
-                return False
             if bytes(self.buf).endswith(suffix):
                 return True
+            if closed:
+                return False
         print(f"  (timeout after {timeout}s waiting for {what}; "
               f"stream tail: {bytes(self.buf)[-80:]!r})")
         return False
@@ -131,6 +133,7 @@ class ShellSession:
                 check(False, f"verb {what!r} char {ch!r} is not sendable",
                       "script bug: only a-z0-9 verbs supported")
                 return None
+        for ch in text:
             self.sendkey(SENDKEY_CHARS[ch])
             typed += ch.encode()
             if not self.wait_tail(PROMPT + typed, key_timeout,
@@ -146,7 +149,19 @@ class ShellSession:
         return bytes(self.buf[window_start:])
 
 
-def main():
+def validate_verbs(verbs):
+    """Return True iff every verb is non-empty and uses only SENDKEY_CHARS."""
+    for verb in verbs:
+        for ch in verb:
+            if ch not in SENDKEY_CHARS:
+                check(False, f"verb {verb!r} char {ch!r} is not sendable",
+                      "script bug: only a-z0-9 verbs supported")
+                return False
+    return True
+
+
+def main(argv=None):
+    FAILURES.clear()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--qemu", required=True, help="qemu-system-x86_64 path")
     ap.add_argument("--image", required=True, help="regular disk image (nova.hdd)")
@@ -158,7 +173,7 @@ def main():
     ap.add_argument("--key-timeout", type=int, default=10)
     ap.add_argument("--bracket", type=int, default=120,
                     help="utc bracket tolerance in seconds (host vs guest)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     # --qemu is a bare PATH name on Linux (qemu-system-x86_64) and a full
     # path on Windows; is_file() alone rejected the PATH name, so CI skipped.
@@ -177,6 +192,8 @@ def main():
     if not verbs:
         print("SKIP: empty verb list")
         return 2
+    if not validate_verbs(verbs):
+        return report()
 
     serial_log = Path(args.serial_log)
     serial_log.parent.mkdir(parents=True, exist_ok=True)
@@ -205,108 +222,120 @@ def main():
 
 
 def run_session(proc, ser_l, mon_l, verbs, args, serial_log):
+    FAILURES.clear()
     ser_l.settimeout(15)
     mon_l.settimeout(15)
+    mon = None
+    ser = None
     try:
-        mon, _ = mon_l.accept()
-        ser, _ = ser_l.accept()
-    except socket.timeout:
-        print("FAIL: QEMU never connected to the driver's listeners")
-        with open(serial_log.with_suffix(".qemu-err.log"),
-                  encoding="utf-8", errors="replace") as f:
-            print(f.read())
-        return 1
-    mon.settimeout(1.0)
-    ser.settimeout(0.3)
-    ses = ShellSession(ser, mon)
+        try:
+            mon, _ = mon_l.accept()
+            ser, _ = ser_l.accept()
+        except socket.timeout:
+            print("FAIL: QEMU never connected to the driver's listeners")
+            with open(serial_log.with_suffix(".qemu-err.log"),
+                      encoding="utf-8", errors="replace") as f:
+                print(f.read())
+            return 1
+        mon.settimeout(1.0)
+        ser.settimeout(0.3)
+        ses = ShellSession(ser, mon)
 
-    print("typed verbs: help " + " ".join(verbs) + " (then control zz)")
-    if not ses.wait_tail(PROMPT, args.boot_timeout, "first nova> prompt"):
-        check(False, "first `nova> ` prompt awaited from serial stream")
-        write_log(ses, serial_log)
-        return finish(proc, ses, serial_log)
-
-    host_before = int(time.time())
-    windows = {}
-    order = ["help"] + verbs
-    for verb in order:
-        window = ses.type_line(verb, args.key_timeout, what=verb)
-        if window is None:
+        print("typed verbs: help " + " ".join(verbs) + " (then control zz)")
+        if not ses.wait_tail(PROMPT, args.boot_timeout, "first nova> prompt"):
+            check(False, "first `nova> ` prompt awaited from serial stream")
             write_log(ses, serial_log)
             return finish(proc, ses, serial_log)
-        windows[verb] = window
-    host_after = int(time.time())
 
-    # Unknown-command control: proves the keystrokes went through the real
-    # input path (a misdirected stream cannot produce this reply on demand).
-    zz_window = ses.type_line("zz", args.key_timeout, what="zz (control)")
-    if zz_window is None:
+        host_before = int(time.time())
+        windows = {}
+        order = ["help"] + verbs
+        for verb in order:
+            window = ses.type_line(verb, args.key_timeout, what=verb)
+            if window is None:
+                write_log(ses, serial_log)
+                return finish(proc, ses, serial_log)
+            windows[verb] = window
+        host_after = int(time.time())
+
+        # Unknown-command control: proves the keystrokes went through the real
+        # input path (a misdirected stream cannot produce this reply on demand).
+        zz_window = ses.type_line("zz", args.key_timeout, what="zz (control)")
+        if zz_window is None:
+            write_log(ses, serial_log)
+            return finish(proc, ses, serial_log)
+
+        print(f"host UTC before : {host_before}")
+        print(f"host UTC after  : {host_after}")
+
+        # Per-verb response oracles. Every expectation here is read from the
+        # kernel's REPLY in the response window (post-Enter bytes, echoes
+        # excluded) and matches the committed transcript in
+        # docs/logs/k4a-time-verb.log; nothing is compared to the code that
+        # produced it. `help` must list every verb in the typed set; every
+        # other verb must at least be RECOGNIZED (no `unknown command:`
+        # reply -- recognizing a verb is what its dispatch arm does).
+        HELP_MARKER = b"commands: "
+        for verb in order:
+            window = windows[verb]
+            if verb == "help":
+                check(HELP_MARKER in window,
+                      "`help` reply starts with `commands: `")
+                for other in verbs:
+                    check(other.encode() in window,
+                          f"help lists `{other}`")
+            elif verb == "time":
+                pass  # bracketed below, against the host clock
+            elif verb == "ver":
+                check(re.search(rb"nucleus \d+\.\d+\.\d+", window) is not None,
+                      "`ver` reply names the nucleus version")
+            elif verb == "mem":
+                check(re.search(rb"entries: \d+", window) is not None,
+                      "`mem` reply counts memory-map entries")
+            else:
+                check(b"unknown command: " + verb.encode() not in window,
+                      f"`{verb}` is recognized (no `unknown command:` reply)")
+
+        # The RTC verb: parse the rendered timestamp and bracket it against the
+        # host clock (external oracle: the OS clock, via QEMU -rtc base=utc).
+        time_ok = False
+        if "time" in windows:
+            m = re.search(rb"utc: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})",
+                          windows["time"])
+            if m is None:
+                check(False, "`time` printed `utc: YYYY-MM-DDTHH:MM:SS`",
+                      f"window: {windows['time'][:120]!r}")
+            else:
+                stamp = m.group(1).decode()
+                epoch = calendar.timegm(
+                    time.strptime(stamp, "%Y-%m-%dT%H:%M:%S"))
+                lo, hi = host_before - args.bracket, host_after + args.bracket
+                time_ok = lo <= epoch <= hi
+                print(f"guest utc       : {stamp}  (epoch {epoch})")
+                print(f"accepted bracket: {lo} .. {hi}")
+                check(time_ok, "guest clock sits in the host-UTC bracket "
+                      f"(+/-{args.bracket}s)")
+        else:
+            check(False, "`time` was in the typed verb set (K3 scope: CMOS RTC)")
+
+        check(zz_window is not None and b"unknown command: zz" in zz_window,
+              "control `zz` got `unknown command: zz` (keystrokes round-trip)")
+
         write_log(ses, serial_log)
         return finish(proc, ses, serial_log)
-
-    print(f"host UTC before : {host_before}")
-    print(f"host UTC after  : {host_after}")
-
-    # Per-verb response oracles. Every expectation here is read from the
-    # kernel's REPLY in the response window (post-Enter bytes, echoes
-    # excluded) and matches the committed transcript in
-    # docs/logs/k4a-time-verb.log; nothing is compared to the code that
-    # produced it. `help` must list every verb in the typed set; every
-    # other verb must at least be RECOGNIZED (no `unknown command:`
-    # reply -- recognizing a verb is what its dispatch arm does).
-    HELP_MARKER = b"commands: "
-    for verb in order:
-        window = windows[verb]
-        if verb == "help":
-            check(HELP_MARKER in window,
-                  "`help` reply starts with `commands: `")
-            for other in verbs:
-                check(other.encode() in window,
-                      f"help lists `{other}`")
-        elif verb == "time":
-            pass  # bracketed below, against the host clock
-        elif verb == "ver":
-            check(re.search(rb"nucleus \d+\.\d+\.\d+", window) is not None,
-                  "`ver` reply names the nucleus version")
-        elif verb == "mem":
-            check(re.search(rb"entries: \d+", window) is not None,
-                  "`mem` reply counts memory-map entries")
-        else:
-            check(b"unknown command: " + verb.encode() not in window,
-                  f"`{verb}` is recognized (no `unknown command:` reply)")
-
-    # The RTC verb: parse the rendered timestamp and bracket it against the
-    # host clock (external oracle: the OS clock, via QEMU -rtc base=utc).
-    time_ok = False
-    if "time" in windows:
-        m = re.search(rb"utc: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})",
-                      windows["time"])
-        if m is None:
-            check(False, "`time` printed `utc: YYYY-MM-DDTHH:MM:SS`",
-                  f"window: {windows['time'][:120]!r}")
-        else:
-            stamp = m.group(1).decode()
-            epoch = calendar.timegm(
-                time.strptime(stamp, "%Y-%m-%dT%H:%M:%S"))
-            lo, hi = host_before - args.bracket, host_after + args.bracket
-            time_ok = lo <= epoch <= hi
-            print(f"guest utc       : {stamp}  (epoch {epoch})")
-            print(f"accepted bracket: {lo} .. {hi}")
-            check(time_ok, "guest clock sits in the host-UTC bracket "
-                  f"(+/-{args.bracket}s)")
-    else:
-        check(False, "`time` was in the typed verb set (K3 scope: CMOS RTC)")
-
-    check(zz_window is not None and b"unknown command: zz" in zz_window,
-          "control `zz` got `unknown command: zz` (keystrokes round-trip)")
-
-    write_log(ses, serial_log)
-    return finish(proc, ses, serial_log)
+    finally:
+        if mon is not None:
+            mon.close()
+        if ser is not None:
+            ser.close()
 
 
 def finish(proc, ses, serial_log):
     """Ask the monitor to quit; the guest must exit cleanly."""
-    ses.mon.sendall(b"quit\n")
+    try:
+        ses.mon.sendall(b"quit\n")
+    except OSError:
+        pass
     try:
         proc.wait(timeout=8)
     except subprocess.TimeoutExpired:
