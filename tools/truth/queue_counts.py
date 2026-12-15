@@ -18,12 +18,25 @@ from pathlib import Path
 QUEUE_DIR = Path("docs")
 STATED_RE = re.compile(r"\bholds (\d+) items\b")
 ITEM_RE = re.compile(r"^- \*\*[A-Z]\d+\.\d+")
+# A range bullet such as "- **A2.9 to A2.13 W1 items 4 to 8**" covers 13-9+1 items.
+RANGE_RE = re.compile(r"^- \*\*([A-Z]\d+)\.(\d+) to ([A-Z]\d+)\.(\d+)")
 HEADER_LINES = 5
 
 
 def ascii_only(text):
     """Escape anything outside ASCII so the Windows console can print it."""
     return text.encode("ascii", "backslashreplace").decode("ascii")
+
+
+def items_in_line(line):
+    """Return how many items a bullet holds: 0 if not an item, a range's size, else 1."""
+    if not ITEM_RE.match(line):
+        return 0
+    m = RANGE_RE.match(line)
+    # Same letter+chat prefix on both sides, and end not before start. Anything else is 1.
+    if m and m.group(1) == m.group(3) and int(m.group(4)) >= int(m.group(2)):
+        return int(m.group(4)) - int(m.group(2)) + 1
+    return 1
 
 
 def main():
@@ -36,7 +49,7 @@ def main():
     files = sorted(QUEUE_DIR.glob("queue-*.md"))
     for path in files:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        counted = sum(1 for line in lines if ITEM_RE.match(line))
+        counted = sum(items_in_line(line) for line in lines)
         stated = None
         for line in lines[:HEADER_LINES]:
             m = STATED_RE.search(line)

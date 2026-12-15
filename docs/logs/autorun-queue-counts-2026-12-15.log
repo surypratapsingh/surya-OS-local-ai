@@ -1,8 +1,8 @@
 # Command: python3 tools/truth/queue_counts.py (from repo root)
-# Commit: d0282c4
+# Commit: a18ab4c (HEAD when run; the range-bullet change to tools/truth/queue_counts.py is in the commit that adds this log)
 # Real output:
-FINDING docs/queue-2026-11-03.md: states 43 items, counted 39
+docs/queue-2026-11-03.md: states 43, counted 43, ok
 docs/queue-2026-11-06.md: states 44, counted 44, ok
 NOT_CHECKABLE docs/queue-2026-11-06b.md: no stated count in first 5 lines (counted 24)
-findings: 1 not_checkable: 1 files: 3
-# Exit code: 1
+findings: 0 not_checkable: 1 files: 3
+# Exit code: 0
