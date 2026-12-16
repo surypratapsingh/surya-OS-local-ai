@@ -242,11 +242,12 @@ public static class NovaMsaa {
     WindowFromAccessibleObject(it.Acc, out hwnd);
     IntPtr top = GetAncestor(hwnd, 2);
     string why = "";
+    var info = new GUITHREADINFO();
     for (int attempt = 0; attempt < 3; attempt++) {
       Raise(top);
       try { it.Acc.accSelect(1, it.Child); } catch { }
       Thread.Sleep(250);
-      var info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
+      info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
       if (!GetGUIThreadInfo(0, ref info)) { why = "no foreground window"; continue; }
       if (GetAncestor(info.hwndActive, 2) != top && info.hwndActive != top) { why = "the app's window could not be brought to the front"; continue; }
       if (info.hwndFocus != hwnd) { why = "the cursor went to another control"; continue; }
