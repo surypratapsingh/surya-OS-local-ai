@@ -13,7 +13,8 @@ for applications the owner listed by name under `[desktop.apps]`:
   presses Enter or Tab (the argument rules refuse control characters), never
   replaces what the field already holds, and refuses password boxes.
 
-Windows only, through Microsoft UI Automation: a fixed PowerShell script
+Windows only, through Microsoft Active Accessibility (the accessibility API
+screen readers use): a fixed PowerShell script
 (below) runs with a fixed argv; what the owner asked for reaches it only as
 environment variables, never as part of the script, so no app or control name
 and no typed text can be read as PowerShell. On other systems the three
@@ -95,7 +96,7 @@ class UIOutcome:
 
 
 # The script. Windows PowerShell 5.1 (powershell.exe, part of every Windows
-# 10 and 11) with the .NET UI Automation client. Inputs: NOVA_UI_OP (read,
+# 10 and 11) with oleacc.dll through a small C# class it compiles. Inputs: NOVA_UI_OP (read,
 # click, type), NOVA_UI_IMAGE (the program's file name, e.g. notepad.exe),
 # NOVA_UI_CONTROL (a name, or empty), NOVA_UI_TEXT (type only). Output: one
 # JSON object on stdout.
@@ -104,94 +105,183 @@ SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 function Send-Result($o) { [Console]::Out.Write((ConvertTo-Json -InputObject $o -Compress -Depth 5)); exit 0 }
-try {
-  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, UIAutomationClientsideProviders
-  # Without the client-side providers, classic Win32 and WinForms controls
-  # (Notepad's, most older apps') show up only as nameless "Pane"s.
-  try {
-    $flags = [Reflection.BindingFlags]'Public, NonPublic, Static'
-    foreach ($t in [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'UIAutomationClientsideProviders' } | ForEach-Object { $_.GetTypes() }) {
-      $table = $t.GetField('ClientSideProviderDescriptionTable', $flags)
-      if ($table) { [System.Windows.Automation.ClientSettings]::RegisterClientSideProviders($table.GetValue($null)) }
+# Microsoft Active Accessibility (oleacc.dll): unlike the managed UI Automation
+# client, it sees classic Win32 and WinForms controls, and Windows bridges it
+# to apps that implement UI Automation. https://learn.microsoft.com/windows/win32/winauto/microsoft-active-accessibility
+$csharp = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using Accessibility;
+
+public static class NovaMsaa {
+  const uint OBJID_WINDOW = 0x00000000;
+  const uint OBJID_CLIENT = 0xFFFFFFFC;
+  const int UNAVAILABLE = 0x1, FOCUSED = 0x4, INVISIBLE = 0x8000, OFFSCREEN = 0x10000, PROTECTED = 0x20000000;
+  static Guid IID = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+
+  [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object acc);
+  [DllImport("oleacc.dll")] static extern int AccessibleChildren(IAccessible parent, int start, int count, [Out] object[] children, out int obtained);
+  [DllImport("oleacc.dll")] static extern int WindowFromAccessibleObject(IAccessible acc, out IntPtr hwnd);
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
+  [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
+    public int cbSize; public int flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret;
+  }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
+
+  public class Item { public IAccessible Acc; public int Child; public string Name; public string Kind; public bool Password; }
+
+  public static List<IntPtr> Windows(int[] pids) {
+    var wanted = new HashSet<uint>();
+    foreach (var p in pids) wanted.Add((uint)p);
+    var list = new List<IntPtr>();
+    EnumWindows((h, l) => { uint pid; GetWindowThreadProcessId(h, out pid); if (wanted.Contains(pid) && IsWindowVisible(h)) list.Add(h); return true; }, IntPtr.Zero);
+    return list;
+  }
+
+  public static string Title(IntPtr h) { var sb = new StringBuilder(512); GetWindowText(h, sb, 512); return sb.ToString(); }
+
+  static string KindOf(int role) {
+    switch (role) {
+      case 0x2B: case 0x38: case 0x3E: return "button";
+      case 0x2A: return "field";
+      case 0x0F: return "document";
+      case 0x0C: return "menu";
+      case 0x2C: return "checkbox";
+      case 0x2D: return "option";
+      case 0x25: return "tab";
+      case 0x22: case 0x24: return "item";
+      case 0x1E: return "link";
+      case 0x2E: return "list";
+      default: return null;
     }
-  } catch { }
-  $AE = [System.Windows.Automation.AutomationElement]
+  }
+
+  static int Int(object o) { return o is int ? (int)o : 0; }
+
+  public static List<Item> Collect(List<IntPtr> windows, int max, out bool cut) {
+    var items = new List<Item>(); var seen = new HashSet<string>(); cut = false; int visited = 0;
+    foreach (var h in windows) {
+      object o; var iid = IID;
+      if (AccessibleObjectFromWindow(h, OBJID_WINDOW, ref iid, out o) != 0 || o == null) continue;
+      Walk((IAccessible)o, 0, items, seen, max, ref visited, ref cut);
+      if (cut) break;
+    }
+    return items;
+  }
+
+  static void Walk(IAccessible acc, int depth, List<Item> items, HashSet<string> seen, int max, ref int visited, ref bool cut) {
+    if (depth > 30 || cut) return;
+    int count;
+    try { count = acc.accChildCount; } catch { return; }
+    if (count <= 0) return;
+    var kids = new object[Math.Min(count, 1000)];
+    int got;
+    try { if (AccessibleChildren(acc, 0, kids.Length, kids, out got) < 0) return; } catch { return; }
+    for (int i = 0; i < got; i++) {
+      if (++visited > 5000 || items.Count >= max) { cut = true; return; }
+      var child = kids[i] as IAccessible;
+      if (child != null) { Consider(child, 0, items, seen); Walk(child, depth + 1, items, seen, max, ref visited, ref cut); }
+      else if (kids[i] is int) Consider(acc, (int)kids[i], items, seen);
+    }
+  }
+
+  static void Consider(IAccessible acc, int id, List<Item> items, HashSet<string> seen) {
+    try {
+      string kind = KindOf(Int(acc.get_accRole(id)));
+      if (kind == null) return;
+      int state = Int(acc.get_accState(id));
+      if ((state & (UNAVAILABLE | INVISIBLE | OFFSCREEN)) != 0) return;
+      string name = acc.get_accName(id);
+      if (name == null || name.Trim().Length == 0) return;
+      IntPtr hwnd; WindowFromAccessibleObject(acc, out hwnd);
+      if (!seen.Add(hwnd.ToInt64() + "/" + id + "/" + kind + "/" + name)) return;
+      items.Add(new Item { Acc = acc, Child = id, Name = name.Trim(), Kind = kind, Password = (state & PROTECTED) != 0 });
+    } catch { }
+  }
+
+  public static string Press(Item it) {
+    try {
+      string action = it.Acc.get_accDefaultAction(it.Child);
+      if (string.IsNullOrEmpty(action)) return "not_pressable";
+      it.Acc.accDoDefaultAction(it.Child);
+      return "";
+    } catch { return "not_pressable"; }
+  }
+
+  // Puts the keyboard focus on the item; "" when it is there and is not a password box.
+  public static string Focus(Item it) {
+    IntPtr hwnd;
+    WindowFromAccessibleObject(it.Acc, out hwnd);
+    SetForegroundWindow(GetAncestor(hwnd, 2));
+    try { it.Acc.accSelect(1, it.Child); } catch { }
+    Thread.Sleep(300);
+    var info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
+    if (!GetGUIThreadInfo(0, ref info) || info.hwndFocus != hwnd) return "focus";
+    int state = Int(it.Acc.get_accState(it.Child));
+    if ((state & PROTECTED) != 0) return "password";
+    if ((state & FOCUSED) == 0) return "focus";
+    object focused; var iid = IID;
+    if (AccessibleObjectFromWindow(info.hwndFocus, OBJID_CLIENT, ref iid, out focused) == 0 && focused != null) {
+      if ((Int(((IAccessible)focused).get_accState(0)) & PROTECTED) != 0) return "password";
+    }
+    return "";
+  }
+}
+'@
+try {
+  $accessibility = [Reflection.Assembly]::LoadWithPartialName('Accessibility')
+  Add-Type -TypeDefinition $csharp -ReferencedAssemblies $accessibility.Location
   $op = [string]$env:NOVA_UI_OP
   $image = [string]$env:NOVA_UI_IMAGE
   $want = ([string]$env:NOVA_UI_CONTROL).Trim()
   $text = [string]$env:NOVA_UI_TEXT
   $stem = [IO.Path]::GetFileNameWithoutExtension($image)
-  $procs = @(Get-Process | Where-Object { $_.ProcessName -ieq $stem })
-  $windows = New-Object System.Collections.ArrayList
-  foreach ($p in $procs) {
-    $cond = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, [int]$p.Id)
-    foreach ($w in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)) { [void]$windows.Add($w) }
-  }
+  $ids = [int[]]@(Get-Process | Where-Object { $_.ProcessName -ieq $stem } | ForEach-Object { $_.Id })
+  $windows = [NovaMsaa]::Windows($ids)
   if ($windows.Count -eq 0) { Send-Result @{ ok = $false; error = 'no_window' } }
-  $kinds = @{
-    'ControlType.Button' = 'button'; 'ControlType.SplitButton' = 'button'; 'ControlType.Edit' = 'field';
-    'ControlType.Document' = 'document'; 'ControlType.MenuItem' = 'menu'; 'ControlType.CheckBox' = 'checkbox';
-    'ControlType.RadioButton' = 'option'; 'ControlType.TabItem' = 'tab'; 'ControlType.ListItem' = 'item';
-    'ControlType.TreeItem' = 'item'; 'ControlType.Hyperlink' = 'link'; 'ControlType.ComboBox' = 'list'
-  }
-  $found = New-Object System.Collections.ArrayList
   $cut = $false
-  foreach ($w in $windows) {
-    foreach ($e in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-      if ($found.Count -ge 300) { $cut = $true; break }
-      $c = $e.Current
-      $kind = $kinds[$c.ControlType.ProgrammaticName]
-      if (-not $kind -or -not $c.IsEnabled -or $c.IsOffscreen) { continue }
-      $name = ([string]$c.Name).Trim()
-      if ($name.Length -eq 0) { continue }
-      [void]$found.Add(@{ e = $e; name = $name; kind = $kind; password = [bool]$c.IsPassword })
-    }
-  }
-  $titles = @($windows | ForEach-Object { [string]$_.Current.Name })
+  $found = @([NovaMsaa]::Collect($windows, 300, [ref]$cut))
+  $titles = @($windows | ForEach-Object { [NovaMsaa]::Title($_) })
   if ($op -eq 'read') {
     Send-Result @{ ok = $true; windows = $titles; cut = $cut;
-      controls = @($found | ForEach-Object { @{ name = $_.name; kind = $_.kind; password = $_.password } }) }
+      controls = @($found | ForEach-Object { @{ name = $_.Name; kind = $_.Kind; password = $_.Password } }) }
   }
   if ($op -eq 'type') { $allowed = @('field', 'document', 'list') }
   else { $allowed = @('button', 'menu', 'checkbox', 'option', 'tab', 'item', 'link', 'list') }
-  $pool = @($found | Where-Object { $allowed -contains $_.kind })
+  $pool = @($found | Where-Object { $allowed -contains $_.Kind })
   if ($want.Length -eq 0) { $hits = $pool }
   else {
-    $hits = @($pool | Where-Object { $_.name -ieq $want })
-    if ($hits.Count -eq 0) { $hits = @($pool | Where-Object { $_.name.IndexOf($want, [StringComparison]::OrdinalIgnoreCase) -ge 0 }) }
+    $hits = @($pool | Where-Object { $_.Name -ieq $want })
+    if ($hits.Count -eq 0) { $hits = @($pool | Where-Object { $_.Name.IndexOf($want, [StringComparison]::OrdinalIgnoreCase) -ge 0 }) }
   }
-  if ($hits.Count -eq 0) { Send-Result @{ ok = $false; error = 'not_found'; matches = @($pool | Select-Object -First 15 | ForEach-Object { $_.name }) } }
-  if ($hits.Count -gt 1) { Send-Result @{ ok = $false; error = 'ambiguous'; matches = @($hits | Select-Object -First 15 | ForEach-Object { $_.name }) } }
+  if ($hits.Count -eq 0) { Send-Result @{ ok = $false; error = 'not_found'; matches = @($pool | Select-Object -First 15 | ForEach-Object { $_.Name }) } }
+  if ($hits.Count -gt 1) { Send-Result @{ ok = $false; error = 'ambiguous'; matches = @($hits | Select-Object -First 15 | ForEach-Object { $_.Name }) } }
   $m = $hits[0]
-  $e = $m.e
   if ($op -eq 'click') {
-    $pat = $null
-    if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) { $pat.Invoke() }
-    elseif ($e.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pat)) { $pat.Toggle() }
-    elseif ($e.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) { $pat.Select() }
-    elseif ($e.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pat)) { $pat.Expand() }
-    else { Send-Result @{ ok = $false; error = 'not_pressable'; name = $m.name; kind = $m.kind } }
-    Send-Result @{ ok = $true; name = $m.name; kind = $m.kind }
+    $problem = [NovaMsaa]::Press($m)
+    if ($problem) { Send-Result @{ ok = $false; error = $problem; name = $m.Name; kind = $m.Kind } }
+    Send-Result @{ ok = $true; name = $m.Name; kind = $m.Kind }
   }
   if ($op -eq 'type') {
-    if ($m.password) { Send-Result @{ ok = $false; error = 'password'; name = $m.name; kind = $m.kind } }
-    $e.SetFocus()
-    Start-Sleep -Milliseconds 200
+    if ($m.Password) { Send-Result @{ ok = $false; error = 'password'; name = $m.Name; kind = $m.Kind } }
     # The keystrokes go to whatever has the keyboard focus, so it must be the
-    # chosen field or something inside it, and not a password box.
-    $focus = $AE::FocusedElement
-    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-    $x = $focus; $inside = $false
-    for ($i = 0; $x -ne $null -and $i -lt 50; $i++) {
-      if ([System.Windows.Automation.Automation]::Compare($x, $e)) { $inside = $true; break }
-      $x = $walker.GetParent($x)
-    }
-    if (-not $inside) { Send-Result @{ ok = $false; error = 'focus'; name = $m.name; kind = $m.kind } }
-    if ($focus.Current.IsPassword) { Send-Result @{ ok = $false; error = 'password'; name = $m.name; kind = $m.kind } }
+    # chosen field, and not a password box.
+    $problem = [NovaMsaa]::Focus($m)
+    if ($problem) { Send-Result @{ ok = $false; error = $problem; name = $m.Name; kind = $m.Kind } }
     Add-Type -AssemblyName System.Windows.Forms
     # SendKeys reads + ^ % ~ ( ) { } [ ] as commands; braces make each literal.
     [System.Windows.Forms.SendKeys]::SendWait([regex]::Replace($text, '[+^%~(){}\[\]]', '{$0}'))
-    Send-Result @{ ok = $true; name = $m.name; kind = $m.kind }
+    Send-Result @{ ok = $true; name = $m.Name; kind = $m.Kind }
   }
   Send-Result @{ ok = $false; error = 'failed'; detail = 'unknown operation' }
 } catch {
