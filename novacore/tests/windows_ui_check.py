@@ -80,6 +80,32 @@ def text_of(path: Path) -> str | None:
         return None
 
 
+DUMP = r"""
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$AE = [System.Windows.Automation.AutomationElement]
+foreach ($p in @(Get-Process | Where-Object { $_.ProcessName -ieq 'powershell' })) {
+  $cond = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, [int]$p.Id)
+  foreach ($w in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)) {
+    $c = $w.Current
+    "WINDOW pid=$($p.Id) name='$($c.Name)' class='$($c.ClassName)' offscreen=$($c.IsOffscreen) rect=$($c.BoundingRectangle)"
+    foreach ($e in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+      $d = $e.Current
+      "  $($d.ControlType.ProgrammaticName) name='$($d.Name)' enabled=$($d.IsEnabled) offscreen=$($d.IsOffscreen) password=$($d.IsPassword)"
+    }
+  }
+}
+"""
+
+
+def dump(powershell: str) -> None:
+    """Diagnostics: what UI Automation shows for every powershell.exe window."""
+    done = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", DUMP],
+                          capture_output=True, text=True, timeout=60)
+    print("--- UI Automation tree\n" + done.stdout + done.stderr, flush=True)
+    raw = uiauto.WindowsUI()._call("read", "powershell.exe")
+    print("--- raw read answer\n" + repr(raw)[:3000], flush=True)
+
+
 def main() -> int:
     if sys.platform != "win32":
         print("This check runs on Windows only.")
@@ -104,7 +130,10 @@ def main() -> int:
             seen["result"] = result
             return result.state == "done" and "Say hi" in result.message
 
-        check("ui.read sees the form", wait_for(form_is_up, 40), seen.get("result"))
+        up = wait_for(form_is_up, 40)
+        check("ui.read sees the form", up, seen.get("result"))
+        if not up:
+            dump(powershell)
         message = seen["result"].message
         print(message)
         for name in ("Say hi (button)", "Delete all (button)", "Your name (field)",
