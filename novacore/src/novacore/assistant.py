@@ -42,10 +42,11 @@ from dataclasses import dataclass
 import json
 import re
 
-from .capabilities import CATALOGUE, CapabilityBroker, DispatchResult, argument_problem
+from .capabilities import CATALOGUE, CapabilityBroker, DispatchResult, argument_problem, call_needs_confirmation
 from .companion import Companion
 from .desktop import DesktopBridge
 from .pccontrol import quick_command
+from .uiauto import ui_command
 from .router import CHAT_ROUTE, Router
 from .teaching import NEVER_LEARNED, TeachingStore, key
 
@@ -149,14 +150,14 @@ class Assistant:
 
     # --- actions ------------------------------------------------------------------
 
-    def _runs_at_once(self, capability: str, learned: bool) -> bool:
-        if CATALOGUE[capability].requires_confirmation:
+    def _runs_at_once(self, capability: str, learned: bool, arguments: Mapping[str, object] | None = None) -> bool:
+        if call_needs_confirmation(self.bridge, CATALOGUE[capability], dict(arguments or {})):
             return False
         return not self.confirm_all_actions or (learned and self.trust_learned)
 
     def _propose_or_run(self, text: str, capability: str, arguments: Mapping[str, object], learned: bool) -> str:
         mark = f" {LEARNED}" if learned else ""
-        if self._runs_at_once(capability, learned):
+        if self._runs_at_once(capability, learned, arguments):
             return format_result(self.broker.request(capability, dict(arguments))) + mark
         self.pending = Pending(capability, dict(arguments), text, learned)
         what = self.bridge.describe(capability, arguments) if self.bridge else capability
@@ -166,7 +167,10 @@ class Assistant:
         """N7: the action a quick command names, if it may be offered now."""
         if self.bridge is None or not self.bridge.config.pc_control:
             return None
-        found = quick_command(text, self.bridge.available(), self.bridge.config.apps, self.bridge.config.sites)
+        available = self.bridge.available()
+        found = ui_command(text, available, self.bridge.config.apps) or quick_command(
+            text, available, self.bridge.config.apps, self.bridge.config.sites
+        )
         if found is None or not self.broker.runnable(found[0]) or self._unusable(*found) is not None:
             return None
         return found
@@ -190,7 +194,7 @@ class Assistant:
             return f"\n[learning: {error}]"
         if verdict == "not":
             return f"\n[learned: NOVA will not offer {pending.capability} for these words again]"
-        if self._runs_at_once(pending.capability, learned=True):
+        if self._runs_at_once(pending.capability, learned=True, arguments=pending.arguments):
             return "\n[learned: next time these words run at once]"
         return "\n[learned: next time these words skip the router and ask you first]"
 

@@ -80,6 +80,8 @@ NOT_FOR_MCP = {
     "timer.set": "it announces in NOVA's own window, and an MCP server has none",
     "apps.close": "it needs your typed yes, and MCP cannot carry that from NOVA's own window",
     "temp.clean": "it deletes files and needs your typed yes, which MCP cannot carry",
+    "ui.click": "it presses buttons in your apps, and risky ones need your typed yes, which MCP cannot carry",
+    "ui.type": "it types into your apps as if you did, so only NOVA's own window may ask for it",
 }
 
 

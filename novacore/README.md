@@ -24,6 +24,12 @@ and a narrow future path to capabilities and signed update review.
   two always wait for your typed yes. Quick commands such as "set the volume
   to 40" work without any model. Ideas credited to OpenUltron in the top
   README.
+- (N7b, Windows, with `pc_control`) Clicking and typing inside the apps you
+  list: "what can I click in notepad", "click Bold in notepad", "type Hello
+  into notepad". A click on anything named like delete, send, pay, OK, save or
+  close waits for your typed yes. NOVA types at the cursor, never presses Enter
+  and never types into a password box. Tested on a real Windows desktop by
+  `.github/workflows/pc-control-windows.yml`.
 
 ## What this is not
 

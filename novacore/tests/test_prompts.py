@@ -57,6 +57,10 @@ VOCABULARY = frozenset(
         "web.open",
         "apps.close",
         "temp.clean",
+        # N7b clicking and typing.
+        "ui.read",
+        "ui.click",
+        "ui.type",
     }
 )
 

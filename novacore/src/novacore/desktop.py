@@ -18,6 +18,9 @@ with arguments the broker has already checked against `arg_specs()`:
   by name; `apps.close` asks a listed app to quit and `temp.clean` deletes the
   owner's old temp files, both only after the owner's typed yes. The parts
   that read and change the computer live in `pccontrol.py`.
+- N7b (`pc_control = true`, Windows): `ui.read`, `ui.click` and `ui.type` act
+  inside a listed app's window through `uiauto.py`; a risky-sounding click
+  waits for the owner's typed yes (`needs_confirmation`).
 
 The Windows back-end is written from Microsoft's documentation and has not
 been run by this work order's tests (they run on Linux).
@@ -38,7 +41,7 @@ from typing import Protocol
 
 from urllib.parse import quote
 
-from . import documents, pccontrol
+from . import documents, pccontrol, uiauto
 from .capabilities import ActionResult, ArgSpec, ChoiceArg, IntArg, TextArg
 from .config import DesktopConfig
 from .memory import MemoryStore
@@ -83,6 +86,9 @@ ACTION_ORDER = (
     "web.open",
     "apps.close",
     "temp.clean",
+    "ui.read",
+    "ui.click",
+    "ui.type",
 )
 
 
@@ -366,6 +372,8 @@ class DesktopBridge:
         info_reader: Callable[[], pccontrol.SystemInfo] | None = None,
         temp_root: Path | None = None,
         wall_clock: Callable[[], float] = time.time,
+        ui: uiauto.WindowsUI | None = None,
+        use_host_ui: bool = True,
     ) -> None:
         self.config = config
         self.platform = platform
@@ -381,6 +389,8 @@ class DesktopBridge:
         self._info_reader = info_reader if info_reader is not None else pccontrol.host_info_reader()
         self._temp_root = Path(os.path.realpath(temp_root)) if temp_root is not None else pccontrol.temp_folder()
         self._wall_clock = wall_clock
+        # N7b
+        self._ui = ui if ui is not None else (uiauto.host_ui() if use_host_ui else None)
 
     # --- what the broker and the router ask -------------------------------
 
@@ -411,7 +421,15 @@ class DesktopBridge:
                     names.add("apps.close")
                 if self.config.sites:
                     names.add("web.open")
+            if self._ui is not None and self.config.apps:
+                names |= {"ui.read", "ui.click", "ui.type"}
         return frozenset(names)
+
+    def needs_confirmation(self, name: str, arguments: Mapping[str, object]) -> bool:
+        """N7b: a click on a risky-sounding control waits for the owner's typed yes."""
+        if name == "ui.click":
+            return uiauto.risky_click(arguments.get("control"))
+        return False
 
     def arg_specs(self, name: str) -> Mapping[str, ArgSpec]:
         specs: dict[str, Mapping[str, ArgSpec]] = {
@@ -435,6 +453,9 @@ class DesktopBridge:
             "web.open": {"site": ChoiceArg(tuple(self.config.sites))},
             "apps.close": {"app": ChoiceArg(tuple(self.config.apps))},
             "temp.clean": {},
+            "ui.read": {"app": ChoiceArg(tuple(self.config.apps))},
+            "ui.click": {"app": ChoiceArg(tuple(self.config.apps)), "control": TextArg(1, 60)},
+            "ui.type": {"app": ChoiceArg(tuple(self.config.apps)), "control": TextArg(0, 60), "text": TextArg(1, 500)},
         }
         return specs[name]
 
@@ -482,6 +503,21 @@ class DesktopBridge:
             ),
             "apps.close": ("Close a running application by its name.", f"close {first_app}", {"app": first_app}),
             "temp.clean": ("Delete old temporary files to free disk space.", "clean my temp files", {}),
+            "ui.read": (
+                "List the buttons and fields NOVA can press or type into in an open application.",
+                f"what can I click in {first_app}",
+                {"app": first_app},
+            ),
+            "ui.click": (
+                "Press a button, tab or menu item by its name in an open application.",
+                f"click save in {first_app}",
+                {"app": first_app, "control": "save"},
+            ),
+            "ui.type": (
+                "Type text into a field of an open application (control empty for its only field).",
+                f"type hello into {first_app}",
+                {"app": first_app, "control": "", "text": "hello"},
+            ),
         }
         available = self.available()
         result = []
@@ -534,6 +570,16 @@ class DesktopBridge:
             return f'open the website "{site}" ({self.config.sites.get(site, "not listed")})'
         if name == "apps.close":
             return self._describe_close(str(arguments["app"]))
+        if name == "ui.read":
+            return f'list the buttons and fields in the "{arguments["app"]}" window'
+        if name == "ui.click":
+            line = f'click "{arguments["control"]}" in "{arguments["app"]}"'
+            if uiauto.risky_click(arguments.get("control")):
+                line += " (it may delete, send, pay, save over or confirm something)"
+            return line
+        if name == "ui.type":
+            field = f'the "{arguments["control"]}" field' if arguments["control"] else "its text field"
+            return f'type "{arguments["text"]}" into {field} in "{arguments["app"]}" (without pressing Enter)'
         if name == "temp.clean":
             scan = pccontrol.scan_temp(self._temp_root, now=self._wall_clock())
             more = "+" if scan.cut_short else ""
@@ -573,10 +619,13 @@ class DesktopBridge:
             "web.open": self._open_site,
             "apps.close": self._close_app,
             "temp.clean": self._clean_temp,
+            "ui.read": self._ui_read,
+            "ui.click": self._ui_click,
+            "ui.type": self._ui_type,
         }
         try:
             return handlers[name](arguments)
-        except PlatformError as error:
+        except (PlatformError, uiauto.UIError) as error:
             return ActionResult(False, f"{name} failed: {error}")
 
     # --- files: confinement first -----------------------------------------
@@ -795,3 +844,60 @@ class DesktopBridge:
         note = f" {skipped} could not be deleted (in use, or changed) and were left." if skipped else ""
         more = " There were more; say it again to continue." if scan.cut_short else ""
         return ActionResult(True, f"Deleted {deleted} old temp files, {pccontrol.megabytes(freed)} freed.{note}{more}")
+
+    # --- N7b clicking and typing -----------------------------------------------------
+
+    def _image(self, app: str) -> str:
+        return uiauto.image_name(self.config.apps[app][0])
+
+    def _ui_read(self, arguments: dict[str, object]) -> ActionResult:
+        assert self._ui is not None
+        app = str(arguments["app"])
+        seen = self._ui.read(self._image(app))
+        if seen is None:
+            return ActionResult(False, f'"{app}" has no open window. Open it first.')
+        if not seen.controls:
+            return ActionResult(True, f'"{app}" is open, but NOVA can see nothing in it to press or type into.')
+        shown = seen.controls[: uiauto.MAX_SHOWN]
+        lines = [
+            f"- {control.name} ({control.kind}{', password: NOVA will not type here' if control.password else ''})"
+            for control in shown
+        ]
+        more = len(seen.controls) - len(shown)
+        tail = f"\n...and {more} more." if more > 0 or seen.cut_short else ""
+        return ActionResult(True, f'In "{app}" NOVA can see:\n' + "\n".join(lines) + tail)
+
+    def _ui_click(self, arguments: dict[str, object]) -> ActionResult:
+        assert self._ui is not None
+        app, control = str(arguments["app"]), str(arguments["control"])
+        outcome = self._ui.click(self._image(app), control)
+        if outcome.problem is None:
+            return ActionResult(True, f'Clicked "{outcome.name}" in "{app}".')
+        return ActionResult(False, _ui_problem(app, control, outcome, "click"))
+
+    def _ui_type(self, arguments: dict[str, object]) -> ActionResult:
+        assert self._ui is not None
+        app, control, text = str(arguments["app"]), str(arguments["control"]), str(arguments["text"])
+        outcome = self._ui.type_text(self._image(app), control, text)
+        if outcome.problem is None:
+            return ActionResult(True, f'Typed {len(text)} characters into "{outcome.name}" in "{app}".')
+        return ActionResult(False, _ui_problem(app, control, outcome, "type into"))
+
+
+def _ui_problem(app: str, control: str, outcome: uiauto.UIOutcome, verb: str) -> str:
+    """What went wrong, in the owner's words. Nothing was clicked or typed."""
+    what = f'"{control}"' if control else "a text field"
+    names = ", ".join(f'"{name}"' for name in outcome.matches[:8])
+    if outcome.problem == "no_window":
+        return f'"{app}" has no open window. Open it first.'
+    if outcome.problem == "not_found":
+        return f'NOVA found nothing called {what} to {verb} in "{app}".' + (f" It can see {names}." if names else "")
+    if outcome.problem == "ambiguous":
+        return f'More than one thing matches {what} in "{app}": {names}. Say which one.'
+    if outcome.problem == "not_pressable":
+        return f'"{outcome.name}" in "{app}" cannot be pressed this way.'
+    if outcome.problem == "password":
+        return f'"{outcome.name or control}" in "{app}" is a password box. NOVA never types passwords.'
+    if outcome.problem == "focus":
+        return f'NOVA could not put the cursor in "{outcome.name}" in "{app}", so it typed nothing.'
+    return f"NOVA could not {verb} {what} in \"{app}\"" + (f": {outcome.detail}" if outcome.detail else ".")

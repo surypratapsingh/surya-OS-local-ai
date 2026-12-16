@@ -1375,3 +1375,35 @@ the table at the top of this file.
 5. **Does every displayed count match its data?** "95 glyphs" was nine.
 6. **Read "what I could not do" and "what I am unsure of" first.** Three empty
    deliveries in a row means things are being hidden.
+
+## N7b · Clicking and typing inside apps — lead (claude)
+
+The owner answered "Build it" on 2026-12-16 to: clicking and typing inside
+apps, Windows only, with a yes before any risky click (OpenUltron's UI
+Automation tools, credited in README.md; no code copied).
+
+Done when:
+
+1. `ui.read`, `ui.click` and `ui.type` exist in the catalogue, prompt and
+   test vocabulary together, and are offered only with `pc_control = true`, a
+   UI back-end (Windows) and at least one listed app. Only listed apps can be
+   named; the model and the owner name a control by its visible words.
+2. A click on a control whose name holds a risky word (`uiauto.RISKY_WORDS`:
+   delete, send, pay, OK, yes, save, close, sign out and more) waits for the
+   owner's typed yes at the broker, the check that counts, even with
+   `confirm_all_actions = false` and even for a learned sentence.
+   Nothing reaches the app before the yes, and nothing is recorded.
+3. Typed text never holds Enter, Tab or any control character (TextArg), is
+   typed at the cursor (never replacing the field's contents), and is refused
+   for password boxes, both as found and as focused.
+4. The PowerShell script is fixed and sent whole (-EncodedCommand); the
+   owner's words reach it only as environment variables. A test proves a
+   hostile name appears nowhere in the argv.
+5. MCP may not be given ui.click or ui.type.
+6. A Windows job drives a real window through the broker and checks the
+   window's own files: a click ran, a risky click did not run before the
+   yes and did after, the typed text arrived exactly (SendKeys escaping),
+   the PIN box stayed empty. It also runs N7's never-run Windows pieces
+   (system.info, apps.close on Notepad).
+
+Evidence: docs/logs/n7b-evidence.log; plants in docs/logs/n7b-plants.py.

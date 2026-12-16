@@ -170,6 +170,26 @@ class Executor(Protocol):
     def run(self, name: str, arguments: dict[str, object]) -> ActionResult:
         """Run a request whose arguments already passed `argument_problem`."""
 
+    # Optional (N7b): True when this particular call must wait for the owner's
+    # typed yes although its capability does not always need one. The broker
+    # treats a missing method as False and an exception as True.
+    # def needs_confirmation(self, name: str, arguments: Mapping[str, object]) -> bool: ...
+
+
+def call_needs_confirmation(executor: object, capability: "Capability", arguments: object) -> bool:
+    """Whether this one call waits for the owner's typed yes."""
+    if capability.requires_confirmation:
+        return True
+    if capability.bridge != "desktop" or executor is None:
+        return False
+    check = getattr(executor, "needs_confirmation", None)
+    if check is None:
+        return False
+    try:
+        return bool(check(capability.name, arguments))
+    except Exception:  # fail closed: ask
+        return True
+
 
 CATALOGUE: dict[str, Capability] = {
     "system.status": Capability(
@@ -286,6 +306,26 @@ CATALOGUE: dict[str, Capability] = {
         "Delete the owner's own files older than a day from the temp folder, after showing how many and how big.",
         "desktop",
     ),
+    # N7b clicking and typing inside listed apps (Windows). A click on a control
+    # whose name sounds risky waits for the owner's typed yes: see
+    # Executor.needs_confirmation and novacore.uiauto.risky_click.
+    "ui.read": Capability(
+        "ui.read", Risk.OBSERVE, False, True,
+        "List the buttons, fields and menu items in the open window of an application the owner listed.",
+        "desktop",
+    ),
+    "ui.click": Capability(
+        "ui.click", Risk.LOW, False, True,
+        "Press a button or menu item by its name in an application the owner listed; "
+        "risky-sounding ones (delete, send, pay, confirm...) wait for the owner's typed yes.",
+        "desktop",
+    ),
+    "ui.type": Capability(
+        "ui.type", Risk.LOW, False, True,
+        "Type text at the cursor of a field in an application the owner listed; never presses Enter, "
+        "never types into a password box.",
+        "desktop",
+    ),
     "updates.apply": Capability(
         "updates.apply", Risk.CRITICAL, True, False,
         "Blocked until signed packages, rollback, and the kernel capability system exist.",
@@ -392,6 +432,11 @@ class CapabilityBroker:
             return DispatchResult(
                 "confirmation_required",
                 f"{name} is {capability.risk.value}-impact and requires explicit owner confirmation.",
+            )
+        if not owner_confirmed and call_needs_confirmation(self.executor, capability, arguments):
+            return DispatchResult(
+                "confirmation_required",
+                f"{name} with these arguments requires explicit owner confirmation.",
             )
         validation_result = self._validate_arguments(arguments)
         if validation_result is not None:

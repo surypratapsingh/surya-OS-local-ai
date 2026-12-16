@@ -43,6 +43,10 @@ folders = ["C:/Users/you/Documents", "C:/Users/you/Music"]
 # below), apps.close (the apps below) and temp.clean, and quick commands such
 # as "set the volume to 40" or "close notepad" that need no model.
 # apps.close and temp.clean always wait for your typed yes.
+# N7b (Windows): it also adds ui.read, ui.click and ui.type inside the apps
+# below: "what can I click in notepad", "click Bold in notepad", "type Hello
+# into notepad". A click on anything named like delete, send, pay, OK, save or
+# close waits for your typed yes; NOVA never presses Enter or types passwords.
 pc_control = false
 
 # apps.open starts only these, by name. The program must be an absolute path.
