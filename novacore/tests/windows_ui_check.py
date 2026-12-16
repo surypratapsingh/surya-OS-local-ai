@@ -80,39 +80,26 @@ def text_of(path: Path) -> str | None:
         return None
 
 
-DUMP = r"""
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, UIAutomationClientsideProviders
-$flags = [Reflection.BindingFlags]'Public, NonPublic, Static'
-foreach ($t in [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'UIAutomationClientsideProviders' } | ForEach-Object { $_.GetTypes() }) {
-  $table = $t.GetField('ClientSideProviderDescriptionTable', $flags)
-  if ($table) {
-    "provider table in $($t.FullName): $(@($table.GetValue($null)).Count) entries"
-    try { [System.Windows.Automation.ClientSettings]::RegisterClientSideProviders($table.GetValue($null)); "registered" }
-    catch { "register failed: $($_.Exception.Message)" }
-  }
-}
-$AE = [System.Windows.Automation.AutomationElement]
-foreach ($p in @(Get-Process | Where-Object { $_.ProcessName -ieq 'powershell' -or $_.ProcessName -ieq 'notepad' })) {
-  $cond = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, [int]$p.Id)
-  foreach ($w in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)) {
-    $c = $w.Current
-    "WINDOW pid=$($p.Id) name='$($c.Name)' class='$($c.ClassName)' offscreen=$($c.IsOffscreen) rect=$($c.BoundingRectangle)"
-    foreach ($e in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-      $d = $e.Current
-      "  $($d.ControlType.ProgrammaticName) name='$($d.Name)' class='$($d.ClassName)' enabled=$($d.IsEnabled) pw=$([int]$d.IsPassword)"
-    }
-  }
-}
-"""
+def dump() -> None:
+    """Diagnostics: NOVA's raw answer for every powershell.exe window."""
+    print("--- raw read answer\n" + repr(uiauto.WindowsUI()._call("read", "powershell.exe"))[:3000], flush=True)
 
 
-def dump(powershell: str) -> None:
-    """Diagnostics: what UI Automation shows for every powershell.exe window."""
-    done = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", DUMP],
-                          capture_output=True, text=True, timeout=60)
-    print("--- UI Automation tree\n" + done.stdout + done.stderr, flush=True)
-    raw = uiauto.WindowsUI()._call("read", "powershell.exe")
-    print("--- raw read answer\n" + repr(raw)[:3000], flush=True)
+def notepad_text() -> str | None:
+    """Notepad's text, read with WM_GETTEXT, independently of NOVA."""
+    import ctypes
+
+    user32 = ctypes.WinDLL("user32")
+    user32.FindWindowW.restype = user32.FindWindowExW.restype = ctypes.c_void_p
+    user32.FindWindowExW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
+    top = user32.FindWindowW("Notepad", None)
+    edit = user32.FindWindowExW(top, None, "Edit", None) if top else None
+    if not edit:
+        return None
+    buffer = ctypes.create_unicode_buffer(4096)
+    user32.SendMessageW(edit, 0x000D, 4096, ctypes.cast(buffer, ctypes.c_void_p))  # WM_GETTEXT
+    return buffer.value
 
 
 def main() -> int:
@@ -142,10 +129,7 @@ def main() -> int:
         up = wait_for(form_is_up, 40)
         check("ui.read sees the form", up, seen.get("result"))
         if not up:
-            pad = subprocess.Popen([shutil.which("notepad") or "notepad"])
-            time.sleep(3)
-            dump(powershell)
-            pad.kill()
+            dump()
         message = seen["result"].message
         print(message)
         for name in ("Say hi (button)", "Delete all (button)", "Your name (field)",
@@ -202,6 +186,14 @@ def main() -> int:
         try:
             check("tasklist counts a started Notepad", wait_for(lambda: platform.running(notepad) == before + 1),
                   platform.running(notepad))
+            pad_broker = CapabilityBroker(work / "events3.jsonl", DesktopBridge(
+                DesktopConfig(apps={"notepad": (notepad,)}, folders=(), confirm_all_actions=False, pc_control=True),
+                platform, memory=None))
+            wait_for(lambda: pad_broker.request("ui.read", {"app": "notepad"}).state == "done", 20)
+            words = "Hello from NOVA (typed, not pasted) 100% {ok}"
+            done = pad_broker.request("ui.type", {"app": "notepad", "control": "", "text": words})
+            check("ui.type into Notepad reports done", done.state == "done", done.message)
+            check("Notepad holds exactly the typed text", wait_for(lambda: notepad_text() == words), notepad_text())
             closer = DesktopBridge(DesktopConfig(apps={"notepad": (notepad,)}, folders=(), confirm_all_actions=False,
                                                  pc_control=True), platform, memory=None)
             done = CapabilityBroker(work / "events2.jsonl", closer).request(
