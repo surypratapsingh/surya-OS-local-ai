@@ -82,19 +82,24 @@ def text_of(path: Path) -> str | None:
 
 DUMP = r"""
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, UIAutomationClientsideProviders
-try {
-  $providers = [System.Reflection.Assembly]::Load('UIAutomationClientsideProviders, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
-  [System.Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly($providers.GetName())
-} catch { "could not register the client-side providers: $($_.Exception.Message)" }
+$flags = [Reflection.BindingFlags]'Public, NonPublic, Static'
+foreach ($t in [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'UIAutomationClientsideProviders' } | ForEach-Object { $_.GetTypes() }) {
+  $table = $t.GetField('ClientSideProviderDescriptionTable', $flags)
+  if ($table) {
+    "provider table in $($t.FullName): $(@($table.GetValue($null)).Count) entries"
+    try { [System.Windows.Automation.ClientSettings]::RegisterClientSideProviders($table.GetValue($null)); "registered" }
+    catch { "register failed: $($_.Exception.Message)" }
+  }
+}
 $AE = [System.Windows.Automation.AutomationElement]
-foreach ($p in @(Get-Process | Where-Object { $_.ProcessName -ieq 'powershell' })) {
+foreach ($p in @(Get-Process | Where-Object { $_.ProcessName -ieq 'powershell' -or $_.ProcessName -ieq 'notepad' })) {
   $cond = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, [int]$p.Id)
   foreach ($w in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)) {
     $c = $w.Current
     "WINDOW pid=$($p.Id) name='$($c.Name)' class='$($c.ClassName)' offscreen=$($c.IsOffscreen) rect=$($c.BoundingRectangle)"
     foreach ($e in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
       $d = $e.Current
-      "  $($d.ControlType.ProgrammaticName) name='$($d.Name)' enabled=$($d.IsEnabled) offscreen=$($d.IsOffscreen) password=$($d.IsPassword)"
+      "  $($d.ControlType.ProgrammaticName) name='$($d.Name)' class='$($d.ClassName)' enabled=$($d.IsEnabled) pw=$([int]$d.IsPassword)"
     }
   }
 }
@@ -137,7 +142,10 @@ def main() -> int:
         up = wait_for(form_is_up, 40)
         check("ui.read sees the form", up, seen.get("result"))
         if not up:
+            pad = subprocess.Popen([shutil.which("notepad") or "notepad"])
+            time.sleep(3)
             dump(powershell)
+            pad.kill()
         message = seen["result"].message
         print(message)
         for name in ("Say hi (button)", "Delete all (button)", "Your name (field)",

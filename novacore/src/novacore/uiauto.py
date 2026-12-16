@@ -109,8 +109,11 @@ try {
   # Without the client-side providers, classic Win32 and WinForms controls
   # (Notepad's, most older apps') show up only as nameless "Pane"s.
   try {
-    $providers = [System.Reflection.Assembly]::Load('UIAutomationClientsideProviders, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
-    [System.Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly($providers.GetName())
+    $flags = [Reflection.BindingFlags]'Public, NonPublic, Static'
+    foreach ($t in [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'UIAutomationClientsideProviders' } | ForEach-Object { $_.GetTypes() }) {
+      $table = $t.GetField('ClientSideProviderDescriptionTable', $flags)
+      if ($table) { [System.Windows.Automation.ClientSettings]::RegisterClientSideProviders($table.GetValue($null)) }
+    }
   } catch { }
   $AE = [System.Windows.Automation.AutomationElement]
   $op = [string]$env:NOVA_UI_OP
