@@ -33,6 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 MAX_CONTROLS = 300  # the script stops collecting here
 MAX_SHOWN = 40  # how many ui.read lists for the owner
@@ -132,6 +133,10 @@ public static class NovaMsaa {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
   [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
     public int cbSize; public int flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret;
@@ -218,18 +223,40 @@ public static class NovaMsaa {
     } catch { return "not_pressable"; }
   }
 
-  // Puts the keyboard focus on the item; "" when it is there and is not a password box.
+  // Windows lets only the foreground app move the foreground; sharing its
+  // input state for a moment (AttachThreadInput) is the documented way round.
+  static void Raise(IntPtr top) {
+    uint pid;
+    uint theirs = GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+    uint mine = GetCurrentThreadId();
+    bool attached = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true);
+    BringWindowToTop(top);
+    SetForegroundWindow(top);
+    if (attached) AttachThreadInput(mine, theirs, false);
+  }
+
+  // Puts the keyboard focus on the item; "" when it is there and is not a
+  // password box, else "focus|why" or "password".
   public static string Focus(Item it) {
     IntPtr hwnd;
     WindowFromAccessibleObject(it.Acc, out hwnd);
-    SetForegroundWindow(GetAncestor(hwnd, 2));
-    try { it.Acc.accSelect(1, it.Child); } catch { }
-    Thread.Sleep(300);
-    var info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
-    if (!GetGUIThreadInfo(0, ref info) || info.hwndFocus != hwnd) return "focus";
+    IntPtr top = GetAncestor(hwnd, 2);
+    string why = "";
+    for (int attempt = 0; attempt < 3; attempt++) {
+      Raise(top);
+      try { it.Acc.accSelect(1, it.Child); } catch { }
+      Thread.Sleep(250);
+      var info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
+      if (!GetGUIThreadInfo(0, ref info)) { why = "no foreground window"; continue; }
+      if (GetAncestor(info.hwndActive, 2) != top && info.hwndActive != top) { why = "the app's window could not be brought to the front"; continue; }
+      if (info.hwndFocus != hwnd) { why = "the cursor went to another control"; continue; }
+      why = "";
+      break;
+    }
+    if (why != "") return "focus|" + why;
     int state = Int(it.Acc.get_accState(it.Child));
     if ((state & PROTECTED) != 0) return "password";
-    if ((state & FOCUSED) == 0) return "focus";
+    if ((state & FOCUSED) == 0) return "focus|the field does not report the focus";
     object focused; var iid = IID;
     if (AccessibleObjectFromWindow(info.hwndFocus, OBJID_CLIENT, ref iid, out focused) == 0 && focused != null) {
       if ((Int(((IAccessible)focused).get_accState(0)) & PROTECTED) != 0) return "password";
@@ -277,7 +304,10 @@ try {
     # The keystrokes go to whatever has the keyboard focus, so it must be the
     # chosen field, and not a password box.
     $problem = [NovaMsaa]::Focus($m)
-    if ($problem) { Send-Result @{ ok = $false; error = $problem; name = $m.Name; kind = $m.Kind } }
+    if ($problem) {
+      $parts = $problem.Split('|')
+      Send-Result @{ ok = $false; error = $parts[0]; detail = ($parts[1..9] -join ' '); name = $m.Name; kind = $m.Kind }
+    }
     Add-Type -AssemblyName System.Windows.Forms
     # SendKeys reads + ^ % ~ ( ) { } [ ] as commands; braces make each literal.
     [System.Windows.Forms.SendKeys]::SendWait([regex]::Replace($text, '[+^%~(){}\[\]]', '{$0}'))
@@ -346,7 +376,7 @@ class WindowsUI:
         controls = []
         for item in _items(answer.get("controls")):
             if isinstance(item, dict) and isinstance(item.get("name"), str):
-                controls.append(UIControl(item["name"], str(item.get("kind", "")), bool(item.get("password"))))
+                controls.append(UIControl(_plain(item["name"]), str(item.get("kind", "")), bool(item.get("password"))))
         windows = tuple(str(title) for title in _items(answer.get("windows")))
         return UIRead(windows, tuple(controls), bool(answer.get("cut")))
 
@@ -357,6 +387,11 @@ class WindowsUI:
         return _outcome(self._call("type", image, control, text))
 
 
+def _plain(name: str) -> str:
+    """A name as one line: menus write "Close<TAB>Alt+F4"."""
+    return " ".join("".join(" " if unicodedata.category(c)[0] == "C" else c for c in name).split())[:120]
+
+
 def _items(value: object) -> list[object]:
     # ConvertTo-Json writes a one-element array as the element itself.
     if value is None:
@@ -365,7 +400,7 @@ def _items(value: object) -> list[object]:
 
 
 def _outcome(answer: dict[str, object]) -> UIOutcome:
-    matches = tuple(str(name) for name in _items(answer.get("matches")))
+    matches = tuple(_plain(str(name)) for name in _items(answer.get("matches")))
     if answer.get("ok"):
         return UIOutcome(None, str(answer.get("name", "")), str(answer.get("kind", "")))
     problem = str(answer.get("error") or "failed")

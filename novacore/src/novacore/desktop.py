@@ -899,5 +899,6 @@ def _ui_problem(app: str, control: str, outcome: uiauto.UIOutcome, verb: str) ->
     if outcome.problem == "password":
         return f'"{outcome.name or control}" in "{app}" is a password box. NOVA never types passwords.'
     if outcome.problem == "focus":
-        return f'NOVA could not put the cursor in "{outcome.name}" in "{app}", so it typed nothing.'
+        why = f" ({outcome.detail})" if outcome.detail else ""
+        return f'NOVA could not put the cursor in "{outcome.name}" in "{app}"{why}, so it typed nothing.'
     return f"NOVA could not {verb} {what} in \"{app}\"" + (f": {outcome.detail}" if outcome.detail else ".")

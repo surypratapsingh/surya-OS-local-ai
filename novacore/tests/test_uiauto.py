@@ -162,7 +162,7 @@ class WindowsUITests(unittest.TestCase):
     def test_read_parses_lists_and_single_items(self) -> None:
         ui, _ = _ui(_answer({
             "ok": True, "windows": "Untitled - Notepad", "cut": False,
-            "controls": [{"name": "Text Editor", "kind": "document", "password": False},
+            "controls": [{"name": "Text\tEditor", "kind": "document", "password": False},
                          {"name": "PIN", "kind": "field", "password": True}],
         }))
         seen = ui.read("notepad.exe")
