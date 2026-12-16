@@ -105,7 +105,13 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 function Send-Result($o) { [Console]::Out.Write((ConvertTo-Json -InputObject $o -Compress -Depth 5)); exit 0 }
 try {
-  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, UIAutomationClientsideProviders
+  # Without the client-side providers, classic Win32 and WinForms controls
+  # (Notepad's, most older apps') show up only as nameless "Pane"s.
+  try {
+    $providers = [System.Reflection.Assembly]::Load('UIAutomationClientsideProviders, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
+    [System.Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly($providers.GetName())
+  } catch { }
   $AE = [System.Windows.Automation.AutomationElement]
   $op = [string]$env:NOVA_UI_OP
   $image = [string]$env:NOVA_UI_IMAGE

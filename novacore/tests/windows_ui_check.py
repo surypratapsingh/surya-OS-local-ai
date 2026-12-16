@@ -81,7 +81,11 @@ def text_of(path: Path) -> str | None:
 
 
 DUMP = r"""
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, UIAutomationClientsideProviders
+try {
+  $providers = [System.Reflection.Assembly]::Load('UIAutomationClientsideProviders, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
+  [System.Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly($providers.GetName())
+} catch { "could not register the client-side providers: $($_.Exception.Message)" }
 $AE = [System.Windows.Automation.AutomationElement]
 foreach ($p in @(Get-Process | Where-Object { $_.ProcessName -ieq 'powershell' })) {
   $cond = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, [int]$p.Id)
