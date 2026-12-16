@@ -137,6 +137,7 @@ public static class NovaMsaa {
   [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
   [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
     public int cbSize; public int flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret;
@@ -246,7 +247,17 @@ public static class NovaMsaa {
     for (int attempt = 0; attempt < 3; attempt++) {
       Raise(top);
       try { it.Acc.accSelect(1, it.Child); } catch { }
-      Thread.Sleep(250);
+      Thread.Sleep(200);
+      info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
+      if (GetGUIThreadInfo(0, ref info) && info.hwndFocus != hwnd && hwnd != top) {
+        // A control with its own window: SetFocus works from the app's own
+        // input state, which AttachThreadInput lends for a moment.
+        uint pid;
+        uint target = GetWindowThreadProcessId(hwnd, out pid);
+        uint mine = GetCurrentThreadId();
+        if (target != 0 && AttachThreadInput(mine, target, true)) { SetFocus(hwnd); AttachThreadInput(mine, target, false); }
+        Thread.Sleep(200);
+      }
       info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
       if (!GetGUIThreadInfo(0, ref info)) { why = "no foreground window"; continue; }
       if (GetAncestor(info.hwndActive, 2) != top && info.hwndActive != top) { why = "the app's window could not be brought to the front"; continue; }
