@@ -46,6 +46,7 @@ from .capabilities import CATALOGUE, CapabilityBroker, DispatchResult, argument_
 from .companion import Companion
 from .desktop import DesktopBridge
 from .pccontrol import quick_command
+from .novaos import nova_command
 from .uiauto import ui_command
 from .router import CHAT_ROUTE, Router
 from .teaching import NEVER_LEARNED, TeachingStore, key
@@ -165,9 +166,16 @@ class Assistant:
 
     def _quick(self, text: str) -> tuple[str, dict[str, object]] | None:
         """N7: the action a quick command names, if it may be offered now."""
-        if self.bridge is None or not self.bridge.config.pc_control:
+        if self.bridge is None:
             return None
         available = self.bridge.available()
+        # N8: NOVA OS's own apps come first: their sentences name NOVA OS.
+        if "nova_os.open" in available:
+            found = nova_command(text)
+            if found is not None and self.broker.runnable(found[0]) and self._unusable(*found) is None:
+                return found
+        if not self.bridge.config.pc_control:
+            return None
         found = ui_command(text, available, self.bridge.config.apps) or quick_command(
             text, available, self.bridge.config.apps, self.bridge.config.sites
         )

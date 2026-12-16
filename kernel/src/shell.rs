@@ -1,6 +1,6 @@
 //! The K2 shell: line editing on the console, a handful of commands, and the
 //! self-test exit path used by CI. Commands: help, clear, mem, ver, reboot,
-//! halt, novatest.
+//! halt, novatest; N8 adds the apps in `apps.rs` and input over COM1.
 
 use crate::console::Console;
 use crate::keyboard::Keyboard;
@@ -33,44 +33,68 @@ pub fn run(kb: &mut Keyboard, mut con: Console, autotest: bool) -> ! {
         qemu_exit::success();
     }
 
+    // N8: NOVA AI types into this same line editor over COM1. A serial CR,
+    // or an LF not right after a CR, is Enter; DEL is backspace; Ctrl-C
+    // cancels the line like Esc.
+    let mut last_serial_cr = false;
     loop {
-        match kb.poll() {
-            Some(ev) => {
-                if let Some(ch) = ev.ch {
-                    match ch {
-                        b'\r' => {
-                            con.put(b'\n');
-                            let mut cmd = [0u8; LINE_MAX];
-                            cmd[..len].copy_from_slice(&line[..len]);
-                            dispatch(&cmd[..len], &mut con);
-                            len = 0;
-                            print_prompt(&mut con);
-                        }
-                        0x08 => {
-                            if len > 0 {
-                                len -= 1;
-                                con.put(0x08);
-                            }
-                        }
-                        0x1B => {
-                            // Cancel the current line.
-                            if len > 0 {
-                                con.puts("^C\n");
-                                len = 0;
-                                print_prompt(&mut con);
-                            }
-                        }
-                        b'\t' => {}
-                        0x20..=0x7E if len < LINE_MAX => {
-                            line[len] = ch;
-                            len += 1;
-                            con.put(ch);
-                        }
-                        _ => {}
+        let typed = match kb.poll() {
+            Some(ev) => ev.ch,
+            None => match crate::serial::try_recv() {
+                Some(b) => {
+                    let after_cr = last_serial_cr;
+                    last_serial_cr = b == b'\r';
+                    match b {
+                        b'\r' => Some(b'\r'),
+                        b'\n' if after_cr => None,
+                        b'\n' => Some(b'\r'),
+                        0x7F => Some(0x08),
+                        0x03 => Some(0x1B),
+                        other => Some(other),
                     }
                 }
+                None => None,
+            },
+        };
+        if let Some(ch) = typed {
+            match ch {
+                b'\r' => {
+                    con.put(b'\n');
+                    let mut cmd = [0u8; LINE_MAX];
+                    cmd[..len].copy_from_slice(&line[..len]);
+                    dispatch(&cmd[..len], &mut con);
+                    len = 0;
+                    print_prompt(&mut con);
+                }
+                0x08 => {
+                    if len > 0 {
+                        len -= 1;
+                        con.put(0x08);
+                    }
+                }
+                0x1B => {
+                    // Cancel the current line.
+                    if len > 0 {
+                        con.puts("^C\n");
+                        len = 0;
+                        print_prompt(&mut con);
+                    }
+                }
+                b'\t' => {}
+                0x20..=0x7E if len < LINE_MAX => {
+                    line[len] = ch;
+                    len += 1;
+                    con.put(ch);
+                }
+                _ => {}
             }
-            None => core::hint::spin_loop(),
+        } else if crate::apps::tick(&mut con) {
+            // A background task printed a line: show the prompt and
+            // whatever was half typed again.
+            print_prompt(&mut con);
+            con.puts(core::str::from_utf8(&line[..len]).unwrap_or(""));
+        } else {
+            core::hint::spin_loop();
         }
     }
 }
@@ -90,6 +114,7 @@ fn dispatch(cmd: &[u8], con: &mut Console) {
         "" => {}
         "help" => {
             con.puts("commands: help clear mem time ver reboot halt\n");
+            con.puts("apps: home notes note calc settings set timer tasks apps\n");
             con.puts("  mem     physical memory map summary\n");
             con.puts("  time    wall clock from the CMOS RTC (UTC)\n");
             con.puts("  novatest also accepted under CI\n");
@@ -110,6 +135,7 @@ fn dispatch(cmd: &[u8], con: &mut Console) {
                         con.puts("utc: ");
                         con.puts(core::str::from_utf8(&buf[..n]).unwrap_or("?"));
                         con.put(b'\n');
+                        crate::apps::put_local_time(con, dt.hour, dt.minute, dt.second);
                     }
                 }
                 Err(e) => {
@@ -186,6 +212,7 @@ fn dispatch(cmd: &[u8], con: &mut Console) {
             sprintln!("NOVA_SELFTEST_OK");
             qemu_exit::success();
         }
+        other if crate::apps::dispatch(other, arg, con) => {}
         other => {
             con.puts("unknown command: ");
             con.puts(other);

@@ -326,6 +326,53 @@ CATALOGUE: dict[str, Capability] = {
         "never types into a password box.",
         "desktop",
     ),
+    # N8 NOVA AI runs NOVA OS itself (novacore.novaos): it types NOVA OS's own
+    # shell commands over the emulated serial line and reads the answers.
+    "nova_os.open": Capability(
+        "nova_os.open", Risk.OBSERVE, False, True,
+        "Start NOVA OS if needed and show one of its screens: home, notes or settings.",
+        "desktop",
+    ),
+    "nova_os.info": Capability(
+        "nova_os.info", Risk.OBSERVE, False, True,
+        "Ask NOVA OS for its time, memory, version, running tasks or app list.",
+        "desktop",
+    ),
+    "nova_os.note_add": Capability(
+        "nova_os.note_add", Risk.LOW, False, True,
+        "Add a note (60 characters at most) to NOVA OS's notes app.",
+        "desktop",
+    ),
+    "nova_os.note_delete": Capability(
+        "nova_os.note_delete", Risk.LOW, True, True,
+        "Delete one note by its number from NOVA OS's notes app, after the owner's typed yes.",
+        "desktop",
+    ),
+    "nova_os.notes_clear": Capability(
+        "nova_os.notes_clear", Risk.LOW, True, True,
+        "Delete every note in NOVA OS's notes app, after the owner's typed yes.",
+        "desktop",
+    ),
+    "nova_os.calc": Capability(
+        "nova_os.calc", Risk.OBSERVE, False, True,
+        "Work out a whole-number sum on NOVA OS's calculator.",
+        "desktop",
+    ),
+    "nova_os.set": Capability(
+        "nova_os.set", Risk.LOW, False, True,
+        "Change a NOVA OS setting: the name it greets, or its time zone.",
+        "desktop",
+    ),
+    "nova_os.timer": Capability(
+        "nova_os.timer", Risk.LOW, False, True,
+        "Start a NOVA OS background timer of 1 to 3600 seconds, or stop it (0).",
+        "desktop",
+    ),
+    "nova_os.stop": Capability(
+        "nova_os.stop", Risk.LOW, True, True,
+        "Shut NOVA OS down; its notes and settings are lost, so it waits for the owner's typed yes.",
+        "desktop",
+    ),
     "updates.apply": Capability(
         "updates.apply", Risk.CRITICAL, True, False,
         "Blocked until signed packages, rollback, and the kernel capability system exist.",

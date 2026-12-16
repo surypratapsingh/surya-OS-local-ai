@@ -46,6 +46,9 @@ class DesktopConfig:
     # only these sites, by name.
     pc_control: bool = False
     sites: Mapping[str, str] = MappingProxyType({})
+    # N8: NOVA AI runs NOVA OS from this disk image in QEMU (None: off).
+    nova_os_image: Path | None = None
+    nova_os_qemu: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,9 @@ NOT_FOR_MCP = {
     "temp.clean": "it deletes files and needs your typed yes, which MCP cannot carry",
     "ui.click": "it presses buttons in your apps, and risky ones need your typed yes, which MCP cannot carry",
     "ui.type": "it types into your apps as if you did, so only NOVA's own window may ask for it",
+    "nova_os.note_delete": "it deletes a NOVA OS note and needs your typed yes, which MCP cannot carry",
+    "nova_os.notes_clear": "it deletes every NOVA OS note and needs your typed yes, which MCP cannot carry",
+    "nova_os.stop": "it shuts NOVA OS down and needs your typed yes, which MCP cannot carry",
 }
 
 
@@ -258,7 +264,7 @@ def _model_config(model_raw: dict[str, object], section: str) -> ModelConfig:
 
 def _desktop_config(table: dict[str, object]) -> DesktopConfig:
     """[desktop]: absolute paths only, nothing expanded, unknown keys refused."""
-    unknown = sorted(set(table) - {"apps", "folders", "confirm_all_actions", "documents_folder", "spotify_search", "pc_control", "sites"})
+    unknown = sorted(set(table) - {"apps", "folders", "confirm_all_actions", "documents_folder", "spotify_search", "pc_control", "sites", "nova_os_image", "nova_os_qemu"})
     if unknown:
         raise ConfigError("[desktop] has unknown key(s): " + ", ".join(unknown))
 
@@ -318,6 +324,19 @@ def _desktop_config(table: dict[str, object]) -> DesktopConfig:
             )
         sites[name] = url
 
+    nova_os_image = None
+    if "nova_os_image" in table:
+        raw = table["nova_os_image"]
+        if not isinstance(raw, str) or not raw or not Path(raw).is_absolute():
+            raise ConfigError("desktop.nova_os_image must be an absolute path to NOVA OS's disk (build/nova.hdd)")
+        nova_os_image = Path(raw)
+    nova_os_qemu = None
+    if "nova_os_qemu" in table:
+        raw = table["nova_os_qemu"]
+        if not isinstance(raw, str) or not raw or not Path(raw).is_absolute():
+            raise ConfigError("desktop.nova_os_qemu must be the absolute path of qemu-system-x86_64")
+        nova_os_qemu = raw
+
     return DesktopConfig(
         apps=apps,
         folders=tuple(folders),
@@ -326,4 +345,6 @@ def _desktop_config(table: dict[str, object]) -> DesktopConfig:
         spotify_search=spotify_search,
         pc_control=pc_control,
         sites=MappingProxyType(sites),
+        nova_os_image=nova_os_image,
+        nova_os_qemu=nova_os_qemu,
     )

@@ -7,6 +7,8 @@ use crate::framebuffer::{Framebuffer, Rgb, BG_COLOR, DIM_COLOR, FG_COLOR};
 
 pub const CELL_W: u64 = 9; // 8px glyph + 1px spacing
 pub const CELL_H: u64 = 9;
+/// N8: the title bar of an app's screen.
+const ACCENT_COLOR: Rgb = Rgb::new(0x3a, 0x7b, 0xd5);
 
 const MAX_COLS: usize = 256;
 const MAX_ROWS: usize = 128;
@@ -156,6 +158,22 @@ impl<'a> Console<'a> {
         }
         self.cx = 0;
         self.cy = 0;
+    }
+
+    /// N8: an app's screen. Clears the console, paints a title bar across
+    /// its first row and starts text on the row below. Serial gets the
+    /// title as `== title ==` so NOVA AI can tell which screen is up.
+    pub fn header(&mut self, title: &str) {
+        self.clear();
+        let y = self.row_y(0);
+        self.fb
+            .fill_rect(0, y, self.fb.width, CELL_H, &ACCENT_COLOR);
+        self.fb.draw_text(title, 8, y, &BG_COLOR, self.atlas);
+        self.cx = 0;
+        self.cy = if self.rows > 1 { 1 } else { 0 };
+        crate::serial::write_str("== ");
+        crate::serial::write_str(title);
+        crate::serial::write_str(" ==\n");
     }
 
     /// Status line along the very bottom of the screen.

@@ -41,7 +41,7 @@ from typing import Protocol
 
 from urllib.parse import quote
 
-from . import documents, pccontrol, uiauto
+from . import documents, novaos, pccontrol, uiauto
 from .capabilities import ActionResult, ArgSpec, ChoiceArg, IntArg, TextArg
 from .config import DesktopConfig
 from .memory import MemoryStore
@@ -89,6 +89,28 @@ ACTION_ORDER = (
     "ui.read",
     "ui.click",
     "ui.type",
+    "nova_os.open",
+    "nova_os.info",
+    "nova_os.note_add",
+    "nova_os.note_delete",
+    "nova_os.notes_clear",
+    "nova_os.calc",
+    "nova_os.set",
+    "nova_os.timer",
+    "nova_os.stop",
+)
+
+
+NOVA_OS_ACTIONS = (
+    "nova_os.open",
+    "nova_os.info",
+    "nova_os.note_add",
+    "nova_os.note_delete",
+    "nova_os.notes_clear",
+    "nova_os.calc",
+    "nova_os.set",
+    "nova_os.timer",
+    "nova_os.stop",
 )
 
 
@@ -374,6 +396,7 @@ class DesktopBridge:
         wall_clock: Callable[[], float] = time.time,
         ui: uiauto.WindowsUI | None = None,
         use_host_ui: bool = True,
+        nova_os: novaos.NovaOS | None = None,
     ) -> None:
         self.config = config
         self.platform = platform
@@ -391,6 +414,10 @@ class DesktopBridge:
         self._wall_clock = wall_clock
         # N7b
         self._ui = ui if ui is not None else (uiauto.host_ui() if use_host_ui else None)
+        # N8
+        if nova_os is None and config.nova_os_image is not None:
+            nova_os = novaos.NovaOS(config.nova_os_image, config.nova_os_qemu)
+        self._nova_os = nova_os
 
     # --- what the broker and the router ask -------------------------------
 
@@ -423,6 +450,8 @@ class DesktopBridge:
                     names.add("web.open")
             if self._ui is not None and self.config.apps:
                 names |= {"ui.read", "ui.click", "ui.type"}
+        if self._nova_os is not None:
+            names |= set(NOVA_OS_ACTIONS)
         return frozenset(names)
 
     def needs_confirmation(self, name: str, arguments: Mapping[str, object]) -> bool:
@@ -456,6 +485,15 @@ class DesktopBridge:
             "ui.read": {"app": ChoiceArg(tuple(self.config.apps))},
             "ui.click": {"app": ChoiceArg(tuple(self.config.apps)), "control": TextArg(1, 60)},
             "ui.type": {"app": ChoiceArg(tuple(self.config.apps)), "control": TextArg(0, 60), "text": TextArg(1, 500)},
+            "nova_os.open": {"app": ChoiceArg(novaos.SCREENS)},
+            "nova_os.info": {"what": ChoiceArg(novaos.FACTS)},
+            "nova_os.note_add": {"text": TextArg(1, 60)},
+            "nova_os.note_delete": {"number": IntArg(1, 20)},
+            "nova_os.notes_clear": {},
+            "nova_os.calc": {"expression": TextArg(1, 80)},
+            "nova_os.set": {"setting": ChoiceArg(novaos.SETTINGS), "value": TextArg(1, 24)},
+            "nova_os.timer": {"seconds": IntArg(0, 3600)},
+            "nova_os.stop": {},
         }
         return specs[name]
 
@@ -518,6 +556,31 @@ class DesktopBridge:
                 f"type hello into {first_app}",
                 {"app": first_app, "control": "", "text": "hello"},
             ),
+            "nova_os.open": ("Show a NOVA OS screen: home, notes or settings.", "open notes in nova os", {"app": "notes"}),
+            "nova_os.info": (
+                "Ask NOVA OS for its time, memory, version, running tasks or apps.",
+                "what's the time in nova os",
+                {"what": "time"},
+            ),
+            "nova_os.note_add": ("Add a note in NOVA OS.", "add a note buy milk", {"text": "buy milk"}),
+            "nova_os.note_delete": ("Delete a NOVA OS note by its number.", "delete note 2", {"number": 2}),
+            "nova_os.notes_clear": ("Delete every NOVA OS note.", "clear my notes in nova os", {}),
+            "nova_os.calc": (
+                "Work out a whole-number sum on NOVA OS's calculator (digits, + - * / % and brackets).",
+                "calculate 12 times 3 plus 4",
+                {"expression": "12*3+4"},
+            ),
+            "nova_os.set": (
+                "Change a NOVA OS setting: name, or tz as +HH:MM.",
+                "set my name to Hulk",
+                {"setting": "name", "value": "Hulk"},
+            ),
+            "nova_os.timer": (
+                "Start a NOVA OS background timer in seconds, or 0 to stop it.",
+                "set a timer for 2 minutes",
+                {"seconds": 120},
+            ),
+            "nova_os.stop": ("Shut NOVA OS down.", "stop nova os", {}),
         }
         available = self.available()
         result = []
@@ -580,6 +643,8 @@ class DesktopBridge:
         if name == "ui.type":
             field = f'the "{arguments["control"]}" field' if arguments["control"] else "its text field"
             return f'type "{arguments["text"]}" into {field} in "{arguments["app"]}" (without pressing Enter)'
+        if name.startswith("nova_os."):
+            return _describe_nova_os(name, arguments)
         if name == "temp.clean":
             scan = pccontrol.scan_temp(self._temp_root, now=self._wall_clock())
             more = "+" if scan.cut_short else ""
@@ -623,9 +688,11 @@ class DesktopBridge:
             "ui.click": self._ui_click,
             "ui.type": self._ui_type,
         }
+        for action in NOVA_OS_ACTIONS:
+            handlers[action] = lambda arguments, action=action: self._nova_os_run(action, arguments)
         try:
             return handlers[name](arguments)
-        except (PlatformError, uiauto.UIError) as error:
+        except (PlatformError, uiauto.UIError, novaos.NovaOSError) as error:
             return ActionResult(False, f"{name} failed: {error}")
 
     # --- files: confinement first -----------------------------------------
@@ -847,6 +914,29 @@ class DesktopBridge:
 
     # --- N7b clicking and typing -----------------------------------------------------
 
+    def _nova_os_run(self, name: str, arguments: dict[str, object]) -> ActionResult:
+        session = self._nova_os
+        if session is None:
+            return ActionResult(False, "NOVA OS is not set up (desktop.nova_os_image)")
+        if name == "nova_os.stop":
+            if not session.running:
+                return ActionResult(True, "NOVA OS was not running.")
+            session.stop()
+            return ActionResult(True, "NOVA OS is shut down.")
+        try:
+            line = novaos.command_line(name, arguments)
+        except ValueError as error:
+            return ActionResult(False, f"{name}: {error}")
+        booted = not session.running
+        reply = session.run(line)
+        ok, message = novaos.describe_reply(name, arguments, reply)
+        events = session.take_events()
+        if events:
+            message += " " + " ".join(f"[{event}]" for event in events)
+        if booted:
+            message = "Started NOVA OS. " + message
+        return ActionResult(ok, message)
+
     def _image(self, app: str) -> str:
         return uiauto.image_name(self.config.apps[app][0])
 
@@ -882,6 +972,29 @@ class DesktopBridge:
         if outcome.problem is None:
             return ActionResult(True, f'Typed {len(text)} characters into "{outcome.name}" in "{app}".')
         return ActionResult(False, _ui_problem(app, control, outcome, "type into"))
+
+
+def _describe_nova_os(name: str, arguments: Mapping[str, object]) -> str:
+    if name == "nova_os.open":
+        return f"show NOVA OS's {arguments['app']} screen"
+    if name == "nova_os.info":
+        return f"ask NOVA OS for its {arguments['what']}"
+    if name == "nova_os.note_add":
+        return f'add the note "{arguments["text"]}" in NOVA OS'
+    if name == "nova_os.note_delete":
+        return f"delete note {arguments['number']} in NOVA OS"
+    if name == "nova_os.notes_clear":
+        return "delete every note in NOVA OS"
+    if name == "nova_os.calc":
+        return f"work out {arguments['expression']} on NOVA OS's calculator"
+    if name == "nova_os.set":
+        return f'set NOVA OS\'s {arguments["setting"]} to "{arguments["value"]}"'
+    if name == "nova_os.timer":
+        seconds = int(arguments["seconds"])  # type: ignore[call-overload]
+        return "stop NOVA OS's timer" if seconds == 0 else f"start a {seconds}-second timer in NOVA OS"
+    if name == "nova_os.stop":
+        return "shut NOVA OS down (its notes and settings are lost)"
+    raise KeyError(name)
 
 
 def _ui_problem(app: str, control: str, outcome: uiauto.UIOutcome, verb: str) -> str:

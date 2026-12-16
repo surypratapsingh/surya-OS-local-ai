@@ -61,6 +61,16 @@ VOCABULARY = frozenset(
         "ui.read",
         "ui.click",
         "ui.type",
+        # N8 NOVA OS's own apps.
+        "nova_os.open",
+        "nova_os.info",
+        "nova_os.note_add",
+        "nova_os.note_delete",
+        "nova_os.notes_clear",
+        "nova_os.calc",
+        "nova_os.set",
+        "nova_os.timer",
+        "nova_os.stop",
     }
 )
 
