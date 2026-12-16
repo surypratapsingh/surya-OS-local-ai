@@ -178,28 +178,43 @@ def main() -> int:
 
     notepad = shutil.which("notepad")
     if notepad is None:
-        print("SKIP apps.close: notepad.exe is not on this machine")
+        print("SKIP Notepad checks: notepad.exe is not on this machine")
     else:
         platform = WindowsPlatform()
+        pad_bridge = DesktopBridge(
+            DesktopConfig(apps={"notepad": (notepad,)}, folders=(), confirm_all_actions=False, pc_control=True),
+            platform, memory=None,
+        )
+        pad_broker = CapabilityBroker(work / "events2.jsonl", pad_bridge)
         before = platform.running(notepad)
+
+        # 1. An empty Notepad closes when asked.
         pad = subprocess.Popen([notepad])
         try:
             check("tasklist counts a started Notepad", wait_for(lambda: platform.running(notepad) == before + 1),
                   platform.running(notepad))
-            pad_broker = CapabilityBroker(work / "events3.jsonl", DesktopBridge(
-                DesktopConfig(apps={"notepad": (notepad,)}, folders=(), confirm_all_actions=False, pc_control=True),
-                platform, memory=None))
+            done = pad_broker.request("apps.close", {"app": "notepad"}, owner_confirmed=True)
+            check("apps.close reports done", done.state == "done", done.message)
+            check("the empty Notepad really closed", wait_for(lambda: pad.poll() is not None, 15), pad.poll())
+        finally:
+            if pad.poll() is None:
+                pad.kill()
+
+        # 2. Typing into Notepad, read back with WM_GETTEXT.
+        pad = subprocess.Popen([notepad])
+        try:
             wait_for(lambda: pad_broker.request("ui.read", {"app": "notepad"}).state == "done", 20)
             words = "Hello from NOVA (typed, not pasted) 100% {ok}"
             done = pad_broker.request("ui.type", {"app": "notepad", "control": "", "text": words})
             check("ui.type into Notepad reports done", done.state == "done", done.message)
             check("Notepad holds exactly the typed text", wait_for(lambda: notepad_text() == words), notepad_text())
-            closer = DesktopBridge(DesktopConfig(apps={"notepad": (notepad,)}, folders=(), confirm_all_actions=False,
-                                                 pc_control=True), platform, memory=None)
-            done = CapabilityBroker(work / "events2.jsonl", closer).request(
-                "apps.close", {"app": "notepad"}, owner_confirmed=True)
-            check("apps.close reports done", done.state == "done", done.message)
-            check("Notepad really closed", wait_for(lambda: pad.poll() is not None, 15), pad.poll())
+
+            # 3. With unsaved text, apps.close only asks: Notepad stays open and
+            #    asks to save, as its own X button would (no forced kill).
+            done = pad_broker.request("apps.close", {"app": "notepad"}, owner_confirmed=True)
+            check("apps.close on unsaved Notepad reports done", done.state == "done", done.message)
+            time.sleep(3)
+            check("Notepad with unsaved text was not forced shut", pad.poll() is None, pad.poll())
         finally:
             if pad.poll() is None:
                 pad.kill()
