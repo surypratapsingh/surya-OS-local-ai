@@ -96,6 +96,21 @@ gmail = "https://mail.google.com"
 # [mcp]
 # tools = ["time.now", "media.control", "volume.control", "music.play"]
 
+# Optional (N8, N8b): NOVA AI runs NOVA OS's own apps (notes, calculator,
+# settings, timer) in QEMU. Put these two lines in [desktop] above:
+#   nova_os_image = "C:/Users/you/surya-OS-local-ai/build/nova.hdd"
+#   nova_os_qemu = "C:/Program Files/qemu/qemu-system-x86_64.exe"
+# With only that, fixed sentences work ("add a note buy milk").
+# Add [agent] and a local model thinks instead: it reads your goal, uses one
+# NOVA OS app at a time, reads what NOVA OS answered and decides the next step.
+# It is offered NOVA OS's apps and nothing else; deleting notes and shutting
+# NOVA OS down still wait for your yes. First run: ollama pull gemma3:4b
+# [agent]
+# command = ["ollama", "run", "gemma3:4b", "--format", "json"]
+# timeout_seconds = 120
+# max_output_chars = 4000
+# max_steps = 8           # model calls per request, 1 to 20
+
 [conversation]
 history_turns = 12
 memory_results = 6

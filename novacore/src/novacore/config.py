@@ -25,6 +25,17 @@ class ModelConfig:
 
 
 @dataclass(frozen=True)
+class AgentConfig:
+    """N8b: the owner's local model that thinks and runs NOVA OS step by step."""
+
+    model: ModelConfig
+    max_steps: int = 8
+
+
+AGENT_MAX_STEPS = 20
+
+
+@dataclass(frozen=True)
 class ConversationConfig:
     history_turns: int
     memory_results: int
@@ -105,6 +116,8 @@ class RuntimeConfig:
     learning: LearningConfig = LearningConfig()
     # N6: without [mcp], --mcp refuses to start.
     mcp: McpConfig | None = None
+    # N8b: without [agent], NOVA OS's apps answer fixed sentences only.
+    agent: AgentConfig | None = None
 
 
 # An application name the owner says or types: short, lower case, no spaces.
@@ -160,6 +173,9 @@ def load_config(path: Path) -> RuntimeConfig:
     mcp = None
     if "mcp" in raw:
         mcp = _mcp_config(_table(raw["mcp"], "mcp"))
+    agent = None
+    if "agent" in raw:
+        agent = _agent_config(_table(raw["agent"], "agent"))
 
     return RuntimeConfig(
         source_path=path.resolve(),
@@ -174,7 +190,20 @@ def load_config(path: Path) -> RuntimeConfig:
         voice=voice,
         learning=learning,
         mcp=mcp,
+        agent=agent,
     )
+
+
+def _agent_config(table: dict[str, object]) -> AgentConfig:
+    """[agent] takes [model]'s keys, plus max_steps (1 to 20, default 8)."""
+    table = dict(table)
+    max_steps = table.pop("max_steps", 8)
+    if not isinstance(max_steps, int) or isinstance(max_steps, bool) or not 1 <= max_steps <= AGENT_MAX_STEPS:
+        raise ConfigError(f"agent.max_steps must be a whole number from 1 to {AGENT_MAX_STEPS}")
+    unknown = sorted(set(table) - {"command", "timeout_seconds", "max_output_chars", "use_stdin"})
+    if unknown:
+        raise ConfigError("[agent] has unknown key(s): " + ", ".join(unknown))
+    return AgentConfig(model=_model_config(table, "agent"), max_steps=max_steps)
 
 
 def _mcp_config(table: dict[str, object]) -> McpConfig:

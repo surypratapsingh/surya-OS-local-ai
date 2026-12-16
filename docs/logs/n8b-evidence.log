@@ -1,0 +1,48 @@
+N8b evidence: a thinking model runs NOVA OS step by step (branch n8/nova-os-apps), 2026-12-16T05:19:06Z
+
+## tests.test_agent (RealAgentTests boot real build/nova.hdd; model = tests/agent_standin_runner.py via LocalCommandBackend)
+test_a_yes_is_the_owners_and_the_agent_carries_on (tests.test_agent.LoopTests.test_a_yes_is_the_owners_and_the_agent_carries_on) ... ok
+test_chains_steps_and_reads_each_answer (tests.test_agent.LoopTests.test_chains_steps_and_reads_each_answer) ... ok
+test_config (tests.test_agent.LoopTests.test_config) ... ok
+test_conversation_goes_to_chat (tests.test_agent.LoopTests.test_conversation_goes_to_chat) ... ok
+test_corrects_itself_after_a_bad_reply_or_an_error (tests.test_agent.LoopTests.test_corrects_itself_after_a_bad_reply_or_an_error) ... ok
+test_gives_up_on_replies_it_cannot_use (tests.test_agent.LoopTests.test_gives_up_on_replies_it_cannot_use) ... ok
+test_no_cancels_and_nothing_is_deleted (tests.test_agent.LoopTests.test_no_cancels_and_nothing_is_deleted) ... ok
+test_step_limit (tests.test_agent.LoopTests.test_step_limit) ... ok
+test_stops_when_it_repeats_itself (tests.test_agent.LoopTests.test_stops_when_it_repeats_itself) ... ok
+test_without_the_model_fixed_sentences_still_work (tests.test_agent.LoopTests.test_without_the_model_fixed_sentences_still_work) ... ok
+test_invalid_replies (tests.test_agent.ParseTests.test_invalid_replies) ... ok
+test_prompt_offers_only_nova_os_and_keeps_the_goal_on_one_line (tests.test_agent.ParseTests.test_prompt_offers_only_nova_os_and_keeps_the_goal_on_one_line) ... ok
+test_valid_replies (tests.test_agent.ParseTests.test_valid_replies) ... ok
+test_reads_an_error_from_real_nova_os (tests.test_agent.RealAgentTests.test_reads_an_error_from_real_nova_os) ... ok
+test_talk_goes_to_chat (tests.test_agent.RealAgentTests.test_talk_goes_to_chat) ... ok
+test_thinks_through_two_steps_on_real_nova_os (tests.test_agent.RealAgentTests.test_thinks_through_two_steps_on_real_nova_os) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 7.478s
+
+OK
+
+## planted bugs (docs/logs/n8b-plants.py)
+baseline: OK
+CAUGHT unknown action accepted
+CAUGHT model skips the owner's yes
+CAUGHT answers never reach the model
+CAUGHT repeats not stopped
+CAUGHT bad replies never give up
+CAUGHT other actions offered
+CAUGHT goal can add prompt lines
+CAUGHT agent stops after the yes
+CAUGHT trailing text accepted
+9 of 9 caught
+
+## full novacore suite
+Ran 520 tests in 40.713s
+
+FAILED (failures=2, skipped=4)
+FAIL: test_the_hand_written_test_set_meets_the_gate (test_intent.GateTests.test_the_hand_written_test_set_meets_the_gate)
+FAIL: test_environment_is_scrubbed (test_llm_privacy.LLMPrivacyTests.test_environment_is_scrubbed)
+(both failures are known and predate N8)
+
+## not run here
+No real language model was run: Ollama is not installed on this cloud computer and installing it needs the owner's yes. The owner runs: ollama pull gemma3:4b

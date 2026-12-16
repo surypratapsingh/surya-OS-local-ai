@@ -14,6 +14,12 @@ Order of decisions for a line that is not a slash command:
    runs its action without asking the router; a "chat" lesson sends the words
    to chat; a "not" lesson lets the router answer, but not with the capability
    the owner refused for these words.
+2b. (N8b, only with [agent] and NOVA OS configured) The agent model gets the
+   words. It thinks, runs NOVA OS app actions one at a time through the
+   broker, reads each answer and decides the next step (agent.py). It answers
+   the owner, hands the words to chat, or stops at an action that needs the
+   owner's yes; after that yes the action runs and the agent carries on. If
+   the agent model is not running, the fixed sentences below are used.
 3. (N7, only with `[desktop] pc_control = true`) A quick command, a fixed
    sentence such as "set the volume to 40" or "close spotify" that names an
    available action and, where it takes one, a name the owner listed
@@ -42,6 +48,7 @@ from dataclasses import dataclass
 import json
 import re
 
+from .agent import AgentResult, NovaAgent, describe_steps
 from .capabilities import CATALOGUE, CapabilityBroker, DispatchResult, argument_problem, call_needs_confirmation
 from .companion import Companion
 from .desktop import DesktopBridge
@@ -78,6 +85,7 @@ class Pending:
     arguments: Mapping[str, object]
     text: str = ""  # N4d: the owner's words that led to this proposal
     learned: bool = False  # N4d: proposed from a lesson, not by the router
+    agent_run: AgentResult | None = None  # N8b: the agent waits on this yes
 
 
 def format_result(result: DispatchResult) -> str:
@@ -97,6 +105,7 @@ class Assistant:
         confirm_all_actions: bool = True,
         teaching: TeachingStore | None = None,
         trust_learned: bool = True,
+        agent: NovaAgent | None = None,
     ) -> None:
         self.companion = companion
         self.broker = broker
@@ -105,6 +114,7 @@ class Assistant:
         self.confirm_all_actions = confirm_all_actions
         self.teaching = teaching
         self.trust_learned = trust_learned
+        self.agent = agent
         self.pending: Pending | None = None
 
     def handle(self, line: str) -> str:
@@ -114,6 +124,9 @@ class Assistant:
             answer = answer_word(text)
             if answer == "yes":
                 result = self.broker.request(pending.capability, dict(pending.arguments), owner_confirmed=True)
+                if pending.agent_run is not None and self.agent is not None:
+                    resumed = self.agent.resume(pending.agent_run, result.message, result.state == "done")
+                    return self._agent_reply(pending.text, resumed)
                 reply = format_result(result)
                 if result.state == "done" and not pending.learned:
                     reply += self._learn(pending, "do", "confirmed")
@@ -133,6 +146,12 @@ class Assistant:
             if stale is None:
                 return self._propose_or_run(text, lesson.capability, lesson.arguments, learned=True)
             note = f"\n[learned: the lesson for these words no longer fits ({stale}); it was not used]"
+
+        if self.agent is not None and self.agent.ready():
+            run = self.agent.run(text)
+            if run.kind != "unavailable":
+                return self._agent_reply(text, run) + note
+            note += f"\n[agent: {run.text}; used a fixed command instead]"
 
         quick = self._quick(text)
         if quick is not None and not (lesson is not None and lesson.verdict == "not" and quick[0] == lesson.capability):
@@ -188,6 +207,25 @@ class Assistant:
         if self.bridge is None or not self.broker.runnable(capability):
             return f"{capability} does not run here"
         return argument_problem(self.bridge.arg_specs(capability), dict(arguments))
+
+    # --- the agent (N8b) ------------------------------------------------------------
+
+    def _agent_reply(self, text: str, run: AgentResult) -> str:
+        how = describe_steps(run.steps)
+        steps = f"\nHow I did it:\n{how}" if how else ""
+        if run.kind == "answer":
+            return run.text + steps
+        if run.kind == "chat" and not how:
+            return self.companion.reply(text)
+        if run.kind == "confirm" and run.pending is not None:
+            name, args = run.pending
+            self.pending = Pending(name, dict(args), text, False, run)
+            what = self.bridge.describe(name, args) if self.bridge else name
+            done = f"\nSo far:\n{how}" if how else ""
+            return f"NOVA would {what} ({name}). Type yes to do it, or no to cancel.{done}"
+        if run.kind == "chat":
+            return self.companion.reply(text) + f"\n[agent: these steps ran before it handed your words to chat]\n{how}"
+        return f"I stopped: {run.text}." + steps
 
     # --- lessons (N4d) --------------------------------------------------------------
 

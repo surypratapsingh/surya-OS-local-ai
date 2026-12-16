@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import sys
 
+from .agent import NovaAgent
 from .assistant import Assistant
 from .capabilities import CATALOGUE, CapabilityBroker
 from .companion import Companion
@@ -81,11 +82,20 @@ def _runtime(config: RuntimeConfig) -> tuple[Assistant, UpdateProposalStore, Dem
         schema_path = write_schema_file(config.state_dir / "router", actions)
         command = tuple(str(schema_path) if part == SCHEMA_FILE_TOKEN else part for part in config.router.command)
         router = Router(LocalCommandBackend(replace(config.router, command=command), config.state_dir), actions)
+    agent = None
+    if config.agent is not None and bridge is not None:
+        agent = NovaAgent(
+            LocalCommandBackend(config.agent.model, config.state_dir),
+            broker,
+            bridge.action_specs(),
+            max_steps=config.agent.max_steps,
+        )
     assistant = Assistant(
         companion,
         broker,
         router,
         bridge,
+        agent=agent,
         confirm_all_actions=config.desktop.confirm_all_actions if config.desktop is not None else True,
         teaching=TeachingStore(config.state_dir / "lessons.jsonl") if config.learning.enabled else None,
         trust_learned=config.learning.trust_learned,
