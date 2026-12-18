@@ -1,6 +1,11 @@
 # Progress Log
 Newest entry first. Each entry: Done / In progress / Next / Blockers.
 
+## 2026-12-18 (later) - #29 blocked on N4g; unseen test6; e3914d3 reviewed; truth tests in CI (claude, lead, branch main-vn8uvy)
+- Done: #29 review FAIL (`docs/reviews/pr29-claude-2026-12-18.log`): the intent gate fails, as 5a74bf3 records. Lead wrote `intent/data/test6.jsonl` (153 lines, in no existing data) and `docs/work-order-n4g.md`; merged as #31. e3914d3 domain rows: PASS against an independent stdlib oracle (`mathd/corpus/domain_oracle.py`), 17 of 17 agree, plants D1 and D2 caught, D2a survives because the code it disables cannot be reached (`docs/reviews/e3914d3-domain-claims-claude-2026-12-18.log`). `scripts/check.sh` now runs the 12 `tools/truth` tests and 5 tests for `tools/check_intent_test_set.py` (a crash bug found and fixed). #24's log landed with the home path removed; #24 closed.
+- Not done: command model v6 (N4g) is for a builder that has not seen test6. #29 stays open until then.
+- Next: N4g builder; then re-review #29.
+
 ## 2026-12-18 - Lead review of open PRs #23 to #28 (claude, lead, branch main-vn8uvy)
 - Done: `docs/reviews/prs-23-28-claude-2026-12-18.log`. #23, #25, #28 PASS; #24 PASS once a local home path is removed from its log; #26 and #27 are contained in #28. 13 plants, 13 caught. mathd corpus tests 2 of 2 pass on 792c994 (first run on file for current main).
 - Merged on the owner's go-ahead: #23 (a71f588), #25 (0170eb4), #28 (715e980), each pinned to the reviewed head SHA. #26 and #27 closed as contained in #28. CI on 715e980: check, build (ubuntu-latest), build (windows-latest), compare cross-host digests all success.
