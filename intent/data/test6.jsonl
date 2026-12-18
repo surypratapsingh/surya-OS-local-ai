@@ -1,0 +1,153 @@
+{"text": "nova bring up the calculator", "route": "action", "capability": "apps.open", "args": {"app": "calculator"}}
+{"text": "can you open chrome for me", "route": "action", "capability": "apps.open", "args": {"app": "chrome"}}
+{"text": "start vlc", "route": "action", "capability": "apps.open", "args": {"app": "vlc"}}
+{"text": "open up excel so i can do the budget", "route": "action", "capability": "apps.open", "args": {"app": "excel"}}
+{"text": "launch the terminal please", "route": "action", "capability": "apps.open", "args": {"app": "terminal"}}
+{"text": "i need notepad open", "route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+{"text": "open word, i have to write a letter", "route": "action", "capability": "apps.open", "args": {"app": "word"}}
+{"text": "hey nova start steam", "route": "action", "capability": "apps.open", "args": {"app": "steam"}}
+{"text": "please open the settings app", "route": "action", "capability": "apps.open", "args": {"app": "settings"}}
+{"text": "fire up firefox", "route": "action", "capability": "apps.open", "args": {"app": "firefox"}}
+{"text": "open the physics lab manual", "route": "action", "capability": "files.open", "args": {"query": "physics lab manual"}}
+{"text": "open the updated cv for placements", "route": "action", "capability": "files.open", "args": {"query": "updated cv for placements"}}
+{"text": "show me the electricity bill for october", "route": "action", "capability": "files.open", "args": {"query": "electricity bill for october"}}
+{"text": "open the internship offer letter", "route": "action", "capability": "files.open", "args": {"query": "internship offer letter"}}
+{"text": "nova open my class 12 marksheet", "route": "action", "capability": "files.open", "args": {"query": "class 12 marksheet"}}
+{"text": "open the train ticket to jaipur", "route": "action", "capability": "files.open", "args": {"query": "train ticket to jaipur"}}
+{"text": "please open the rent agreement", "route": "action", "capability": "files.open", "args": {"query": "rent agreement"}}
+{"text": "open operating systems unit 3 notes", "route": "action", "capability": "files.open", "args": {"query": "operating systems unit 3 notes"}}
+{"text": "show the wedding invitation card", "route": "action", "capability": "files.open", "args": {"query": "wedding invitation card"}}
+{"text": "open the scanned voter id", "route": "action", "capability": "files.open", "args": {"query": "scanned voter id"}}
+{"text": "open the project report draft", "route": "action", "capability": "files.open", "args": {"query": "project report draft"}}
+{"text": "find my pan card", "route": "action", "capability": "files.find", "args": {"query": "pan card"}}
+{"text": "search my files for the scholarship form", "route": "action", "capability": "files.find", "args": {"query": "scholarship form"}}
+{"text": "where is the photo from the farewell party", "route": "action", "capability": "files.find", "args": {"query": "photo from the farewell party"}}
+{"text": "look for the laptop warranty card", "route": "action", "capability": "files.find", "args": {"query": "laptop warranty card"}}
+{"text": "find the spreadsheet with hostel expenses", "route": "action", "capability": "files.find", "args": {"query": "spreadsheet with hostel expenses"}}
+{"text": "can you find the machine learning slides", "route": "action", "capability": "files.find", "args": {"query": "machine learning slides"}}
+{"text": "where did i keep the gas connection receipt", "route": "action", "capability": "files.find", "args": {"query": "gas connection receipt"}}
+{"text": "search for files named minutes of meeting", "route": "action", "capability": "files.find", "args": {"query": "minutes of meeting"}}
+{"text": "find the video of the college fest", "route": "action", "capability": "files.find", "args": {"query": "video of the college fest"}}
+{"text": "locate my birth certificate", "route": "action", "capability": "files.find", "args": {"query": "birth certificate"}}
+{"text": "play channa mereya", "route": "action", "capability": "music.play", "args": {"query": "channa mereya"}}
+{"text": "put on some old bollywood songs", "route": "action", "capability": "music.play", "args": {"query": "old bollywood songs"}}
+{"text": "nova play hotel california", "route": "action", "capability": "music.play", "args": {"query": "hotel california"}}
+{"text": "play music by a r rahman", "route": "action", "capability": "music.play", "args": {"query": "music by a r rahman"}}
+{"text": "i feel like hearing coldplay", "route": "action", "capability": "music.play", "args": {"query": "coldplay"}}
+{"text": "play something relaxing", "route": "action", "capability": "music.play", "args": {"query": "something relaxing"}}
+{"text": "play the song kal ho naa ho", "route": "action", "capability": "music.play", "args": {"query": "kal ho naa ho"}}
+{"text": "play workout music", "route": "action", "capability": "music.play", "args": {"query": "workout music"}}
+{"text": "could you play some arctic monkeys", "route": "action", "capability": "music.play", "args": {"query": "arctic monkeys"}}
+{"text": "play ghazals by jagjit singh", "route": "action", "capability": "music.play", "args": {"query": "ghazals by jagjit singh"}}
+{"text": "start playing my study playlist", "route": "action", "capability": "music.play", "args": {"query": "study playlist"}}
+{"text": "play senorita by shawn mendes", "route": "action", "capability": "music.play", "args": {"query": "senorita by shawn mendes"}}
+{"text": "unpause whatever was playing", "route": "action", "capability": "media.control", "args": {"action": "play_pause"}}
+{"text": "stop the music for a second", "route": "action", "capability": "media.control", "args": {"action": "play_pause"}}
+{"text": "skip ahead to the following song", "route": "action", "capability": "media.control", "args": {"action": "next"}}
+{"text": "jump to the track after this", "route": "action", "capability": "media.control", "args": {"action": "next"}}
+{"text": "rewind to the song before this one", "route": "action", "capability": "media.control", "args": {"action": "previous"}}
+{"text": "play the previous track again", "route": "action", "capability": "media.control", "args": {"action": "previous"}}
+{"text": "hold the movie for a moment nova", "route": "action", "capability": "media.control", "args": {"action": "play_pause"}}
+{"text": "change to the next one", "route": "action", "capability": "media.control", "args": {"action": "next"}}
+{"text": "raise the volume a notch", "route": "action", "capability": "volume.control", "args": {"action": "up"}}
+{"text": "pump the sound up so i can hear the lecture", "route": "action", "capability": "volume.control", "args": {"action": "up"}}
+{"text": "bring the volume down a little", "route": "action", "capability": "volume.control", "args": {"action": "down"}}
+{"text": "it is too loud, turn it down", "route": "action", "capability": "volume.control", "args": {"action": "down"}}
+{"text": "silence the speakers", "route": "action", "capability": "volume.control", "args": {"action": "mute"}}
+{"text": "cut all the audio nova", "route": "action", "capability": "volume.control", "args": {"action": "mute"}}
+{"text": "volume up a bit", "route": "action", "capability": "volume.control", "args": {"action": "up"}}
+{"text": "make the speakers quieter", "route": "action", "capability": "volume.control", "args": {"action": "down"}}
+{"text": "lock the desktop before my cousin uses it", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "nova lock it, i am stepping out", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "secure my screen with the lock", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "quickly lock this computer before the meeting", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "nova what is the time on the clock", "route": "action", "capability": "time.now", "args": {}}
+{"text": "nova how late is it right now", "route": "action", "capability": "time.now", "args": {}}
+{"text": "what's the current time", "route": "action", "capability": "time.now", "args": {}}
+{"text": "do you know what time it is now", "route": "action", "capability": "time.now", "args": {}}
+{"text": "check the time for me", "route": "action", "capability": "time.now", "args": {}}
+{"text": "set a timer for 25 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 25, "label": ""}}
+{"text": "start a 5 minute timer", "route": "action", "capability": "timer.set", "args": {"minutes": 5, "label": ""}}
+{"text": "remind me in 30 minutes to drink water", "route": "action", "capability": "timer.set", "args": {"minutes": 30, "label": "drink water"}}
+{"text": "timer for 12 minutes please", "route": "action", "capability": "timer.set", "args": {"minutes": 12, "label": ""}}
+{"text": "remind me to switch off the geyser in 15 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 15, "label": "switch off the geyser"}}
+{"text": "set a 40 minute timer for the mock test", "route": "action", "capability": "timer.set", "args": {"minutes": 40, "label": "mock test"}}
+{"text": "nova set a timer of 3 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 3, "label": ""}}
+{"text": "in 50 minutes remind me to join the class", "route": "action", "capability": "timer.set", "args": {"minutes": 50, "label": "join the class"}}
+{"text": "put a timer on for 7 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 7, "label": ""}}
+{"text": "remind me in 20 minutes to check the rice", "route": "action", "capability": "timer.set", "args": {"minutes": 20, "label": "check the rice"}}
+{"text": "remember that my locker code is in the blue notebook", "route": "action", "capability": "memory.save", "args": {"text": "my locker code is in the blue notebook"}}
+{"text": "remember the wifi router is behind the tv", "route": "action", "capability": "memory.save", "args": {"text": "the wifi router is behind the tv"}}
+{"text": "note that riya owes me 200 rupees", "route": "action", "capability": "memory.save", "args": {"text": "riya owes me 200 rupees"}}
+{"text": "nova remember that the exam starts on the 9th", "route": "action", "capability": "memory.save", "args": {"text": "the exam starts on the 9th"}}
+{"text": "please remember i parked on level 2", "route": "action", "capability": "memory.save", "args": {"text": "i parked on level 2"}}
+{"text": "make a note that the plumber comes on friday", "route": "action", "capability": "memory.save", "args": {"text": "the plumber comes on friday"}}
+{"text": "remember that mom's birthday is in march", "route": "action", "capability": "memory.save", "args": {"text": "mom's birthday is in march"}}
+{"text": "keep in mind that the spare key is with the neighbour", "route": "action", "capability": "memory.save", "args": {"text": "the spare key is with the neighbour"}}
+{"text": "create a word document called internship cover note", "route": "action", "capability": "docs.create", "args": {"title": "internship cover note", "format": "docx", "text": ""}}
+{"text": "make a pdf named trip plan", "route": "action", "capability": "docs.create", "args": {"title": "trip plan", "format": "pdf", "text": ""}}
+{"text": "create a text file called todo saying buy stamps", "route": "action", "capability": "docs.create", "args": {"title": "todo", "format": "txt", "text": "buy stamps"}}
+{"text": "new word file named lab record", "route": "action", "capability": "docs.create", "args": {"title": "lab record", "format": "docx", "text": ""}}
+{"text": "make a note called ideas with the text start a blog", "route": "action", "capability": "docs.create", "args": {"title": "ideas", "format": "txt", "text": "start a blog"}}
+{"text": "create a pdf called attendance sheet", "route": "action", "capability": "docs.create", "args": {"title": "attendance sheet", "format": "pdf", "text": ""}}
+{"text": "nova make a docx called meeting notes", "route": "action", "capability": "docs.create", "args": {"title": "meeting notes", "format": "docx", "text": ""}}
+{"text": "create a text file named passwords hint saying ask papa", "route": "action", "capability": "docs.create", "args": {"title": "passwords hint", "format": "txt", "text": "ask papa"}}
+{"text": "make a word document titled leave application", "route": "action", "capability": "docs.create", "args": {"title": "leave application", "format": "docx", "text": ""}}
+{"text": "create a pdf named book list", "route": "action", "capability": "docs.create", "args": {"title": "book list", "format": "pdf", "text": ""}}
+{"text": "write a note called shopping saying milk eggs and bread", "route": "action", "capability": "docs.create", "args": {"title": "shopping", "format": "txt", "text": "milk eggs and bread"}}
+{"text": "make a docx file called essay draft", "route": "action", "capability": "docs.create", "args": {"title": "essay draft", "format": "docx", "text": ""}}
+{"text": "good evening to you nova", "route": "chat"}
+{"text": "how are you feeling today", "route": "chat"}
+{"text": "what is the capital of norway", "route": "chat"}
+{"text": "explain photosynthesis simply", "route": "chat"}
+{"text": "i remember the old house in lucknow", "route": "chat"}
+{"text": "searching for a job is stressful", "route": "chat"}
+{"text": "my uncle opened a dhaba on the highway", "route": "chat"}
+{"text": "the music at the wedding was too loud", "route": "chat"}
+{"text": "what time do schools start in japan", "route": "chat"}
+{"text": "i lost track of time yesterday", "route": "chat"}
+{"text": "how do timers work in a microwave", "route": "chat"}
+{"text": "tell me something funny about cats", "route": "chat"}
+{"text": "who wrote the gita", "route": "chat"}
+{"text": "what is a file system", "route": "chat"}
+{"text": "my laptop fan is noisy", "route": "chat"}
+{"text": "can you help me understand pointers in c", "route": "chat"}
+{"text": "play time keeps puppies healthy", "route": "chat"}
+{"text": "i like the song you played yesterday", "route": "chat"}
+{"text": "how do locks on doors work", "route": "chat"}
+{"text": "what is the surface area of a cone", "route": "chat"}
+{"text": "write four lines about the monsoon", "route": "chat"}
+{"text": "should i learn python or java first", "route": "chat"}
+{"text": "my sister is getting married next month", "route": "chat"}
+{"text": "what does a pdf stand for", "route": "chat"}
+{"text": "remembering formulas is hard for me", "route": "chat"}
+{"text": "how many seconds are in a week", "route": "chat"}
+{"text": "what is 18 percent of 500", "route": "chat"}
+{"text": "suggest a name for my cat", "route": "chat"}
+{"text": "why do onions make us cry", "route": "chat"}
+{"text": "that was really helpful, thanks a lot", "route": "chat"}
+{"text": "the notes app on my phone crashed", "route": "chat"}
+{"text": "open book exams are easier", "route": "chat"}
+{"text": "what is the difference between ram and rom", "route": "chat"}
+{"text": "i had a long day at college", "route": "chat"}
+{"text": "describe the water cycle", "route": "chat"}
+{"text": "who won the last cricket world cup", "route": "chat"}
+{"text": "give me tips for a job interview", "route": "chat"}
+{"text": "my mom makes the best rajma", "route": "chat"}
+{"text": "how do i stay focused while studying", "route": "chat"}
+{"text": "what is an operating system", "route": "chat"}
+{"text": "the next bus is late again", "route": "chat"}
+{"text": "turning twenty feels strange", "route": "chat"}
+{"text": "find x if 2x plus 3 equals 11", "route": "chat"}
+{"text": "how heavy is a blue whale", "route": "chat"}
+{"text": "what is the meaning of serendipity", "route": "chat"}
+{"text": "i created a new account on instagram", "route": "chat"}
+{"text": "do you dream", "route": "chat"}
+{"text": "recommend a good book on history", "route": "chat"}
+{"text": "my phone screen locked itself", "route": "chat"}
+{"text": "where is mount kailash", "route": "chat"}
+{"text": "how does the kidney filter blood", "route": "chat"}
+{"text": "note taking is a useful skill", "route": "chat"}
+{"text": "what should i cook tonight", "route": "chat"}
+{"text": "my favourite singer is lata mangeshkar", "route": "chat"}
+{"text": "see you tomorrow nova", "route": "chat"}
