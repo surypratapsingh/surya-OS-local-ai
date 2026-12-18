@@ -11,7 +11,7 @@ keys={"apps.open":{"app"},"files.open":{"query"},"files.find":{"query"},"music.p
 c=collections.Counter(r.get("capability","chat") for r in rows)
 print("rows",len(rows),"actions",sum(r["route"]=="action" for r in rows),"chat",c["chat"]); print(sorted(c.items()))
 bad=[r["text"] for r in rows if r["route"]=="action" and set(r["args"])!=keys[r["capability"]]]
-badapp=[r["args"]["app"] for r in rows if r.get("capability")=="apps.open" and r["args"]["app"] not in apps]
+badapp=[r["args"].get("app") for r in rows if r.get("capability")=="apps.open" and r["args"].get("app") not in apps]
 n=lambda t:re.sub(r"\s+"," ",t.lower().strip(" .,!?"))
 mine=collections.Counter(n(r["text"]) for r in rows); dup=[t for t,k in mine.items() if k>1]
 seen={}
