@@ -1,0 +1,147 @@
+B6 recheck, 2026-12-15 (claude-haiku, Haiku 5.5). Read-only on code.
+Base: origin/main = b3dc077. Branch: friend/nova-b6-recheck (worktree .lanes/nova-b6).
+Caveat 1: `git fetch origin main` failed (CONNECT tunnel 403, network blocked), so origin/main is the last fetched ref and was not refreshed.
+Caveat 2: local main (c4aa293) is not a descendant of origin/main; it was not used.
+Caveat 3: no cargo on this host. SymPy 1.13.3 is installed (the lead review used 1.14.0). Nothing was installed.
+Caveat 4: the lead truth pass (551 true / 746 false) was not re-derived here. Its inputs are the same bytes as at 9750779 (cmd 10).
+
+==================== CLAIMS ====================
+CLAIM plan.md:34 "551 of 551 correct answers true" (ground-truth problems = 551) | MAIN mathd/corpus/ground_truth.jsonl: 551 JSON records, 0 blank lines, 551 unique ids (cmd 2); bytes unchanged since 9750779 (cmd 6) | MATCH
+CLAIM plan.md:34 "746 of 746 wrong answers false" | MAIN mathd/corpus/wrong_answers.jsonl: 551 lines = 551 records (one per problem), 0 blank; the wrong_answers items inside them total 746 (cmd 2) | MATCH (746 is items, 551 is records; the file is not 551 answers)
+CLAIM review sec 1 kinds: integral 272, equation 129, identity 90, factorisation 60 | MAIN ground_truth kind counts Counter({'integral': 272, 'equation': 129, 'identity': 90, 'factorisation': 60}) (cmd 2) | MATCH
+CLAIM review sec 1 wrong error kinds: 8 kinds, 126/120/120/120/90/90/71/9 | MAIN wrong_answers error_kind counts equal the expected_kinds table in mathd/tests/corpus.rs (cmd 2, cmd 8) | MATCH
+CLAIM review sec 1 "17 domain claims (13 rejected, 4 not)"; domain-014..017 "expressible False" | MAIN domain_claims.jsonl: 17 records, the field "expressible" no longer exists; "expect": 16 reject, 1 verify (domain-015, control) (cmd 7). Changed by e3914d3 (2026-11-03, "WIP V8 ... unreviewed") | MISMATCH
+CLAIM review N3 test name "domain_claims_are_rejected_where_the_claim_language_can_express_them", asserts 13 | MAIN mathd/tests/corpus.rs:720 is fn domain_claims_strict_rule_rejects_16_and_verifies_the_control; asserts rejected == 16 and controls == 1 (lines 838-839) (cmd 8) | MISMATCH
+CLAIM review N3 "CI shows: test ... domain_claims_are_rejected... ok" | MAIN name does not exist on main; the CI output the review quotes cannot match main's test list | MISMATCH
+CLAIM plan.md:34 gate "0 false Verified" on the wrong-answer corpus | MAIN tests/corpus.rs calls must_reject on every wrong answer (lines 578, 595, 616, 638 for the mutants; 777, 815 for domain claims) (cmd 8). Pass/fail not re-run (no cargo) | MATCH (code asserts the gate; outcome needs a CI run, see CI rows)
+CLAIM todo.md:89 gate ">= 95% Verified on ground-truth answers" | MAIN tests/corpus.rs must_verify on every ground-truth row (lines 421, 439, 494, 525): 100%, stricter than 95%. No 95% constant exists (cmd 8) | MATCH (stricter)
+CLAIM review sec 5 lead plant: trig_identities-001 sign flipped, caught | MAIN trig_identities-001 row is the correct identity: lhs-rhs at x=0.7 = -4.16333634234434e-17 (cmd 9); no plant in the tree | MATCH
+CLAIM review sec 6 "1314 of 1314 recorded calls reproduce" | MAIN replay_calls.py (sympy 1.13.3): "replayed 1314 recorded calls; 0 of 1314 differ", exit=0 (cmd 6). 551 + 746 + 17 = 1314 | MATCH
+CLAIM review sec 6 "rows whose answer content changed since c5dfd23: 0" | MAIN ground_truth and wrong_answers, c5dfd23 vs origin/main, with sympy_verification and rationale removed: 551 vs 551 records, 0 differ (cmd 10) | MATCH
+CLAIM review sec 6 "generate_corpus.py regenerates" (task: regenerate byte-for-byte) | MAIN python3 -I generate_corpus.py run in an empty temp dir (sympy 1.13.3): ground_truth.jsonl, wrong_answers.jsonl, domain_claims.jsonl are cmp IDENTICAL to origin/main (cmd 5) | MATCH
+CLAIM review N4 "mathd/target/wasi-runner.mjs is called committed" (fix: commit at a tracked path) | MAIN git ls-files mathd/target = 0 files; git ls-tree origin/main mathd/target is empty; mathd/corpus/wasi-runner.mjs is tracked, 22 lines (cmd 3) | MATCH (the fix landed at mathd/corpus/wasi-runner.mjs)
+CLAIM review sec 3 N1 fix "every recorded call reproduces" (B6.1) | MAIN see row above: 0 of 1314 differ (cmd 6) | MATCH
+CLAIM review sec 4 cited code: verifier.rs:261-263 and :285-287 skip one-sided points | MAIN mathd/src/verifier.rs has changed since 6eab0c4: the is_finite skip lines are now 221-223, 335-336; the Err arms are at 246, 253, 360 (cmd 12). The cited lines do not hold the cited code | MISMATCH (stale line citations; file changed by e3914d3 and V8)
+CLAIM review sec 4 / b6-evidence.log: domain-014..017 "Verified, NOT REJECTED" at lines 390-393; plants at lines 351-366 | MAIN mathd/corpus/b6-evidence.log lines 390-393 hold those rows; plant text at lines 356 and 364 (cmd 11) | MATCH
+CLAIM plan.md:34 tick commits a41445d, 178bd25, 161be8e, 6eab0c4 | MAIN all four are ancestors of origin/main (git merge-base --is-ancestor) (cmd 11) | MATCH
+CLAIM review sec 6 baseline commit c5dfd23 | MAIN c5dfd23 exists, ancestor of origin/main; it adds docs/reviews/b6-fix-1030-claude.log (256 lines) (cmd 11) | MATCH
+CLAIM task brief "review cites commits c5dfd23, b20b92d" | MAIN b20b92d is an ancestor of origin/main, titled "B6.1 passes; V8 unblocked; commit refreshed progress report and pitch". The review text does not cite b20b92d (grep docs/ finds it only in docs/reviews/v8-precheck-claude.log). The review cites 9750779, 11dec43, 6eab0c4, 8e172ae | MISMATCH (brief names a commit the review does not cite)
+CLAIM todo.md:138-141 "commit mathd/corpus/corpus.json" | MAIN git ls-tree -r origin/main | grep 'corpus\.json$' : no match (cmd 3) | MISMATCH (file absent)
+CLAIM todo.md:138-141 "docs/logs/b6-corpus.log" | MAIN no such path (cmd 3) | MISMATCH (file absent)
+CLAIM todo.md:138-141 "1,000+ plausible LLM wrong answers" | MAIN 746 wrong-answer items (cmd 2) | MISMATCH (below the todo spec; the tick does not claim 1000)
+CLAIM todo.md:138-141 "500+ problems" | MAIN 551 records; corpus.rs asserts >= 500 (cmd 8) | MATCH
+CLAIM review sec 1/6 paths: mathd/corpus/ground_truth.jsonl, wrong_answers.jsonl, domain_claims.jsonl, generate_corpus.py, b6-evidence.log, replay_calls.py, wasi-runner.mjs; mathd/tests/corpus.rs | MAIN all present on origin/main (cmd 3) | MATCH
+CLAIM CI run 40560749211 (mathd, tick: "green"), 40560749286 (check; review sec 5) | MAIN no committed CI log for either run. No docs/logs file for B6 (see docs/logs/b6-corpus.log MISMATCH). The ids appear only in prose (PROGRESS-REPORT.md, status-audit log, review). gh/network blocked, cannot query GitHub (cmd 11) | MISMATCH (no committed log, AGENTS rules 5 and 15)
+CLAIM CI runs 41011773127 (mathd) and 41011773131 (check) at 9750779, "success" (review sec 6) | MAIN PROGRESS-REPORT.md:320-321 records both as success at 9750779; no CI log file committed (cmd 11) | MATCH (prose record only, not a log)
+
+NOTE after the review: e3914d3 (2026-11-03, "WIP V8: F1's uncommitted strict-domain work, unreviewed") changed mathd/corpus/domain_claims.jsonl (34 lines), mathd/corpus/generate_corpus.py (+286), mathd/fixtures/*, mathd/src/verifier.rs (+168) and mathd/tests/verifier.rs. 69c59ed (V8) changed mathd/tests/corpus.rs (+174 -55 in that commit). The lead review (2026-10-30) pinned 13 rejections and expressible flags; main now pins 16 and 1 control. The commit message says it "stays on this branch until CI and a review say otherwise".
+NOTE ground_truth.jsonl and wrong_answers.jsonl did not change after 9750779 (cmd 6), so the 551 / 746 / kind counts are the same bytes the lead checked.
+
+==================== COMMANDS AND REAL OUTPUT ====================
+
+cmd 1: git -C <local folder>/surya-OS-local-ai worktree add <local folder>/.lanes/nova-b6 -b friend/nova-b6-recheck origin/main
+  Preparing worktree (new branch 'friend/nova-b6-recheck')
+  branch 'friend/nova-b6-recheck' set up to track 'origin/main'.
+  HEAD is now at b3dc077 Merge pull request #21 from surypratapsingh/g5-g6-release
+
+cmd 1b: git fetch origin main
+  fatal: unable to access 'https://github.com/surypratapsingh/surya-OS-local-ai.git/': CONNECT tunnel failed, response 403
+
+cmd 2: record and item counts on origin/main (python3 -I, read from git show origin/main:<path>)
+  ground_truth: wc-l=551 blank=0
+  wrong_answers: wc-l=551 blank=0
+  domain_claims: wc-l=17 blank=0
+  ground_truth records 551 blank 0 ids unique 551 kinds Counter({'integral': 272, 'equation': 129, 'identity': 90, 'factorisation': 60})
+  wrong_answers records 551 blank 0 items 746 ids unique 551
+  wrong error kinds Counter({'omitted chain rule factor': 126, 'wrong root: sign error': 120, 'wrong root: exponent slip': 120, 'wrong factor (quadratic split)': 120, 'sign error after integration by parts': 90, 'misremembered trig identity': 90, 'dropped multiplicative constant': 71, 'an extraneous root (squaring introduced it)': 9})
+  domain records 17 blank 0
+  wrong ids == gt ids True
+  calls: gt 551, wrong-with-call 746
+
+cmd 3: git ls-tree origin/main -- <path>
+  mathd/corpus/corpus.json: (empty)
+  mathd/corpus/ground_truth.jsonl: 9bda8a6c87bf9a78dbe23e613f4eca07744e9525
+  mathd/corpus/wrong_answers.jsonl: 31ea1cafc6c8af5731d56d0f955251deb03e2365
+  mathd/corpus/domain_claims.jsonl: 09fd17eefb338a54e7b986cf212b50b9d40d02b9
+  mathd/corpus/generate_corpus.py: 6098a58dee120b4ec7e5e987eb416fa203daef47
+  mathd/corpus/b6-evidence.log: 78e42e0592f1beac8ab88fcd2ef7ba8dc1d5e540
+  mathd/corpus/replay_calls.py: 691260dcb2e3bd7799ab848f2a7f816227444482
+  mathd/corpus/wasi-runner.mjs: 220c6b9b1a5a0d2e19410f79ff12adc85d35fa6d
+  mathd/target/wasi-runner.mjs: (empty)
+  docs/logs/b6-*: (empty)
+  git ls-tree -r origin/main --name-only | grep -E "corpus\.json$|b6-corpus\.log$" -> none
+  git ls-files mathd/target | wc -l -> 0
+
+cmd 4: git log origin/main --follow --format='%h %ad %s' --date=short -- <file>
+  ground_truth.jsonl: 9750779 2026-10-30 B6.1: make every recorded SymPy call reproduce its result / a41445d 2026-10-27 B6 fix: rebuild the corpus around the syllabus, real error kinds and domain claims / 07aada1 2026-10-23 B6: Add SymPy-verified adversarial math corpus.
+  wrong_answers.jsonl: 9750779 / a41445d / 07aada1 (same dates)
+  domain_claims.jsonl: e3914d3 2026-11-03 WIP V8: F1's uncommitted strict-domain work, unreviewed, to get a CI result / 9750779 / a41445d
+  generate_corpus.py: e3914d3 2026-11-03 / 9750779 / a41445d / 07aada1
+  mathd/tests/corpus.rs: 69c59ed 2026-11-03 B5 V8: corpus test handles FailedDomain; G3 pin 2242 -> 2247 with evidence / a41445d / 07aada1
+  No file shrank: ground_truth and wrong_answers keep 551 records after 9750779; no dedupe or rewrite commit appears.
+
+cmd 5: regenerate offline
+  D=$(mktemp -d ...); cp generate_corpus.py $D/ ; cd $D && python3 -I generate_corpus.py
+  exit=0
+  sympy 1.13.3
+  problems: 551
+  wrong answers total: 746
+  domain claims: 17 (16 rejected with a counterexample point, 1 control verified)
+  control row: domain-015 ln(x^3) = 3*ln(x)
+  cmp ground_truth.jsonl: IDENTICAL
+  cmp wrong_answers.jsonl: IDENTICAL
+  cmp domain_claims.jsonl: IDENTICAL
+  (generate_corpus.py is copied to temp dir and writes next to itself; the temp dir was not in the repo)
+
+cmd 6: git diff --quiet 9750779 origin/main -- mathd/corpus/ground_truth.jsonl mathd/corpus/wrong_answers.jsonl -> yes (unchanged)
+  python3 -I mathd/corpus/replay_calls.py (in the worktree, sympy 1.13.3)
+  replayed 1314 recorded calls; 0 of 1314 differ
+  exit=0
+
+cmd 7: domain rows on origin/main (python3 -I)
+  Counter({'reject': 16, 'verify': 1})
+  domain-014 reject ln(x^2) = 2*ln(x): counterexample kind "one-sided", undefined "rhs"
+  domain-015 verify ln(x^3) = 3*ln(x): sympy_verification.verified true (control)
+  domain-016 reject, domain-017 reject
+  no "expressible" key present
+
+cmd 8: gates in mathd/tests/corpus.rs (git show origin/main:mathd/tests/corpus.rs)
+  line 350 fn sympy_ground_truth_corpus_is_accepted_and_mutants_rejected
+  line 352 assert!(cases.len() >= 500, "B6 requires at least 500 problems, ...")
+  line 421/439/494/525 must_verify(...)
+  line 578/595/616/638 must_reject(...)
+  line 667 per-topic counts; 685-690 expected_kinds counts
+  line 694 assert_eq!(mutant_count, 746)
+  line 720 fn domain_claims_strict_rule_rejects_16_and_verifies_the_control
+  line 838 assert_eq!(rejected, 16, "strict rule must reject 16 domain claims")
+  line 839 assert_eq!(controls, 1, "strict rule must verify exactly 1 control row")
+
+cmd 9: trig_identities-001 row on origin/main
+  {'id': 'trig_identities-001', 'kind': 'identity', 'lhs': 'sin(x)*cos(2*x)', 'rhs': '-sin(x)/2 + sin(3*x)/2'}
+  lhs-rhs numeric at x=0.7: -4.16333634234434e-17
+
+cmd 10: answer content, c5dfd23 vs origin/main (sympy_verification and rationale removed, python3 -I)
+  mathd/corpus/ground_truth.jsonl records c5dfd23 551 main 551 content-differs 0
+  mathd/corpus/wrong_answers.jsonl records c5dfd23 551 main 551 content-differs 0
+
+cmd 11: commit ancestry, CI ids, evidence lines
+  c5dfd23 ancestor-of-origin/main: yes (adds docs/reviews/b6-fix-1030-claude.log, 256 lines)
+  b20b92d ancestor-of-origin/main: yes
+  a41445d, 178bd25, 161be8e, 6eab0c4, 11dec43, 9750779, 69c59ed, e3914d3: all yes
+  b20b92d in docs/: only docs/reviews/v8-precheck-claude.log:8
+  CI ids: 40560749211 in docs/logs/status-audit-2026-11-21.log, docs/logs/w1-truth-2026-11-17.md, docs/reviews/b6-fix-1030-claude.log
+  40560749286 in PROGRESS-REPORT.md, docs/reviews/b6-fix-1030-claude.log
+  41011773127 / 41011773131: PROGRESS-REPORT.md:320-321 "check success 9750779" / "mathd success 9750779"
+  docs/logs/b6-corpus.log: absent
+  b6-evidence.log: 428 lines; lines 291-294 and 390-393 domain-014..017; plant text at 356, 364
+  gh CLI: not used (github.com blocked by the sandbox, CONNECT 403)
+
+cmd 12: verifier.rs on origin/main, is_finite / continue / Err arms
+  207, 214, 221, 246, 253, 321, 328, 335, 336 (continue), 360
+
+==================== WHAT WAS NOT SETTLED ====================
+- Whether the 17 domain rows are right under the strict rule (e3914d3, unreviewed). Not re-derived.
+- Whether mathd tests/corpus.rs passes at current main. No cargo here. The only run on file is a local wasm32 run on Windows in docs/logs/v8-land-ci-42250397597.log, which is not a GitHub CI log.
+- The 551 / 746 truth results: taken from the lead's 2026-10-30 pass; the bytes are unchanged.
+
+VERDICT: UNDETERMINED: a green mathd CI run on the current main commit with its log committed under docs/logs/ (corpus tests and the 16/1 domain pin), plus a lead review of the unreviewed e3914d3 domain and generator changes; the 551 / 746 / kind counts and 1314 calls do hold on main.
