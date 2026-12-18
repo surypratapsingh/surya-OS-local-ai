@@ -1,6 +1,12 @@
 # Progress Log
 Newest entry first. Each entry: Done / In progress / Next / Blockers.
 
+## 2026-12-18 - Lead review of open PRs #23 to #28 (claude, lead, branch main-vn8uvy)
+- Done: `docs/reviews/prs-23-28-claude-2026-12-18.log`. #23, #25, #28 PASS; #24 PASS once a local home path is removed from its log; #26 and #27 are contained in #28. 13 plants, 13 caught. mathd corpus tests 2 of 2 pass on 792c994 (first run on file for current main).
+- Merged on the owner's go-ahead: #23 (a71f588), #25 (0170eb4), #28 (715e980), each pinned to the reviewed head SHA. #26 and #27 closed as contained in #28. CI on 715e980: check, build (ubuntu-latest), build (windows-latest), compare cross-host digests all success.
+- Not done: #24 waits for the home path on line 42 of its log to be removed. e3914d3 strict-domain rows still unreviewed. tools/truth tests are not in CI.
+- Next: fix and merge #24; lead review of e3914d3; add tools/truth tests to scripts/check.sh.
+
 ## 2026-12-10 - int/k6-chain: K6 chain, A2.34 tone tests and c42 uaccess merged for G2 (claude-haiku-k6, branch int/k6-chain)
 - Done: `origin/main` (2d57e66 included) plus `AG-A2/A2.28-noreply` (head 77e2ed9), `AG-A2/A2.34-noreply` (head d26a82e, PR #11 content), `c42/nova-uaccess` (head 0f07479), each merged with --no-ff. Conflicts: docs/team.md (append-only logs, both sides kept; one table row kept from main), decisions.md (both entries kept). No code conflicts.
 - Local: `python tests/test_atomic_install.py` Ran 15 tests OK. `python kernel/scripts/gen_selftest_vectors.py --check` ok, all 19 constants. `cargo build` in kernel/ Finished dev profile.

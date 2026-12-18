@@ -1,0 +1,143 @@
+Lead review of open PRs #23 to #28, 2026-12-18 (claude, lead). Base: origin/main 792c994 (CI green).
+Method: each PR head checked out in a scratch worktree; tests run; faults planted in the code under
+test and the suite re-run; every report re-run at the commit it names; every cited commit and path
+checked against main with full history. Transcript below is the real output of one re-run.
+
+VERDICTS
+#23 friend/nesting-check-tests   PASS. 5 direct tests of nova_trust._check_nesting. 5 of 5 plants caught
+                                 (P1-P5). Expected values come from hand-built inputs and the RFC 8259
+                                 string rule, not from the function. Runs in CI (scripts/check.sh:77).
+#24 friend/nova-b6-recheck       PASS, one fix before merge: line 42 of the log holds a local home path
+                                 (/home/<user>/Documents/...), the kind 8f1032f scrubbed. Its counts
+                                 reproduce (551 / 746 / 17 = 16 reject + 1 verify). Its open item "no mathd
+                                 corpus run on current main" is answered below: 2 of 2 pass on 792c994 and
+                                 plant P6 is caught by the verifier. Its other open item stays open: the
+                                 strict-domain rows from e3914d3 have no lead review.
+#25 friend/nova-todo-sync        PASS. 14 of 14 cited commits are ancestors of main; the 6 paths it calls
+                                 missing are absent. Doc-only.
+#26 friend/nova-truth-ar3-ar8    SUPERSEDED by #28 (its head is an ancestor of #28's). Close, do not merge.
+#27 friend/nova-truth-ar9-ar11   SUPERSEDED by #28 (same). Close, do not merge. Its test_team_times.py
+                                 change is a unittest conversion with the same five assertions, not a
+                                 loosening.
+#28 friend/nova-truth-ar12       PASS with two notes. 12 of 12 tests pass; 7 of 7 plants caught (P7-P13);
+                                 all four reports reproduce exactly at the commit each names.
+                                 Note 1: no workflow or scripts/check.sh runs tools/truth tests, so CI
+                                 green says nothing about them.
+                                 Note 2: docs/autorun-log.md names docs/missing-target.md (the AR.9 plant
+                                 target) as a path, so tools/check-citations.py goes from 16 to 17 missing.
+                                 Reword it as "a missing target file" or accept the extra finding.
+
+RETRACTED DURING THIS REVIEW
+My first pass ran in a shallow clone (500 commits; d0f4764 appeared as a parentless root). In it I
+wrongly concluded that 874364a and 01450cc (cited by #25) and three commits in the AR.11 report were
+not on main, and that the AR.11 report (64 / 155) did not reproduce. After `git fetch --unshallow`
+all five are ancestors of main and the report reproduces exactly. Those findings were mine, not
+the PRs'. No PR was told otherwise.
+
+NOT DONE
+- Nothing was merged or closed; merging is the owner's call.
+- No comment was posted on the PRs.
+- e3914d3 (strict-domain corpus rows) still has no lead review.
+- This log names 6 paths only to record that they are absent (the #25 "said missing" lines and
+  docs/missing-target.md), so tools/check-citations.py reports 22 missing with it, 16 without.
+
+==================== TRANSCRIPT ====================
+$ date -u; git rev-parse --short origin/main; git rev-parse --is-shallow-repository
+Fri Dec 18 12:36:16 UTC 2026
+792c994
+false
+
+$ gh api .../pulls/N --jq ...   (head sha and CI per open PR)
+#23 head 96b9823: check=success
+#24 head 1d90a37: check=success
+#25 head 1ef4531: check=success
+#26 head f81a4ff: build (ubuntu-latest)=success, build (windows-latest)=success, check=success, compare cross-host digests=success
+#27 head e9d1bd6: build (ubuntu-latest)=success, build (windows-latest)=success, check=success, compare cross-host digests=success
+#28 head 1d764c3: build (ubuntu-latest)=success, build (windows-latest)=success, check=success, compare cross-host digests=success
+
+== #23: worktree at origin/friend/nesting-check-tests
+$ python3 -m unittest tests.test_trust
+Ran 29 tests in 4.072s
+
+OK
+PLANT P1 off-by-one (> to >=) -> FAILED (errors=2)
+PLANT P2 backslash escape ignored -> FAILED (errors=1)
+PLANT P3 strings not tracked -> FAILED (errors=2)
+PLANT P4 objects not counted -> FAILED (failures=1)
+PLANT P5 parse_json skips the check -> FAILED (failures=1)
+$ git status --short (after restores)
+(empty = restored)
+
+== #24: mathd corpus on main 792c994, no CI log existed for this (b6-recheck log, VERDICT UNDETERMINED)
+$ cargo --version; cargo test --release --test corpus
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+test domain_claims_strict_rule_rejects_16_and_verifies_the_control ... ok
+test sympy_ground_truth_corpus_is_accepted_and_mutants_rejected ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+PLANT P6: substitution-001 wrong answer replaced by the correct x^2 - 2*x, record kept self-consistent
+test domain_claims_strict_rule_rejects_16_and_verifies_the_control ... ok
+test sympy_ground_truth_corpus_is_accepted_and_mutants_rejected ... FAILED
+
+thread 'sympy_ground_truth_corpus_is_accepted_and_mutants_rejected' (6572) panicked at tests/corpus.rs:342:37:
+substitution-001: accepted SymPy-disproved integral mutant
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+$ git status --short .
+(empty = restored)
+$ recount on main (python3 -I)
+ground_truth 551 {'integral': 272, 'identity': 90, 'equation': 129, 'factorisation': 60}
+wrong_answers records 551 items 746
+domain_claims 17 {'reject': 16, 'verify': 1}
+$ grep -n home/surya on the #24 log
+42:cmd 1: git -C /home/surya/Documents/claude-collab/surya-O
+
+== #25: cited paths and commits against origin/main (full history)
+b3dc077 ancestor-of-main: yes
+874364a ancestor-of-main: yes
+bb3adf9 ancestor-of-main: yes
+43571b1 ancestor-of-main: yes
+01450cc ancestor-of-main: yes
+5bada81 ancestor-of-main: yes
+c5dfd23 ancestor-of-main: yes
+b20b92d ancestor-of-main: yes
+d609a27 ancestor-of-main: yes
+2f048a7 ancestor-of-main: yes
+acd9331 ancestor-of-main: yes
+7e8d815 ancestor-of-main: yes
+a98d626 ancestor-of-main: yes
+bfe4d01 ancestor-of-main: yes
+said missing: mathd/corpus/corpus.json -> absent
+said missing: docs/logs/b6-corpus.log -> absent
+said missing: docs/logs/r5-novacore-hardening.log -> absent
+said missing: docs/reviews/r5-antigravity.log -> absent
+said missing: docs/reviews/r15-antigravity.log -> absent
+said missing: docs/reviews/b7-freebuff.log -> absent
+
+== #26/#27/#28
+friend/nova-truth-ar3-ar8 ancestor of ar12: yes
+friend/nova-truth-ar9-ar11 ancestor of ar12: yes
+$ python3 -m unittest discover -s tools/truth -p 'test_*.py'
+Ran 12 tests in 2.505s
+
+OK
+PLANT P7 verdicts never found -> FAILED (failures=3)
+PLANT P8 first VERDICT kept, not last -> FAILED (failures=1)
+PLANT P9 range size off by one -> FAILED (failures=1)
+PLANT P10 undercount not flagged -> FAILED (failures=3)
+PLANT P11 header window 5 -> 1 -> FAILED (failures=3)
+PLANT P12 plant_lines always exit 0 -> FAILED (failures=3)
+PLANT P13 agent_lines always exit 0 -> FAILED (failures=3)
+$ git status --short
+(empty = restored)
+reports re-run at the commit each names (tools copied from ar12 head):
+  autorun-verdicts-2026-12-15.log @ 631b3c2: IDENTICAL
+  autorun-plant-lines-2026-12-15.log @ f44c580: IDENTICAL
+  autorun-queue-counts-2026-12-15.log @ a01795b: IDENTICAL
+  agent_lines c7e63e3 @ 069edb0: findings: 64 commits_checked: 155   report says: findings: 64 commits_checked: 155
+$ grep -rn tools/truth .github/workflows scripts/check.sh
+(no output = not run in CI)
+$ python3 tools/check-citations.py | tail (ar12 vs main)
+Missing: 17
+  - docs/missing-target.md
+main: Missing: 16
+VERDICT: PASS for #23, #25, #28; PASS for #24 after the home path is removed; #26 and #27 superseded by #28
