@@ -470,7 +470,7 @@ fn parse_offset(s: &str) -> Option<i32> {
         return None;
     }
     let total = sign * (h * 60 + m);
-    if total < -12 * 60 || total > 14 * 60 {
+    if !(-12 * 60..=14 * 60).contains(&total) {
         return None;
     }
     Some(total)
