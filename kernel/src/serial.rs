@@ -17,6 +17,7 @@ const MODEM_CONTROL: u16 = 4;
 const LINE_STATUS: u16 = 5;
 
 const LINE_STATUS_TRANSMIT_EMPTY: u8 = 0x20;
+const LINE_STATUS_DATA_READY: u8 = 0x01;
 
 #[inline]
 fn outb(port: u16, value: u8) {
@@ -52,6 +53,16 @@ pub fn init() {
 /// True when the UART can accept another byte.
 fn can_send() -> bool {
     inb(port(LINE_STATUS)) & LINE_STATUS_TRANSMIT_EMPTY != 0
+}
+
+/// One received byte, if the UART holds one (N8: NOVA AI types into the
+/// shell over COM1). Never blocks.
+pub fn try_recv() -> Option<u8> {
+    if inb(port(LINE_STATUS)) & LINE_STATUS_DATA_READY != 0 {
+        Some(inb(port(DATA)))
+    } else {
+        None
+    }
 }
 
 /// Blocking byte write.

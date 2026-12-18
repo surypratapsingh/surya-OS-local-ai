@@ -1,0 +1,69 @@
+N8 evidence: Nova AI runs NOVA OS apps (branch n8/nova-os-apps), 2026-12-16T05:09:42Z
+
+## kernel
+5147e13440dad79383fb8029ba06f1bccfd28edd95f42b8a8cb230ba794bd370  kernel/target/x86_64-unknown-none/release/nucleus
+
+## tests.test_novaos (boots real build/nova.hdd in QEMU)
+test_actions_exist_only_with_nova_os (tests.test_novaos.BridgeTests.test_actions_exist_only_with_nova_os) ... ok
+test_arguments_are_checked_before_typing (tests.test_novaos.BridgeTests.test_arguments_are_checked_before_typing) ... ok
+test_assistant_runs_nova_os_by_sentence_without_a_model (tests.test_novaos.BridgeTests.test_assistant_runs_nova_os_by_sentence_without_a_model) ... ok
+test_config_keys (tests.test_novaos.BridgeTests.test_config_keys) ... ok
+test_deleting_and_stopping_wait_for_a_yes (tests.test_novaos.BridgeTests.test_deleting_and_stopping_wait_for_a_yes) ... ok
+test_results_in_plain_words (tests.test_novaos.BridgeTests.test_results_in_plain_words) ... ok
+test_hostile_input_never_becomes_a_second_command (tests.test_novaos.LineTests.test_hostile_input_never_becomes_a_second_command) ... ok
+test_lines_built_from_arguments (tests.test_novaos.LineTests.test_lines_built_from_arguments) ... ok
+test_qemu_command_line_is_fixed (tests.test_novaos.LineTests.test_qemu_command_line_is_fixed) ... ok
+test_1_calculator_matches_the_oracle (tests.test_novaos.RealNovaOSTests.test_1_calculator_matches_the_oracle) ... /home/claude/n8/novacore/tests/test_novaos.py:448: ResourceWarning: unclosed file <_io.FileIO name=3 mode='rb' closefd=True>
+  def total() -> int:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/claude/n8/novacore/tests/test_novaos.py:448: ResourceWarning: unclosed file <_io.FileIO name=5 mode='rb' closefd=True>
+  def total() -> int:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/home/claude/n8/novacore/tests/test_novaos.py:448: ResourceWarning: unclosed file <_io.FileIO name=7 mode='rb' closefd=True>
+  def total() -> int:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_2_notes_app (tests.test_novaos.RealNovaOSTests.test_2_notes_app) ... ok
+test_3_settings_and_local_time (tests.test_novaos.RealNovaOSTests.test_3_settings_and_local_time) ... ok
+test_4_timer_runs_while_other_apps_are_used (tests.test_novaos.RealNovaOSTests.test_4_timer_runs_while_other_apps_are_used) ... ok
+test_5_unknown_and_apps (tests.test_novaos.RealNovaOSTests.test_5_unknown_and_apps) ... ok
+test_6_assistant_end_to_end (tests.test_novaos.RealNovaOSTests.test_6_assistant_end_to_end) ... ok
+test_background_line_is_an_event (tests.test_novaos.ReplyTests.test_background_line_is_an_event) ... ok
+test_echo_screen_and_lines (tests.test_novaos.ReplyTests.test_echo_screen_and_lines) ... ok
+test_errors_are_failures (tests.test_novaos.ReplyTests.test_errors_are_failures) ... ok
+test_other_sentences_are_left_alone (tests.test_novaos.SentenceTests.test_other_sentences_are_left_alone) ... ok
+test_sentence_table (tests.test_novaos.SentenceTests.test_sentence_table) ... ok
+test_spoken_sums (tests.test_novaos.SentenceTests.test_spoken_sums) ... ok
+test_a_timer_between_commands_is_reported (tests.test_novaos.SessionTests.test_a_timer_between_commands_is_reported) ... ok
+test_bad_line_is_refused_before_booting (tests.test_novaos.SessionTests.test_bad_line_is_refused_before_booting) ... ok
+test_boots_once_then_types_one_line_per_command (tests.test_novaos.SessionTests.test_boots_once_then_types_one_line_per_command) ... ok
+test_missing_disk_or_qemu (tests.test_novaos.SessionTests.test_missing_disk_or_qemu) ... ok
+test_no_prompt_is_an_error_not_a_hang (tests.test_novaos.SessionTests.test_no_prompt_is_an_error_not_a_hang) ... ok
+
+----------------------------------------------------------------------
+Ran 26 tests in 8.390s
+
+OK
+
+## planted bugs (docs/logs/n8-plants.py)
+baseline: OK
+CAUGHT control keys let through
+CAUGHT calc text not checked
+CAUGHT note delete without yes
+CAUGHT timer event lost
+CAUGHT network not off
+CAUGHT open the notes hijacked
+CAUGHT errors read as success
+CAUGHT actions never available
+8 of 8 caught
+kernel plant: '/' changed to checked_div_euclid -> RealNovaOSTests caught it (-7/2 gave -4, expected -3); reverted and rebuilt.
+
+## full novacore suite
+Ran 504 tests in 33.199s
+
+FAILED (failures=2, skipped=4)
+FAIL: test_the_hand_written_test_set_meets_the_gate (test_intent.GateTests.test_the_hand_written_test_set_meets_the_gate)
+FAIL: test_environment_is_scrubbed (test_llm_privacy.LLMPrivacyTests.test_environment_is_scrubbed)
+(both failures are known and predate N8)
+
+## screens: docs/screens/n8-*.png (QEMU screendump)
