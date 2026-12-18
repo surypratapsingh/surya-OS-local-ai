@@ -1,0 +1,62 @@
+# CI boot log for the v0.1.0-rc1 candidate
+# Source: GitHub Actions run 49102884539 (workflow check), commit 84828ed, job log fetched with gh api actions/jobs/<id>/logs on 2026-12-13.
+# Lines copied unedited: the 15 check headings, stage 8 in full (SeaBIOS and OVMF boots), the final summary.
+
+2026-12-13T11:17:45.5189383Z === check 1/15: boot-chain trust
+2026-12-13T11:17:45.5850980Z === check 2/15: kernel build (SAC-retry wrapper, see docs/sac-build-blocks.md)
+2026-12-13T11:17:56.7617203Z === check 3/15: disk images
+2026-12-13T11:17:58.4553479Z === check 4/15: host tests
+2026-12-13T11:19:05.9592952Z === check 5/15: structural verification (regular image)
+2026-12-13T11:19:05.9646238Z === check 6/15: fuzz the verifier (10000 mutations)
+2026-12-13T11:19:19.0963246Z === check 7/15: external oracles (sgdisk / fsck.fat / mdir)
+2026-12-13T11:19:19.4335615Z === check 8/15: QEMU boot tests (SeaBIOS + OVMF)
+2026-12-13T11:21:40.2397949Z === check 9/15: FAT32 external oracles (fsck.fat / mdir on the corpus)
+2026-12-13T11:21:40.4845843Z === check 10/15: CMOS RTC bracket oracle (guest clock vs host UTC)
+2026-12-13T11:21:50.6374738Z === check 11/15: kernel capability oracle (K4: vocabulary + denial probes)
+2026-12-13T11:22:01.0367228Z === check 12/15: interactive shell oracle (sendkey-driven, prompt-echo waits)
+2026-12-13T11:22:31.6594444Z === check 13/15: ELF64 loader oracle (K4b: fixture determinism + spec oracle + guest gate)
+2026-12-13T11:22:42.3769579Z === check 14/15: C3 atomic-install boot oracle (A/B slots, fault-point sweep, rollback)
+2026-12-13T11:24:40.4503996Z === check 15/15: K5 pendrive oracle (USB mass storage vs mdir & mcopy)
+
+2026-12-13T11:19:19.4335615Z === check 8/15: QEMU boot tests (SeaBIOS + OVMF)
+2026-12-13T11:20:19.4545046Z --- SeaBIOS/hdd: exit=124 serial tail:
+2026-12-13T11:20:19.4576554Z       memmap:    base=0x00000000fffc0000 len=0x40000 reserved
+2026-12-13T11:20:19.4577204Z       memmap:    base=0x000000fd00000000 len=0x300000000 reserved
+2026-12-13T11:20:19.4577715Z     NOVA_BOOT_OK
+2026-12-13T11:20:19.4578091Z     keyboard:    PS/2 poller ready
+2026-12-13T11:20:19.4580384Z     NOVA Nucleus K3 console. Type `help`.
+2026-12-13T11:20:19.4580704Z 
+2026-12-13T11:20:19.4589862Z     nova> PASS (SeaBIOS/hdd)
+2026-12-13T11:21:19.4730795Z --- OVMF/hdd: exit=124 serial tail:
+2026-12-13T11:21:19.4759594Z       memmap:    base=0x00000000fffc0000 len=0x40000 reserved
+2026-12-13T11:21:19.4763692Z       memmap:    base=0x000000fd00000000 len=0x300000000 reserved
+2026-12-13T11:21:19.4764168Z     NOVA_BOOT_OK
+2026-12-13T11:21:19.4764541Z     keyboard:    PS/2 poller ready
+2026-12-13T11:21:19.4764805Z     NOVA Nucleus K3 console. Type `help`.
+2026-12-13T11:21:19.4764983Z 
+2026-12-13T11:21:19.4773094Z     nova> PASS (OVMF/hdd)
+2026-12-13T11:21:29.7516202Z --- SeaBIOS/selftest: exit=33 serial tail:
+2026-12-13T11:21:29.7544420Z       memmap:    base=0x00000000fffc0000 len=0x40000 reserved
+2026-12-13T11:21:29.7544826Z       memmap:    base=0x000000fd00000000 len=0x300000000 reserved
+2026-12-13T11:21:29.7547042Z     NOVA_BOOT_OK
+2026-12-13T11:21:29.7547337Z     keyboard:    PS/2 poller ready
+2026-12-13T11:21:29.7547706Z     NOVA Nucleus K3 console. Type `help`.
+2026-12-13T11:21:29.7547959Z 
+2026-12-13T11:21:29.7548051Z     nova> NOVA_SELFTEST_OK
+2026-12-13T11:21:29.8501551Z verify-tone: target=440.0 Hz, detected=440.0 Hz, target_power=6.77e+15, peak_power=6.77e+15, SNR=45.9 dB, RMS=12537.8, rate=44100 Hz, samples=9283
+2026-12-13T11:21:29.8503428Z PASS: 440.0 Hz tone verified by Goertzel filter
+2026-12-13T11:21:29.8576394Z PASS (SeaBIOS/selftest)
+2026-12-13T11:21:40.1341574Z --- OVMF/selftest: exit=33 serial tail:
+2026-12-13T11:21:40.1369633Z       memmap:    base=0x00000000fffc0000 len=0x40000 reserved
+2026-12-13T11:21:40.1370381Z       memmap:    base=0x000000fd00000000 len=0x300000000 reserved
+2026-12-13T11:21:40.1371272Z     NOVA_BOOT_OK
+2026-12-13T11:21:40.1372363Z     keyboard:    PS/2 poller ready
+2026-12-13T11:21:40.1373000Z     NOVA Nucleus K3 console. Type `help`.
+2026-12-13T11:21:40.1373224Z 
+2026-12-13T11:21:40.1373329Z     nova> NOVA_SELFTEST_OK
+2026-12-13T11:21:40.2312146Z verify-tone: target=440.0 Hz, detected=440.0 Hz, target_power=6.77e+15, peak_power=6.77e+15, SNR=45.9 dB, RMS=12538.1, rate=44100 Hz, samples=9287
+2026-12-13T11:21:40.2314062Z PASS: 440.0 Hz tone verified by Goertzel filter
+2026-12-13T11:21:40.2390710Z PASS (OVMF/selftest)
+2026-12-13T11:21:40.2396922Z 
+
+2026-12-13T11:24:40.5853403Z check: ALL PASSED

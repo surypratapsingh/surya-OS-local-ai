@@ -25,6 +25,7 @@ from .memory import MemoryStore
 from .router import Router, write_schema_file
 from .skills import RecipeRegistry
 from .teaching import TeachingStore, training_lines
+from .study import StudySession
 from .updates import UpdateProposalStore
 from .voice import VoiceLoop
 
@@ -48,6 +49,9 @@ HELP = """Commands:
                              manage or export offline shuttle demand entries
   /recipes                   list predefined recipes and their required resources
   /recipe NAME [JSON_SLOTS]  run an offline recipe (camera, voice, model refused)
+  /study FILE                load a question pack (JSON or JSONL) and list it
+  /answer ID ANSWER          check an answer with mathd-cli; no verdict is guessed
+  /score                     show how this study session is going
   /quit
 
 Any other text: with a [router] configured, the router may propose one
@@ -129,6 +133,68 @@ def _teach(argument: str, assistant: Assistant) -> str:
     return assistant.teach(words, name, arguments)
 
 
+class StudyDesk:
+    """Holds the one study session the owner has open in this CLI run (RAM only)."""
+
+    def __init__(self, demands: DemandStore | None = None, mathd_cli: Path | str | None = None) -> None:
+        self.demands = demands
+        self.mathd_cli = mathd_cli
+        self.session: StudySession | None = None
+
+    def open(self, path_text: str) -> str:
+        if not path_text:
+            raise ValueError("usage: /study FILE")
+        if self.demands is None:
+            raise ValueError("demand store is not available")
+        try:
+            session = StudySession(Path(path_text), mathd_cli=self.mathd_cli, demand_store=self.demands)
+        except FileNotFoundError as error:
+            raise ValueError(str(error)) from error
+        if not session.questions:
+            raise ValueError(f"no questions in {path_text}")
+        self.session = session
+        lines = [f"Loaded {len(session.questions)} questions. Answer with /answer ID ANSWER."]
+        lines += [f"  {q.id}: {q.prompt}" for q in session.questions]
+        if session.mathd_cli_path is None:
+            lines.append("mathd-cli was not found, so answers will be logged as demands, not marked.")
+        return "\n".join(lines)
+
+    def answer(self, argument: str) -> str:
+        if self.session is None:
+            raise ValueError("no study pack loaded; use /study FILE first")
+        question_id, separator, answer = argument.partition(" ")
+        if not question_id or not separator or not answer.strip():
+            raise ValueError("usage: /answer ID ANSWER")
+        try:
+            result = self.session.submit_answer(question_id, answer.strip())
+        except KeyError as error:
+            raise ValueError(f"unknown question id: {question_id}") from error
+        if result.verdict == "Verified" and result.evidence:
+            return (
+                f"{question_id}: Verified (points_tested {result.evidence['points_tested']}, "
+                f"max_relative_error {result.evidence['max_relative_error']})"
+            )
+        if result.verdict == "DemandLogged":
+            return f"{question_id}: not marked; mathd-cli is missing. Logged demand {result.demand_entry_id}."
+        if result.verdict == "Failed":
+            return f"{question_id}: Failed; mathd-cli found points where the answer is wrong."
+        return f"{question_id}: Unverifiable; mathd-cli could not check this claim, so no verdict is given."
+
+    def score(self) -> str:
+        if self.session is None:
+            raise ValueError("no study pack loaded; use /study FILE first")
+        s = self.session.get_summary()
+        answered = {r.question_id for r in self.session.results}
+        latest = {r.question_id: r.verdict for r in self.session.results}
+        correct = sum(1 for v in latest.values() if v == "Verified")
+        return (
+            f"{correct} of {s['total_questions']} questions verified correct "
+            f"({len(answered)} answered, {s['total_evaluated']} attempts: "
+            f"{s['verified']} verified, {s['failed']} failed, {s['unverifiable']} unverifiable, "
+            f"{s['demand_logged']} logged as demands)."
+        )
+
+
 def _handle_command(
     raw: str,
     companion: Companion,
@@ -137,6 +203,7 @@ def _handle_command(
     demands: DemandStore | None = None,
     recipes: RecipeRegistry | None = None,
     assistant: Assistant | None = None,
+    study: StudyDesk | None = None,
 ) -> str:
     command, _, argument = raw[1:].partition(" ")
     command = command.casefold()
@@ -283,6 +350,14 @@ def _handle_command(
         for step_text in result.steps_executed:
             output_lines.append(f"  {step_text}")
         return "\n".join(output_lines)
+    if command in {"study", "answer", "score"}:
+        if study is None:
+            raise ValueError("study is not available")
+        if command == "study":
+            return study.open(argument)
+        if command == "answer":
+            return study.answer(argument)
+        return study.score()
     raise ValueError(f"unknown command: /{command}; use /help")
 
 
@@ -292,6 +367,7 @@ def _run_line(
     proposals: UpdateProposalStore,
     demands: DemandStore | None = None,
     recipes: RecipeRegistry | None = None,
+    study: StudyDesk | None = None,
 ) -> str:
     if line.startswith("/"):
         # A slash command is the owner's own instruction: it cancels a waiting
@@ -301,7 +377,7 @@ def _run_line(
             assistant.pending = None
             note = "Cancelled the waiting action; nothing was done.\n"
         return note + _handle_command(line, assistant.companion, assistant.broker, proposals,
-                                      demands=demands, recipes=recipes, assistant=assistant)
+                                      demands=demands, recipes=recipes, assistant=assistant, study=study)
     return assistant.handle(line)
 
 
@@ -360,6 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as error:
         print(f"novacore: configuration error: {error}", file=sys.stderr)
         return 2
+    study = StudyDesk(demands)
 
     if arguments.voice:
         if config.voice is None:
@@ -368,7 +445,7 @@ def main(argv: list[str] | None = None) -> int:
 
         def handle(command: str) -> str:
             try:
-                return _run_line(command, assistant, proposals, demands, recipes)
+                return _run_line(command, assistant, proposals, demands, recipes, study)
             except ValueError as error:
                 return f"novacore: {error}"
 
@@ -384,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if arguments.message is not None:
         try:
-            print(_run_line(arguments.message, assistant, proposals, demands, recipes))
+            print(_run_line(arguments.message, assistant, proposals, demands, recipes, study))
         except (ValueError, OSError) as error:
             print(f"novacore: {error}", file=sys.stderr)
             return 2
@@ -406,6 +483,6 @@ def main(argv: list[str] | None = None) -> int:
         if not line:
             continue
         try:
-            print(_run_line(line, assistant, proposals, demands, recipes))
+            print(_run_line(line, assistant, proposals, demands, recipes, study))
         except (ValueError, OSError) as error:
             print(f"novacore: {error}")

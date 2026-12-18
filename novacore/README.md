@@ -82,6 +82,22 @@ An app running a model on this computer keeps NOVA offline. A cloud AI app
 would send NOVA instructions from outside and receive every result. Read
 `docs/threat-model.md` T31 first.
 
+## Study
+
+Build `mathd-cli` once (`cd mathd && cargo build --release --bin mathd-cli`),
+then in the prompt:
+
+```text
+/study novacore/packs/calculus-starter.jsonl
+/answer d1 x^2
+/answer e1 2, 3
+/score
+```
+
+Each answer is checked by `mathd-cli` (integrals, identities, equations and
+factorisations). If `mathd-cli` is missing, the answer is logged as a demand
+and no verdict is guessed. Answers stay in RAM for the session.
+
 ## Test
 
 ```powershell
