@@ -1,0 +1,56 @@
+Lead review of e3914d3 (strict-domain rows in mathd/corpus/domain_claims.jsonl), 2026-12-18 (claude, lead).
+Asked for by docs/reviews/b6-recheck-haiku-2026-12-15.log ("WHAT WAS NOT SETTLED"). Base: main e184615.
+
+Rule under test (V8 strict rule, mathd/src/verifier.rs:206 and :318-:373): a claim is Verified only if at every
+sampled point both sides are undefined, or both are defined and equal. One side defined and the other not -> FailedDomain.
+
+ORACLE: mathd/corpus/domain_oracle.py, written for this review. Python math with real-number semantics
+(sqrt of a negative, ln of x <= 0, division by zero are undefined) on 85 points in [-10, 10] plus +-0.001
+and +-7.3. It shares no code with the Rust verifier and does not use SymPy, so it is independent of both
+the code under test and the generator (generate_corpus.py uses SymPy).
+
+RESULT: 17 of 17 rows agree (16 reject, 1 verify: domain-015 ln(x^3) = 3*ln(x)); every recorded
+counterexample (x = -3.0) shows the recorded kind and undefined side.
+$ python3 -I mathd/corpus/domain_oracle.py mathd/corpus/domain_claims.jsonl
+domain-001 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-002 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-003 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-004 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-005 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-006 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-007 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-008 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-009 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-010 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-011 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-012 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-013 expect=reject oracle=reject AGREE first_witness=(-10.0, 'values-differ', None) recorded_counterexample=ok
+domain-014 expect=reject oracle=reject AGREE first_witness=(-10.0, 'one-sided', 'rhs') recorded_counterexample=ok
+domain-015 expect=verify oracle=verify AGREE first_witness=None recorded_counterexample=-
+domain-016 expect=reject oracle=reject AGREE first_witness=(-10.0, 'one-sided', 'rhs') recorded_counterexample=ok
+domain-017 expect=reject oracle=reject AGREE first_witness=(-10.0, 'one-sided', 'rhs') recorded_counterexample=ok
+rows disagreeing or with a bad counterexample: 0
+exit 0
+
+PLANTS
+D1 domain-014 (ln(x^2) = 2*ln(x)) relabelled "verify" in the data:
+   oracle: "domain-014 expect=verify oracle=reject DISAGREE", exit 1.
+   cargo test --release --test corpus: domain_claims_strict_rule_rejects_16_and_verifies_the_control FAILED
+   (tests/corpus.rs:822 "domain-014: the control row must record SymPy agreement"). CAUGHT.
+D2 verifier.rs: all four FailedDomain returns in the sampling loop disabled (lines 321, 328, 360, 367;
+   the pre-V8 behaviour that Verified ln(x^2) = 2*ln(x)):
+   cargo test --release: domain_claims_strict_rule_rejects_16_and_verifies_the_control FAILED
+   (tests/corpus.rs:811). CAUGHT.
+D2a only lines 321 and 328 disabled (one side Ok but not finite): cargo test --release, all suites
+   "test result: ok". SURVIVED. Explained, not a gap: src/evaluator.rs:7-9 says domain errors are Err,
+   never NaN or +-inf, and :189-196 turns any NaN or infinity into Err. So eval_at never returns
+   Ok(non-finite), and those two branches cannot be reached. They are defensive code. A test cannot
+   reach them without breaking the evaluator first.
+Files restored after each plant (git status --short mathd: empty).
+
+Unchanged since the B6.1 review: ground_truth.jsonl and wrong_answers.jsonl (see the b6 recheck log).
+mathd corpus tests on main: 2 of 2 pass (docs/reviews/prs-23-28-claude-2026-12-18.log).
+
+VERDICT: PASS for the e3914d3 domain rows and the V8 strict rule as tested by tests/corpus.rs.
+Not covered: the oracle's grid is finite. A claim that differs only between grid points would pass it.
+None of the 17 rows is like that: each fails on all of x < 0, or holds everywhere.
