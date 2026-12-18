@@ -1,0 +1,43 @@
+Lead review of PR #29 (n8/nova-os-apps at 710a017, 72 commits, 119 files), 2026-12-18 (claude, lead).
+
+VERDICT: FAIL. Cannot merge: the intent gate fails, in CI and locally. Everything else checked looks good.
+
+1. CI on 710a017: check=failure and test=failure. Both fail on the same test:
+   test_intent.GateTests.test_the_hand_written_test_set_meets_the_gate
+   AssertionError: 0 != 2 : {"lines": 153, "action_lines": 98, "chat_lines": 55, "right_actions": 82,
+   "missed_actions": 8, "wrong_actions": 8, "false_actions": 2}
+   The audio "FAIL: detected peak frequency ..." lines in the check log come from negative tests that pass.
+2. Local reproduction (Python 3.13.18, novacore/tests, PYTHONPATH=../src):
+   $ python3 -m unittest test_intent.GateTests
+   FALSE ACTION: 'I remember my first day at school' -> memory.save
+   FALSE ACTION: 'search algorithms are interesting' -> files.find
+   (plus 8 WRONG ACTION and 8 missed lines; same numbers as CI) -> FAILED (failures=1)
+   The branch says this itself: commit 5a74bf3 "N4f: command model v5 FAILS its gate on test5
+   (scored once)", and docs/logs/n4f-evidence.log (on n8/nova-os-apps) "RESULT: FAILS". This is honest reporting, not a hidden failure.
+3. Invariant checks on the code (read, not exhaustive):
+   - Network: no socket, http, urllib.request, requests or ssl import in the 57 changed .py/.rs/.toml
+     files. urllib.parse.quote only builds a local spotify: URI. web.open opens owner-listed https://
+     sites (config.SITE_URL) in the owner's browser. That is an owner-initiated launch, not a call NOVA
+     makes; listed here for the owner to note.
+   - Audio: voice.py reads only text lines from a listener program. No audio, WAV or temp file is written.
+   - Capabilities: apps.close and temp.clean are Risk.HIGH and require confirmation; temp.clean
+     re-checks each file (regular, owned, old enough, inside the temp root) before it unlinks it.
+     The two false actions in (2) are memory.save (requires confirmation) and files.find (observe only),
+     so the failure is limited in harm. The gate still applies.
+   - Dependencies: intent/Cargo.toml has no [dependencies].
+4. Not done: no planted faults in the N1 to N8b code, no full read of 87k lines (59k are generated
+   training data), no Windows-only paths run (pccontrol.read_windows_info is marked UNVERIFIED in its code).
+
+NEXT: docs/work-order-n4g.md. The lead committed intent/data/test6.jsonl (153 hand-written lines,
+not in any existing data) so that v6 can be scored once on unseen lines. The gate stays as it is.
+
+Checker output for test6:
+$ python3 -I tools/check_intent_test_set.py intent/data/test6.jsonl <n8 worktree>/intent/data
+rows 153 actions 98 chat 55
+[('apps.open', 10), ('chat', 55), ('docs.create', 12), ('files.find', 10), ('files.open', 11), ('media.control', 8), ('memory.save', 8), ('music.play', 12), ('system.lock', 4), ('time.now', 5), ('timer.set', 10), ('volume.control', 8)]
+lines compared against: 47959
+bad arg keys: []
+apps not in config: []
+duplicates inside: []
+overlap with existing data: {}
+exit 0
