@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
 from pathlib import Path
 
 
@@ -64,65 +65,58 @@ def setup_temp_repo():
     return tmpdir, team_md
 
 
-def test_team_times():
-    """Run the test."""
-    original_dir = Path.cwd()
-    tmpdir, team_md = setup_temp_repo()
+class TeamTimesTest(unittest.TestCase):
 
-    try:
-        # Import the tool
-        tool_path = original_dir / "tools" / "truth" / "team_times.py"
-        # We need to run the tool from the temp dir, but it looks for docs/team.md
-        # So we need to modify the tool's TEAM_MD path or run it with the right cwd
-        # The tool uses Path("docs/team.md") which is relative to cwd
-        # Since we're in the temp dir, it will find the right file
+    def test_team_times(self):
+        """Run the test."""
+        original_dir = Path.cwd()
+        tmpdir, team_md = setup_temp_repo()
 
-        # Run the tool as a subprocess from the temp dir
-        result = subprocess.run(
-            [sys.executable, str(tool_path)],
-            capture_output=True,
-            text=True,
-            cwd=tmpdir,
-        )
+        try:
+            # Import the tool
+            tool_path = original_dir / "tools" / "truth" / "team_times.py"
+            # We need to run the tool from the temp dir, but it looks for docs/team.md
+            # So we need to modify the tool's TEAM_MD path or run it with the right cwd
+            # The tool uses Path("docs/team.md") which is relative to cwd
+            # Since we're in the temp dir, it will find the right file
 
-        print("STDOUT:")
-        print(result.stdout)
-        print("STDERR:")
-        print(result.stderr)
-        print(f"Exit code: {result.returncode}")
+            # Run the tool as a subprocess from the temp dir
+            result = subprocess.run(
+                [sys.executable, str(tool_path)],
+                capture_output=True,
+                text=True,
+                cwd=tmpdir,
+            )
 
-        # Parse output
-        lines = result.stdout.strip().split("\n")
-        findings = [l for l in lines if "stated" in l and "vs commit" in l]
-        not_checkable = [l for l in lines if "not checkable" in l]
-        count_line = [l for l in lines if l.startswith("findings:")]
+            print("STDOUT:")
+            print(result.stdout)
+            print("STDERR:")
+            print(result.stderr)
+            print(f"Exit code: {result.returncode}")
 
-        print(f"\nFindings lines: {findings}")
-        print(f"Not checkable lines: {not_checkable}")
-        print(f"Count line: {count_line}")
+            # Parse output
+            lines = result.stdout.strip().split("\n")
+            findings = [l for l in lines if "stated" in l and "vs commit" in l]
+            not_checkable = [l for l in lines if "not checkable" in l]
+            count_line = [l for l in lines if l.startswith("findings:")]
 
-        # Should find exactly one finding (the second message)
-        assert len(findings) == 1, f"Expected 1 finding, got {len(findings)}"
-        assert "12:00 UTC" in findings[0], "Finding should be for the 12:00 message"
-        assert "14:00 UTC" in findings[0], "Commit time should be 14:00"
+            print(f"\nFindings lines: {findings}")
+            print(f"Not checkable lines: {not_checkable}")
+            print(f"Count line: {count_line}")
 
-        # Count line should show 1 finding
-        assert count_line, "Missing count line"
-        assert "findings: 1" in count_line[0], f"Count line mismatch: {count_line[0]}"
+            # Should find exactly one finding (the second message)
+            self.assertEqual(len(findings), 1, f"Expected 1 finding, got {len(findings)}")
+            self.assertIn("12:00 UTC", findings[0], "Finding should be for the 12:00 message")
+            self.assertIn("14:00 UTC", findings[0], "Commit time should be 14:00")
 
-        print("\n✅ Test passed!")
-        return True
+            # Count line should show 1 finding
+            self.assertTrue(count_line, "Missing count line")
+            self.assertIn("findings: 1", count_line[0], f"Count line mismatch: {count_line[0]}")
 
-    finally:
-        os.chdir(original_dir)
-        shutil.rmtree(tmpdir, ignore_errors=True)
+        finally:
+            os.chdir(original_dir)
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    try:
-        test_team_times()
-    except Exception as e:
-        print(f"❌ Test failed: {e}")
-        import traceback
-        traceback.print_exc()
-        sys.exit(1)
+    unittest.main()
