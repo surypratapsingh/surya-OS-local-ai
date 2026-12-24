@@ -192,10 +192,11 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
 - ⏳ **K5 — Devices + native AI.** xHCI USB stack, UVC webcam class driver, Intel HDA audio
   out; port llama.cpp + whisper.cpp + Piper (C/C++ on the Nucleus libc shim + VFS).
 - ⏳ **K6 — NovaCore on Nucleus.** The AI brain runs on the owner's own kernel. NOVA is whole.
-  **First slices (K6-8, part of K6-9):** unmodified static Linux programs run in ring 3:
-  `mathd-cli` and 11 of `mathd`'s 12 test binaries (96 tests), output and exit codes equal to the
-  same files on Linux (`docs/logs/k6-8-linux-programs.log`, `docs/logs/k6-9-mathd-tests.log`).
-  `ledger` is left: it writes files and starts python. K6's own gate, the full suite, is open.
+  **First slices (K6-8, K6-9):** unmodified static Linux programs run in ring 3: `mathd-cli` and
+  all 12 of `mathd`'s test binaries, 101 of 102 tests, output and exit codes equal to the same files
+  on Linux (`docs/logs/k6-8-linux-programs.log`, `docs/logs/k6-9-all-mathd-binaries.log`). The one
+  left starts python, and Nucleus has no exec. Threads, llama.cpp and NovaCore are not started.
+  K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)
 

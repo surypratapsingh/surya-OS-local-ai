@@ -200,7 +200,7 @@ pub struct Process {
     /// Lowest program break (`linux` processes only).
     pub heap_base: u64,
     /// Files a `linux` process has open; index 0 is descriptor 3.
-    pub linux_files: [Option<crate::linux::File>; crate::linux::MAX_FILES],
+    pub linux_files: [Option<crate::linuxfs::File>; crate::linuxfs::MAX_FILES],
 }
 
 impl Process {
@@ -229,7 +229,7 @@ impl Process {
             clear_child_tid: 0,
             linux: false,
             heap_base: USER_HEAP_BASE,
-            linux_files: [None; crate::linux::MAX_FILES],
+            linux_files: [None; crate::linuxfs::MAX_FILES],
         }
     }
 
@@ -394,6 +394,9 @@ pub unsafe fn cleanup_process(pid: usize) {
     }
     proc.ustack_frame = 0;
     proc.fds = [None; MAX_FDS];
+    if proc.linux {
+        crate::linuxfs::clear(pid);
+    }
     *proc = Process::new(pid);
 }
 

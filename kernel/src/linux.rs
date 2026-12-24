@@ -8,13 +8,12 @@
 //! by `linux_dispatch` below. A native process that executes `syscall` gets
 //! -ENOSYS.
 //!
-//! Scope: one thread, read-only files, no signals. The calls below are the ones
+//! Scope: one thread, no signals, files as in linuxfs.rs. The calls below are the ones
 //! `strace` shows a static musl `mathd-cli --claim` and mathd's test
-//! binaries making (`ledger` excepted, it writes); every other number is logged and answered -ENOSYS.
+//! binaries making; every other number is logged and answered -ENOSYS.
 //! `clone` answers -EAGAIN, Linux's answer at the thread limit; the limit here
 //! is one. (Rust's test harness then runs each test on its main thread.)
-//! The files are boot modules named by the module FILES.TXT, and opening one
-//! needs the `fs:read` capability. Signals are never delivered: a fault kills
+//! There is no exec, so no program can start another. Signals are never delivered: a fault kills
 //! the process (`proc::handle_user_fault`), so the three signal calls only
 //! answer what a program without handlers would see.
 //!
@@ -28,11 +27,12 @@
 //! accessible again fails with -ENOMEM.
 
 use crate::cap::CapSet;
+use crate::linuxfs as fs;
 use crate::proc::{self, LinuxAuxv, ProcessState};
 use crate::{elf, paging, pmm};
 use core::ptr::addr_of_mut;
 
-const PAGE: u64 = 4096;
+pub const PAGE: u64 = 4096;
 /// Program images must lie in [IMAGE_MIN, IMAGE_MAX).
 const IMAGE_MIN: u64 = 0x1_0000;
 const IMAGE_MAX: u64 = 0x1000_0000;
@@ -49,20 +49,31 @@ const STACK_PAGES: u64 = 256;
 /// Largest single mapping request.
 const MAX_RANGE: u64 = 0x4000_0000;
 
-const EPERM: i64 = -1;
-const ENOENT: i64 = -2;
-const EACCES: i64 = -13;
-const EMFILE: i64 = -24;
-const EROFS: i64 = -30;
-const ENAMETOOLONG: i64 = -36;
-const EBADF: i64 = -9;
-const EAGAIN: i64 = -11;
-const ENOMEM: i64 = -12;
-const EFAULT: i64 = -14;
-const ENODEV: i64 = -19;
-const EINVAL: i64 = -22;
-const ENOTTY: i64 = -25;
-const ENOSYS: i64 = -38;
+const AT_FDCWD: u64 = -100i64 as u64;
+const AT_REMOVEDIR: u64 = 0x200;
+
+pub const EPERM: i64 = -1;
+pub const ENOENT: i64 = -2;
+pub const EACCES: i64 = -13;
+pub const EMFILE: i64 = -24;
+pub const EROFS: i64 = -30;
+pub const ENAMETOOLONG: i64 = -36;
+pub const EBADF: i64 = -9;
+pub const EAGAIN: i64 = -11;
+pub const ENOMEM: i64 = -12;
+pub const EFAULT: i64 = -14;
+pub const ENODEV: i64 = -19;
+pub const EINVAL: i64 = -22;
+pub const ENOTTY: i64 = -25;
+pub const EBUSY: i64 = -16;
+pub const EEXIST: i64 = -17;
+pub const ENOTDIR: i64 = -20;
+pub const EISDIR: i64 = -21;
+pub const EFBIG: i64 = -27;
+pub const ENOSPC: i64 = -28;
+pub const ESPIPE: i64 = -29;
+pub const ENOTEMPTY: i64 = -39;
+pub const ENOSYS: i64 = -38;
 
 const PF_X: u32 = 1;
 const PF_W: u32 = 2;
@@ -192,21 +203,27 @@ extern "C" fn linux_dispatch(
         return ENOSYS;
     }
     match num {
+        1 if a1 > 2 => fs::write(a1, a2, a3),
         1 => proc::sys_write(a1, a2, a3),
-        0 => sys_read(a1, a2, a3),
-        2 => sys_open(a1, a2),
-        3 => sys_close(a1),
-        4 => sys_stat(a1, a2),
-        5 => sys_fstat(a1, a2),
+        0 => fs::read(a1, a2, a3),
+        2 => fs::openat(AT_FDCWD, a1, a2),
+        3 => fs::close(a1),
+        4 | 6 => fs::stat(a1, a2),
+        5 => fs::fstat(a1, a2),
         7 => sys_poll(a1, a2, a3),
-        8 => sys_lseek(a1, a2, a3),
+        8 => fs::lseek(a1, a2, a3),
         9 => sys_mmap(a1, a2, a3, a4, a5),
         10 => sys_mprotect(a1, a2, a3),
         11 => sys_munmap(a1, a2),
         12 => sys_brk(a1),
         13 => zero_out(a3, 32), // rt_sigaction: old action = default
         14 => zero_out(a3, 8),  // rt_sigprocmask: old mask = empty
-        72 => sys_fcntl(a1, a2),
+        72 => fs::fcntl(a1, a2),
+        74 | 75 => 0, // fsync, fdatasync: files are RAM, as on tmpfs
+        82 => fs::rename(a1, a2),
+        83 => fs::mkdir(a1),
+        84 => fs::unlinkat(AT_FDCWD, a1, AT_REMOVEDIR),
+        87 => fs::unlinkat(AT_FDCWD, a1, 0),
         131 => sys_sigaltstack(a2), // old stack = none
         16 if a1 <= 2 => ENOTTY,    // ioctl: the console is not a terminal
         16 => EBADF,
@@ -216,8 +233,11 @@ extern "C" fn linux_dispatch(
         56 => EAGAIN,               // clone
         60 | 231 => proc::exit_current(a1 & 0xFF), // Linux keeps the low 8 bits
         158 => sys_arch_prctl(a1, a2),
+        217 => fs::getdents64(a1, a2, a3),
         218 => proc::sys_set_tid_address(a1),
         228 => proc::sys_clock_gettime(a1, a2),
+        257 => fs::openat(a1, a2, a3),
+        263 => fs::unlinkat(a1, a2, a3),
         318 => sys_getrandom(a1, a2, a3),
         _ => {
             sprintln!(
@@ -240,198 +260,6 @@ fn zero_out(ptr: u64, len: usize) -> i64 {
         return EFAULT;
     }
     0
-}
-
-// ---------------------------------------------------------------------------
-// Files: boot modules, read-only
-// ---------------------------------------------------------------------------
-
-pub const MAX_FILES: usize = 8;
-const PATH_MAX: usize = 512;
-
-/// An open file: a boot module's bytes and the read position.
-#[derive(Clone, Copy)]
-pub struct File {
-    data: &'static [u8],
-    pos: usize,
-}
-
-fn module_bytes(needle: &str) -> Option<&'static [u8]> {
-    let m = crate::limine::first_module_matching(needle)?;
-    Some(unsafe { core::slice::from_raw_parts(m.address as *const u8, m.size as usize) })
-}
-
-/// The bytes at `path`. FILES.TXT gives the working directory on its first
-/// line, then one `absolute path<TAB>module name` per line. Paths are compared
-/// as written: no links, no "." or "..".
-fn lookup(path: &[u8]) -> Result<&'static [u8], i64> {
-    let table = module_bytes("/FILES.TXT").ok_or(ENOENT)?;
-    let mut lines = table.split(|&b| b == b'\n');
-    let cwd = lines.next().unwrap_or(&[]);
-    for line in lines {
-        let mut parts = line.split(|&b| b == b'\t');
-        let (full, name) = match (parts.next(), parts.next()) {
-            (Some(f), Some(n)) => (f, n),
-            _ => continue,
-        };
-        let same = if path.first() == Some(&b'/') {
-            full == path
-        } else {
-            full.strip_prefix(cwd).and_then(|r| r.strip_prefix(b"/")) == Some(path)
-        };
-        if same {
-            let name = core::str::from_utf8(name).map_err(|_| ENOENT)?;
-            return module_bytes(name).ok_or(ENOENT);
-        }
-    }
-    Err(ENOENT)
-}
-
-/// Capability check, then copy the path in and look it up.
-fn file_at(path_ptr: u64) -> Result<&'static [u8], i64> {
-    if !proc::current_process()
-        .caps
-        .grants(crate::cap::Resource::FsRead)
-    {
-        return Err(EACCES);
-    }
-    let mut path = [0u8; PATH_MAX];
-    for i in 0..PATH_MAX {
-        let at = path_ptr.checked_add(i as u64).ok_or(EFAULT)?;
-        if proc::copy_from_user(at, &mut path[i..i + 1]).is_err() {
-            return Err(EFAULT);
-        }
-        if path[i] == 0 {
-            return lookup(&path[..i]);
-        }
-    }
-    Err(ENAMETOOLONG)
-}
-
-fn file(fd: u64) -> Result<&'static mut File, i64> {
-    let i = (fd as usize).checked_sub(3).ok_or(EBADF)?;
-    let slot = proc::current_process_mut().linux_files.get_mut(i);
-    slot.and_then(|s| s.as_mut()).ok_or(EBADF)
-}
-
-fn sys_open(path: u64, flags: u64) -> i64 {
-    const O_ACCMODE: u64 = 3;
-    const O_CREAT: u64 = 0x40;
-    const O_TRUNC: u64 = 0x200;
-    let data = match file_at(path) {
-        Ok(d) => d,
-        Err(ENOENT) if flags & O_CREAT != 0 => return EROFS,
-        Err(e) => return e,
-    };
-    if flags & (O_ACCMODE | O_TRUNC) != 0 {
-        return EROFS;
-    }
-    let files = &mut proc::current_process_mut().linux_files;
-    match files.iter().position(|f| f.is_none()) {
-        Some(i) => {
-            files[i] = Some(File { data, pos: 0 });
-            i as i64 + 3
-        }
-        None => EMFILE,
-    }
-}
-
-fn sys_close(fd: u64) -> i64 {
-    if fd <= 2 {
-        return ENOSYS; // the console descriptors cannot be closed
-    }
-    match file(fd) {
-        Ok(_) => {
-            proc::current_process_mut().linux_files[fd as usize - 3] = None;
-            0
-        }
-        Err(e) => e,
-    }
-}
-
-fn sys_read(fd: u64, buf: u64, count: u64) -> i64 {
-    if fd == 0 {
-        return 0; // no input: end of file
-    }
-    let f = match file(fd) {
-        Ok(f) => f,
-        Err(e) => return e,
-    };
-    let rest = f.data.get(f.pos..).unwrap_or(&[]);
-    let n = rest.len().min(count.min(usize::MAX as u64) as usize);
-    if n > 0 && proc::copy_to_user(buf, &rest[..n]).is_err() {
-        return EFAULT;
-    }
-    f.pos += n;
-    n as i64
-}
-
-fn sys_lseek(fd: u64, offset: u64, whence: u64) -> i64 {
-    let f = match file(fd) {
-        Ok(f) => f,
-        Err(e) => return e,
-    };
-    let base = match whence {
-        0 => 0,
-        1 => f.pos as i64,
-        2 => f.data.len() as i64,
-        _ => return EINVAL,
-    };
-    match base.checked_add(offset as i64) {
-        Some(p) if p >= 0 => {
-            f.pos = p as usize;
-            p
-        }
-        _ => EINVAL,
-    }
-}
-
-/// F_GETFD, F_SETFD, F_GETFL. There is no exec, so close-on-exec has no effect.
-fn sys_fcntl(fd: u64, cmd: u64) -> i64 {
-    if fd > 2 {
-        if let Err(e) = file(fd) {
-            return e;
-        }
-    }
-    match cmd {
-        1..=3 => 0,
-        _ => EINVAL,
-    }
-}
-
-/// struct stat for x86-64 (144 bytes): st_nlink at 16, st_mode at 24,
-/// st_size at 48, st_blksize at 56, st_blocks at 64.
-fn put_stat(out: u64, mode: u32, size: u64) -> i64 {
-    let mut st = [0u8; 144];
-    st[16] = 1;
-    st[24..28].copy_from_slice(&mode.to_le_bytes());
-    st[48..56].copy_from_slice(&size.to_le_bytes());
-    st[56..64].copy_from_slice(&PAGE.to_le_bytes());
-    st[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes());
-    if proc::copy_to_user(out, &st).is_err() {
-        return EFAULT;
-    }
-    0
-}
-
-const S_IFREG_RO: u32 = 0o100444;
-const S_IFCHR: u32 = 0o020620;
-
-fn sys_stat(path: u64, out: u64) -> i64 {
-    match file_at(path) {
-        Ok(data) => put_stat(out, S_IFREG_RO, data.len() as u64),
-        Err(e) => e,
-    }
-}
-
-fn sys_fstat(fd: u64, out: u64) -> i64 {
-    if fd <= 2 {
-        return put_stat(out, S_IFCHR, 0);
-    }
-    match file(fd) {
-        Ok(f) => put_stat(out, S_IFREG_RO, f.data.len() as u64),
-        Err(e) => e,
-    }
 }
 
 /// stack_t { ss_sp, ss_flags = SS_DISABLE (2), ss_size }.

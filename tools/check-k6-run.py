@@ -6,7 +6,8 @@ and MATHD.ELF once per line of
 CLAIMS.TXT in ring 3, and prints their output between K6_RUN_BEGIN and
 K6_RUN_END (kernel/src/linuxselftest.rs). This runs the same files with the
 same arguments on this machine and compares every byte of output and every
-exit code. Linux is the oracle; nothing here knows what the output should be.
+exit code. (`--skip python`: one ledger test starts python3, and Nucleus has
+no exec.) Linux is the oracle; nothing here knows what the output should be.
 
 It also checks the verdicts against SymPy (expected.txt): a claim SymPy calls
 false must not come out Verified.
@@ -22,6 +23,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 
 BEGIN = re.compile(r"K6_RUN_BEGIN (\S+)$")
 END = re.compile(r"K6_RUN_END (\S+) (.*)$")
@@ -106,10 +108,12 @@ def main() -> int:
         linux = {str(i): result for i, result in enumerate(results, start=1)}
     cwd = (k6 / "FILES.TXT").read_text(encoding="utf-8").splitlines()[0]
     for binary in sorted(k6.glob("*.TST")):
-        linux[binary.name] = linux_run(binary, [binary.name, "--test-threads=1"], cwd)
+        linux[binary.name] = linux_run(binary, [binary.name, "--test-threads=1", "--skip", "python"], cwd)
         if not TESTS_OK.search(linux[binary.name][0]):
             print(f"FAIL: {binary.name} does not pass on Linux either: {linux[binary.name]!r}")
             return 1
+    with tempfile.TemporaryDirectory() as scratch:
+        linux["fsprobe"] = linux_run(k6 / "FSPROBE.ELF", ["fs-probe"], scratch)
     linux["hello"] = linux_run(k6 / "HELLO.ELF", ["hello-musl", "one", "two words"])
     problems: list[str] = []
     for log in logs:

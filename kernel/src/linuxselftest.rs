@@ -83,12 +83,19 @@ fn run_code_with(caps: CapSet, code: &[u8]) -> ProcessExitReason {
     }
 }
 
-/// Run `code`, then exit with the low 8 bits of what it left in rax.
-fn rax_after(code: &[u8]) -> ProcessExitReason {
+/// `code` followed by EXIT_RAX.
+struct WithExit([u8; 128]);
+
+fn with_exit(code: &[u8]) -> WithExit {
     let mut b = [0u8; 128];
     b[..code.len()].copy_from_slice(code);
     b[code.len()..code.len() + 9].copy_from_slice(&EXIT_RAX);
-    run_code(&b[..code.len() + 9])
+    WithExit(b)
+}
+
+/// Run `code`, then exit with the low 8 bits of what it left in rax.
+fn rax_after(code: &[u8]) -> ProcessExitReason {
+    run_code(&with_exit(code).0)
 }
 
 /// The exit reason for a call that returned `-errno`.
@@ -201,6 +208,18 @@ fn run_hostile() -> (u64, u64) {
         "open without the fs:read capability is -EACCES",
     );
 
+    // Same call for writing: esi = O_WRONLY | O_CREAT
+    let caps = CapSet::from_manifest(&[("fs:read", true)]).unwrap_or(CapSet::new());
+    let mut code = [0u8; 23];
+    code[..14].copy_from_slice(&[0xB8, 2, 0, 0, 0, 0xBF, 0, 0, 0x40, 0, 0xBE, 0x41, 0, 0]);
+    code[14..17].copy_from_slice(&[0, 0x0F, 0x05]);
+    code[17..].copy_from_slice(&[0x90; 6]);
+    let r = run_code_with(caps, &with_exit(&code).0);
+    check(
+        r == errno(13),
+        "creating a file without fs:write is -EACCES",
+    );
+
     // stat("corpus/domain_claims.jsonl"), exit with the low byte of st_size;
     // Limine's size for that module is the reference:
     // mov eax, 4; mov edi, path; lea rsi, [rsp-256]; syscall; mov eax, [rsp-208]
@@ -221,6 +240,29 @@ fn run_hostile() -> (u64, u64) {
             "stat reports the file's size",
         );
     }
+
+    // fd = open("/a", O_WRONLY | O_CREAT); write(fd, "/a", 2); exit(rax)
+    let rw =
+        CapSet::from_manifest(&[("fs:read", true), ("fs:write", true)]).unwrap_or(CapSet::new());
+    let make = [
+        0xB8, 2, 0, 0, 0, 0xBF, 0xA5, 0, 0x40, 0, 0xBE, 0x41, 0, 0, 0, 0x0F, 0x05, 0x89, 0xC7,
+        0xBE, 0xA5, 0, 0x40, 0, 0xBA, 2, 0, 0, 0, 0xB8, 1, 0, 0, 0, 0x0F, 0x05,
+    ];
+    let mut code = with_exit(&make).0;
+    code[45..47].copy_from_slice(b"/a");
+    let r = run_code_with(rw, &code);
+    // The next process: stat("/a", rsp - 256)
+    let look = [
+        0xB8, 4, 0, 0, 0, 0xBF, 0x95, 0, 0x40, 0, 0x48, 0x8D, 0xB4, 0x24, 0, 0xFF, 0xFF, 0xFF,
+        0x0F, 0x05,
+    ];
+    let mut code = with_exit(&look).0;
+    code[29..31].copy_from_slice(b"/a");
+    let s = run_code_with(rw, &code);
+    check(
+        r == ProcessExitReason::Exited(2) && s == errno(2),
+        "a file left behind is gone with its process",
+    );
 
     // Fill 992 KiB of stack with ones, then exit:
     // std; lea rdi, [rsp-8]; mov ecx, 0x1F000; mov rax, -1; rep stosq
@@ -309,6 +351,11 @@ fn run_programs() {
         hello,
         &["hello-musl", "one", "two words"],
     );
+    if let Some(fsprobe) = module("FSPROBE.ELF") {
+        let caps = CapSet::from_manifest(&[("fs:read", true), ("fs:write", true)])
+            .unwrap_or(CapSet::new());
+        run_one("fsprobe", caps, fsprobe, &["fs-probe"]);
+    }
     // mathd's own test binaries, unmodified: every module named *.TST.
     let mut tests = 0u64;
     for i in 0..limine::module_count() {
@@ -323,8 +370,14 @@ fn run_programs() {
         }
         tests += 1;
         let image = unsafe { core::slice::from_raw_parts(m.address as *const u8, m.size as usize) };
-        let caps = CapSet::from_manifest(&[("fs:read", true)]).unwrap_or(CapSet::new());
-        run_one(name, caps, image, &[name, "--test-threads=1"]);
+        let caps = CapSet::from_manifest(&[("fs:read", true), ("fs:write", true)])
+            .unwrap_or(CapSet::new());
+        run_one(
+            name,
+            caps,
+            image,
+            &[name, "--test-threads=1", "--skip", "python"],
+        );
     }
     let mut n = 0u64;
     for line in claims.split(|&b| b == b'\n') {

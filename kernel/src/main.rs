@@ -36,6 +36,7 @@ mod idt;
 mod keyboard;
 mod limine;
 mod linux;
+mod linuxfs;
 mod linuxselftest;
 mod memselftest;
 mod paging;

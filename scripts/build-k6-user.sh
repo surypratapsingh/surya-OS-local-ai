@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # K6-8: build the static musl programs the selftest image runs in ring 3, into
-# build/k6/: HELLO.ELF (kernel/user/hello-musl), MATHD.ELF (mathd-cli, sources
+# build/k6/: HELLO.ELF (kernel/user/hello-musl),
+# FSPROBE.ELF (kernel/user/fs-probe), MATHD.ELF (mathd-cli, sources
 # unchanged), mathd's test binaries (*.TST) and the files
 # they read, CLAIMS.TXT and expected.txt (tools/gen-k6-claims.py).
 # The gate takes every 8th claim so a boot stays short; K6_CLAIMS_STEP=1 takes
@@ -26,10 +27,13 @@ cd "$ROOT"
 cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
   --manifest-path kernel/user/hello-musl/Cargo.toml
 cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
+  --manifest-path kernel/user/fs-probe/Cargo.toml
+cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
   --manifest-path mathd/Cargo.toml --bin mathd-cli
 cp "$ROOT/build/k6-target/$TARGET/release/hello-musl" "$OUT/HELLO.ELF"
+cp "$ROOT/build/k6-target/$TARGET/release/fs-probe" "$OUT/FSPROBE.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/mathd-cli" "$OUT/MATHD.ELF"
-# mathd's test binaries, all but `ledger`, which writes files and starts python.
+# All of mathd's test binaries.
 cargo test --quiet --no-run --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
   --manifest-path mathd/Cargo.toml --message-format=json > "$OUT/build.json"
 "$PY" - "$OUT" "$ROOT/mathd" <<'PYEOF'
@@ -39,7 +43,7 @@ names = {
     ("test", "canonical"): "CANON", ("test", "card_store"): "CARDS", ("test", "corpus"): "CORPUS",
     ("test", "differentiator"): "DIFFER", ("test", "evaluator"): "EVALUAT", ("test", "mutant_kills"): "MUTANTS",
     ("test", "roundtrip"): "ROUNDTR", ("test", "verifier"): "VERIFIE", ("lib", "mathd"): "LIBUNIT",
-    ("bin", "mathd"): "MAINBIN", ("bin", "mathd-cli"): "CLIUNIT", ("test", "ledger"): None,
+    ("bin", "mathd"): "MAINBIN", ("bin", "mathd-cli"): "CLIUNIT", ("test", "ledger"): "LEDGER",
 }
 built = {}
 for line in (out / "build.json").read_text(encoding="utf-8").splitlines():
@@ -49,14 +53,14 @@ for line in (out / "build.json").read_text(encoding="utf-8").splitlines():
 if built.keys() != names.keys():
     sys.exit(f"build-k6-user: cargo built {sorted(built)}, this script knows {sorted(names)}")
 for target, name in names.items():
-    if name:
-        shutil.copyfile(built[target], out / f"{name}.TST")
-        (out / f"{name}.TST").chmod(0o755)
-# The files they read, and where they expect them (kernel/src/linux.rs lookup).
+    shutil.copyfile(built[target], out / f"{name}.TST")
+    (out / f"{name}.TST").chmod(0o755)
+# The files they read, and where they expect them (kernel/src/linuxfs.rs).
 files = {
     "corpus/ground_truth.jsonl": "GTRUTH.TXT", "corpus/wrong_answers.jsonl": "WRONG.TXT",
     "corpus/domain_claims.jsonl": "DOMAIN.TXT", "fixtures/diff.json": "DIFFFIX.TXT",
     "fixtures/eval.json": "EVALFIX.TXT", "fixtures/verifier.json": "VERIFIX.TXT",
+    "fixtures/b7_session.json": "SESSION.TXT",
 }
 for path, name in files.items():
     shutil.copyfile(mathd / path, out / name)
