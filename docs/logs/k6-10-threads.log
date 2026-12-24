@@ -1,0 +1,154 @@
+K6-10: threads for Linux programs on Nucleus (2026-12-24)
+New: kernel/src/linuxthread.rs (clone for threads, futex, thread exit, sleeping, timer preemption between
+threads), kernel/user/thread-probe (prints what each step gave; Linux's output for the same file is the
+reference). PROT_NONE pages now keep their contents, because musl reserves thread stacks that way.
+mathd's 12 test binaries run twice: --test-threads=1, compared line by line, and --test-threads=4, compared
+as sorted lines (libtest prints in finishing order, which changes from run to run on Linux too).
+
+NOT DONE: at most 16 threads per program, one CPU, no signals, no fork or exec, no priority inheritance.
+NOT RUN HERE: OVMF (stage 8b in CI runs both firmwares) and real hardware. The timer tick is about 1 ms in
+QEMU only; on real hardware its length is unmeasured.
+Corrected by the oracle: the first draft ended a program with its first thread's exit code. The same bytes
+on Linux 6.18 gave 9, the last thread's code, so the kernel now does that.
+
+RESULT:
+$ bash scripts/build-k6-user.sh; NOVA_TEST=1 bash scripts/build-disk.sh; bash kernel/scripts/test-boot.sh
+--- SeaBIOS/selftest: exit=33 serial tail:
+PASS: 440.0 Hz tone verified by Goertzel filter
+PASS (SeaBIOS/selftest)
+$ python3 tools/check-k6-run.py build/k6 build/serial-SeaBIOS-selftest.log
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 101 tests, one test thread
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 101 tests, four test threads
+serial-SeaBIOS-selftest.log: 190 of 190 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+
+SERIAL LOG, hostile programs:
+linux gate:  static Linux programs in ring 3 (K6-8)
+proc: PID 6 (tiny) exited with code 218
+  ok    k6-8: int 0x80 from a Linux program is -ENOSYS
+linux: PID 6 (tiny) syscall 57 -> -ENOSYS
+proc: PID 6 (tiny) exited with code 218
+  ok    k6-8: a call that is not provided is -ENOSYS
+proc: PID 6 (native) exited with code 18446744073709551578
+  ok    k6-8: syscall from a native process is -ENOSYS
+proc: PID 6 (tiny) exited with code 9
+  ok    k6-8: syscall with a null user stack uses the kernel stack
+proc: PID 6 (tiny) exited with code 234
+  ok    k6-8: munmap of the whole address space is refused
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: a non-canonical FS base is refused, not loaded
+proc: PID 6 (tiny) exited with code 242
+  ok    k6-8: getrandom into kernel memory is -EFAULT
+proc: PID 6 (tiny) killed by fault: vector=14 code=0x7 rip=0x400078 cr2=0x400000 cs=0x3b
+  ok    k6-8: a write to the program's read-only text kills it
+proc: PID 6 (tiny) exited with code 0
+proc: PID 6 (tiny) exited with code 31
+  ok    k6-8: a rounding mode set by one program does not reach the next
+proc: PID 6 (tiny) exited with code 243
+  ok    k6-8: open without the fs:read capability is -EACCES
+proc: PID 6 (tiny) exited with code 243
+  ok    k6-8: creating a file without fs:write is -EACCES
+proc: PID 6 (tiny) exited with code 166
+  ok    k6-8: stat reports the file's size
+proc: PID 6 (tiny) exited with code 2
+proc: PID 6 (tiny) exited with code 254
+  ok    k6-8: a file left behind is gone with its process
+proc: PID 6 (tiny) exited with code 255
+proc: PID 6 (tiny) exited with code 0
+  ok    k6-8: memory past the file bytes is zero, not the last program's data
+proc: PID 6 (tiny) exited with code 245
+  ok    k6-8: fork by clone is -EAGAIN
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: a thread with a non-canonical FS base is refused
+proc: PID 6 (tiny) exited with code 15
+  ok    k6-8: threads stop at the limit and the first one still runs
+linux: every thread waits for ever; ending the program
+proc: PID 6 (tiny) exited with code 137
+  ok    k6-8: a program whose every thread waits for ever is ended
+proc: PID 6 (tiny) exited with code 9
+  ok    k6-8: the last thread to exit ends the program with its code
+proc: PID 6 (tiny) killed by fault: vector=6 code=0x0 rip=0x400092 cr2=0x400000 cs=0x3b
+  ok    k6-8: a fault in one thread ends the whole program
+  ok    k6-8: an image for the kernel half is refused
+  ok    k6-8: a segment that wraps the address space is refused
+  ok    k6-8: an entry point in a segment without PF_X is refused
+  ok    k6-8: a position-independent image is refused
+  ok    k6-8: a truncated image is refused
+  ok    k6-8: arguments that do not fit are refused
+  ok    k6-8: every frame came back after the refusals and kills
+linux gate:  27 checks passed, 0 failed
+
+SERIAL LOG, thread-probe (Linux printed the same lines):
+K6_RUN_BEGIN threads
+join: Some(42)
+panic is an error: true
+named: Ok(Some("worker"))
+mutex: 55972000
+spinning thread ran: true
+floating point: [413830201c5bd8eb, 41391d7dce3c5da6, 413a025aba9fdca5, 413adf92a518553c] same in threads: true
+thread locals: [1, 2, 3, 4, 5, 6] main: 5
+channel: 200 sum 34900
+barrier leaders: 20 once: 1
+rwlock: [200, 200, 200, 200]
+condvar timed out: true in time: true
+condvar woken: true
+sleep: true
+sleeps overlap: true
+200 in turn: 19900
+pthread_cond: errors 0
+futex wrong value: -11
+futex wake nobody: 0
+futex misaligned: -22
+futex bad address: -14
+futex kernel address: -14
+futex empty mask: -22
+futex time out: -110
+futex bad time: -22
+futex past deadline: -110
+sleep bad time: -22
+requeue, stale value: -11
+requeue, wake 1 move 2: 3
+left on the first: 1
+moved to the second: 2
+waits returned: [0, 0, 0, 0]
+wake by mask: 1
+the other one: 1
+waits returned: [0, 0]
+PROT_NONE: 0 write from it: -14 back: 0 value 0x1234
+mprotect after munmap: 0 -12
+proc: PID 6 (thread-probe) exited with code 3
+K6_RUN_END threads exit=3
+linux gate:  the timer switched threads 178 times
+K6_RUN_DONE tests=12 claims=163 frames_free_before=114482 frames_free_after=114482
+
+PLANTED FAULTS (one change each, full build and boot; "control" changes nothing):
+control SURVIVED hd test binaries pass on Nucleus, 101 tests, four test threads
+no-fxrstor CAUGHT ["thread 'differentiator::tests::test_arithmetic_rules' (1020) panicked at src/differentiator.rs:227:9:", "thread 'evaluator::tests::overflow_is_an_error_not_infinity' (1034) panicked at src/evaluator.rs:354:35:"]
+no-fs-switch CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run CANON.TST differs', 'FAIL: serial-SeaBIOS-selftest.log: run CANON.TST@4 differs']
+no-preempt NO-VERDICT 
+mask-ignored CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run threads differs', 'FAIL: K6-8: 1 problems']
+requeue-stays CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run threads differs', 'FAIL: K6-8: 1 problems']
+requeue-count CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run threads differs', 'FAIL: K6-8: 1 problems']
+no-clear-tid CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run threads differs', 'FAIL: K6-8: 1 problems']
+no-timeout CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run threads differs', 'FAIL: K6-8: 1 problems']
+tls-unchecked CAUGHT ['  FAIL  k6-8: a thread with a non-canonical FS base is refused']
+stack-leak CAUGHT ['  FAIL  k6-8: every frame came back after the refusals and kills']
+first-exit-ends CAUGHT ['  FAIL  k6-8: the last thread to exit ends the program with its code']
+value-unchecked CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run threads differs', 'FAIL: K6-8: 1 problems']
+deadlock-hang NO-VERDICT timed = expire();
+one-more-thread SURVIVED hd test binaries pass on Nucleus, 101 tests, four test threads
+hide-noop CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run threads differs', 'FAIL: K6-8: 1 problems']
+no-rsp0 CAUGHT ['NOVA_FAULT: vector 14 at rip=0x20022']
+child-rax CAUGHT ['  FAIL  k6-8: the last thread to exit ends the program with its code']
+abs-as-rel SURVIVED hd test binaries pass on Nucleus, 101 tests, four test threads
+sleep-short CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run threads differs', 'FAIL: K6-8: 1 problems']
+one-more-thread (a new thread may take the ended first thread's slot) survives because it changes no
+behaviour: that slot's kernel stack stays valid until the process ends. The restriction was removed.
+abs-as-rel (an absolute futex deadline read as a length of time) survived because the probe had no upper
+bound on the wait. The bound was added and the plant repeated. The two without a verdict were repeated
+with the boot's exit code shown: both hang (exit=124) at the check made for them.
+   hang: exit=124, last line:   ok    k6-8: the last thread to exit ends the program with its code
+no-preempt NO-VERDICT
+abs-as-rel CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run threads differs', 'FAIL: K6-8: 1 problems']
+   hang: exit=124, last line:   ok    k6-8: threads stop at the limit and the first one still runs
+deadlock-hang NO-VERDICT timed = expire();

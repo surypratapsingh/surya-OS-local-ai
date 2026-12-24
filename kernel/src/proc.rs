@@ -349,7 +349,13 @@ fn alloc_process_kstack(pid: usize) -> Result<u64, &'static str> {
     if pid == PID_KERNEL || pid >= MAX_PROCS {
         return Err("invalid pid for kernel stack");
     }
-    let slot_base = paging::private_base() + KSTACK_BASE_OFFSET + (pid as u64) * KSTACK_SLOT_STRIDE;
+    alloc_kstack_slot(pid)
+}
+
+/// The same for a slot number: PIDs first, then the threads of linuxthread.rs.
+pub fn alloc_kstack_slot(slot: usize) -> Result<u64, &'static str> {
+    let slot_base =
+        paging::private_base() + KSTACK_BASE_OFFSET + (slot as u64) * KSTACK_SLOT_STRIDE;
     let stack_base = slot_base + 4096; // slot_base..stack_base stays unmapped as a guard page
     for i in 0..KSTACK_PAGES {
         let frame = match pmm::alloc_frame() {
@@ -368,7 +374,7 @@ fn alloc_process_kstack(pid: usize) -> Result<u64, &'static str> {
 }
 
 /// Unmap and free all frames backing a process kernel stack.
-fn free_process_kstack(kstack_top: u64) {
+pub fn free_process_kstack(kstack_top: u64) {
     if kstack_top == 0 {
         return;
     }
@@ -924,6 +930,7 @@ pub fn run_user_process(pid: usize) -> ProcessExitReason {
         let proc = &mut PROCESS_TABLE[pid];
         if proc.linux {
             crate::linux::reset_fpu();
+            crate::linuxthread::begin(pid, proc.kstack_top);
         }
 
         // Enter user mode (returns when return_to_kernel is invoked)
@@ -931,6 +938,9 @@ pub fn run_user_process(pid: usize) -> ProcessExitReason {
 
         // Switch back to kernel context (restores kernel PML4 and resets FS base to 0)
         switch_to(PID_KERNEL);
+        if PROCESS_TABLE[pid].linux {
+            crate::linuxthread::end();
+        }
 
         PROCESS_TABLE[pid].exit_reason
     }

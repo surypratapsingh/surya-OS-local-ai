@@ -38,6 +38,7 @@ mod limine;
 mod linux;
 mod linuxfs;
 mod linuxselftest;
+mod linuxthread;
 mod memselftest;
 mod paging;
 mod panic;

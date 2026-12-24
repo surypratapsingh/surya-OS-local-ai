@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """K6-8 verdict: programs on Nucleus against the same files on Linux.
 
-The selftest image runs HELLO.ELF once, each mathd test binary (*.TST) once,
-and MATHD.ELF once per line of
+The selftest image runs HELLO.ELF, FSPROBE.ELF and THREADS.ELF once, each mathd
+test binary (*.TST) twice (one test thread, then four), and MATHD.ELF once per line of
 CLAIMS.TXT in ring 3, and prints their output between K6_RUN_BEGIN and
 K6_RUN_END (kernel/src/linuxselftest.rs). This runs the same files with the
 same arguments on this machine and compares every byte of output and every
@@ -33,6 +33,16 @@ KERNEL = re.compile(r"proc: PID \d+ \(\S+\) exited with code \d+$")
 
 # The only text two correct runs may disagree on: libtest's elapsed time.
 ELAPSED = re.compile(r"finished in \d+\.\d\ds")
+# With four test threads libtest prints its lines in the order tests finish,
+# which differs from run to run on Linux too: those runs (label NAME.TST@4) are
+# compared as sorted lines. Every other run is compared as it is.
+ANY_ORDER = "@4"
+
+
+def settle(label: str, output: str) -> str:
+    return "".join(sorted(output.splitlines(keepends=True))) if label.endswith(ANY_ORDER) else output
+
+
 TESTS_OK = re.compile(r"^test result: ok\. (\d+) passed; 0 failed", re.M)
 
 
@@ -46,7 +56,8 @@ def guest_runs(log: str) -> dict[str, tuple[str, str]]:
         elif end and end.group(1) == label:
             if label in runs:
                 raise ValueError(f"run {label} appears twice")
-            runs[label] = (ELAPSED.sub("finished in T", "".join(f"{text}\n" for text in lines)), end.group(2))
+            output = ELAPSED.sub("finished in T", "".join(f"{text}\n" for text in lines))
+            runs[label] = (settle(label, output), end.group(2))
             label = None
         elif label is not None and not KERNEL.match(line):
             lines.append(line)
@@ -75,10 +86,11 @@ def compare(name: str, log: str, linux: dict[str, tuple[str, str]], expected: li
     for i, (got, true) in enumerate(zip(verified, expected), start=1):
         if got and not true:
             problems.append(f"{name}: claim {i} came out Verified, SymPy calls it false")
-    passed = [TESTS_OK.search(guest.get(label, ("", ""))[0]) for label in linux if label.endswith(".TST")]
-    if passed:
-        print(f"{name}: {sum(m is not None for m in passed)} of {len(passed)} mathd test binaries pass on Nucleus, "
-              f"{sum(int(m.group(1)) for m in passed if m)} tests")
+    for end, how in ((".TST", "one test thread"), (ANY_ORDER, "four test threads")):
+        passed = [TESTS_OK.search(guest.get(label, ("", ""))[0]) for label in linux if label.endswith(end)]
+        if passed:
+            print(f"{name}: {sum(m is not None for m in passed)} of {len(passed)} mathd test binaries pass on Nucleus, "
+                  f"{sum(int(m.group(1)) for m in passed if m)} tests, {how}")
     same = sum(guest.get(label) == want for label, want in linux.items())
     print(f"{name}: {same} of {len(linux)} runs identical to Linux; "
           f"{sum(v and e for v, e in zip(verified, expected))} of {sum(expected)} true claims Verified, "
@@ -109,11 +121,14 @@ def main() -> int:
     cwd = (k6 / "FILES.TXT").read_text(encoding="utf-8").splitlines()[0]
     for binary in sorted(k6.glob("*.TST")):
         linux[binary.name] = linux_run(binary, [binary.name, "--test-threads=1", "--skip", "python"], cwd)
+        output, code = linux_run(binary, [binary.name, "--test-threads=4", "--skip", "python"], cwd)
+        linux[binary.name + ANY_ORDER] = (settle(ANY_ORDER, output), code)
         if not TESTS_OK.search(linux[binary.name][0]):
             print(f"FAIL: {binary.name} does not pass on Linux either: {linux[binary.name]!r}")
             return 1
     with tempfile.TemporaryDirectory() as scratch:
         linux["fsprobe"] = linux_run(k6 / "FSPROBE.ELF", ["fs-probe"], scratch)
+    linux["threads"] = linux_run(k6 / "THREADS.ELF", ["thread-probe"])
     linux["hello"] = linux_run(k6 / "HELLO.ELF", ["hello-musl", "one", "two words"])
     problems: list[str] = []
     for log in logs:

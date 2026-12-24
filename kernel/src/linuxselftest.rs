@@ -11,7 +11,7 @@
 
 use crate::cap::CapSet;
 use crate::proc::{self, ProcessExitReason};
-use crate::{limine, linux, pmm};
+use crate::{limine, linux, linuxthread, pmm};
 
 fn module(name: &str) -> Option<&'static [u8]> {
     let m = limine::first_module_matching(name)?;
@@ -280,6 +280,65 @@ fn run_hostile() -> (u64, u64) {
         "memory past the file bytes is zero, not the last program's data",
     );
 
+    // Threads (linuxthread.rs). THREAD below is CLONE_VM | FS | FILES |
+    // SIGHAND | THREAD | SYSVSEM. The exit codes of "last" and the kill of
+    // "fault" are what Linux 6.18 gives for the same bytes.
+    // clone(SIGCHLD): a new process
+    let r = rax_after(&[0xb8, 0x38, 0, 0, 0, 0xbf, 0x11, 0, 0, 0, 0x31, 0xf6, 0xf, 5]);
+    check(r == errno(11), "fork by clone is -EAGAIN");
+
+    // clone(THREAD | SETTLS, stack, 0, 0, tls = 1 << 63)
+    let r = rax_after(&[
+        0xb8, 0x38, 0, 0, 0, 0xbf, 0, 0xf, 0xd, 0, 0xbe, 0, 0, 0x50, 0, 0x49, 0xb8, 0, 0, 0, 0, 0,
+        0, 0, 0x80, 0xf, 5,
+    ]);
+    check(
+        r == errno(1),
+        "a thread with a non-canonical FS base is refused",
+    );
+
+    // Start threads that spin until clone fails; exit_group(how many)
+    let r = run_code(&[
+        0x31, 0xdb, 0xb8, 0x38, 0, 0, 0, 0xbf, 0, 0xf, 5, 0, 0x48, 0x8d, 0xb4, 0x24, 0, 0xff, 0xff,
+        0xff, 0xf, 5, 0x85, 0xc0, 0x74, 6, 0x78, 6, 0xff, 0xc3, 0xeb, 0xe2, 0xeb, 0xfe, 0x89, 0xdf,
+        0xb8, 0xe7, 0, 0, 0, 0xf, 5,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(linuxthread::MAX_THREADS as u64 - 1),
+        "threads stop at the limit and the first one still runs",
+    );
+
+    // futex(0x400000, WAIT | PRIVATE, its value, no time limit)
+    let r = run_code(&[
+        0xb8, 0xca, 0, 0, 0, 0xbf, 0, 0, 0x40, 0, 0xbe, 0x80, 0, 0, 0, 0xba, 0x7f, 0x45, 0x4c,
+        0x46, 0x45, 0x31, 0xd2, 0xf, 5,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(137),
+        "a program whose every thread waits for ever is ended",
+    );
+
+    // The first thread does exit(5), the second later exit(9)
+    let r = run_code(&[
+        0xb8, 0x38, 0, 0, 0, 0xbf, 0, 0xf, 5, 0, 0x48, 0x8d, 0xb4, 0x24, 0, 0xff, 0xff, 0xff, 0xf,
+        5, 0x85, 0xc0, 0x74, 0xc, 0xbf, 5, 0, 0, 0, 0xb8, 0x3c, 0, 0, 0, 0xf, 5, 0xb9, 0, 0, 0, 1,
+        0xe2, 0xfe, 0xbf, 9, 0, 0, 0, 0xb8, 0x3c, 0, 0, 0, 0xf, 5,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(9),
+        "the last thread to exit ends the program with its code",
+    );
+
+    // The second thread runs ud2 while the first spins
+    let r = run_code(&[
+        0xb8, 0x38, 0, 0, 0, 0xbf, 0, 0xf, 5, 0, 0x48, 0x8d, 0xb4, 0x24, 0, 0xff, 0xff, 0xff, 0xf,
+        5, 0x85, 0xc0, 0x74, 2, 0xeb, 0xfe, 0xf, 0xb,
+    ]);
+    check(
+        matches!(r, ProcessExitReason::Fault { vector: 6, .. }),
+        "a fault in one thread ends the whole program",
+    );
+
     let ok = Tiny::new(&EXIT_RAX).0;
     let refused = |edit: &dyn Fn(&mut [u8; 256])| {
         let mut b = ok;
@@ -356,6 +415,13 @@ fn run_programs() {
             .unwrap_or(CapSet::new());
         run_one("fsprobe", caps, fsprobe, &["fs-probe"]);
     }
+    if let Some(threads) = module("THREADS.ELF") {
+        run_one("threads", CapSet::new(), threads, &["thread-probe"]);
+        sprintln!(
+            "linux gate:  the timer switched threads {} times",
+            linuxthread::preempted()
+        );
+    }
     // mathd's own test binaries, unmodified: every module named *.TST.
     let mut tests = 0u64;
     for i in 0..limine::module_count() {
@@ -377,6 +443,14 @@ fn run_programs() {
             caps,
             image,
             &[name, "--test-threads=1", "--skip", "python"],
+        );
+        let mut label = Label::new();
+        let _ = core::fmt::Write::write_fmt(&mut label, format_args!("{}@4", name));
+        run_one(
+            label.as_str(),
+            caps,
+            image,
+            &[name, "--test-threads=4", "--skip", "python"],
         );
     }
     let mut n = 0u64;

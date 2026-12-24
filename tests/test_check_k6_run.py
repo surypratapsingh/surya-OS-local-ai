@@ -50,6 +50,14 @@ class CompareTests(unittest.TestCase):
                 self.assertEqual(LOG.count(old), 1)
                 self.assertNotEqual(self.problems(LOG.replace(old, new)), [])
 
+    def test_only_four_thread_runs_may_change_line_order(self):
+        for label, problems in (("A.TST@4", 0), ("A.TST", 1)):
+            with self.subTest(label):
+                log = LOG.replace("K6_RUN_DONE", f"K6_RUN_BEGIN {label}\r\nb\r\na\r\nK6_RUN_END {label} exit=0\r\nK6_RUN_DONE")
+                same = self.problems(log, LINUX | {label: ("a\nb\n", "exit=0")})
+                self.assertEqual(len(same), problems)
+                self.assertEqual(len(self.problems(log, LINUX | {label: ("a\nc\n", "exit=0")})), 1)
+
     def test_a_false_claim_verified_on_both_sides_is_still_a_problem(self):
         self.assertNotEqual(self.problems(LOG, expected=[False, False]), [])
 

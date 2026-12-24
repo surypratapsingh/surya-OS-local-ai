@@ -8,12 +8,10 @@
 //! by `linux_dispatch` below. A native process that executes `syscall` gets
 //! -ENOSYS.
 //!
-//! Scope: one thread, no signals, files as in linuxfs.rs. The calls below are the ones
-//! `strace` shows a static musl `mathd-cli --claim` and mathd's test
-//! binaries making; every other number is logged and answered -ENOSYS.
-//! `clone` answers -EAGAIN, Linux's answer at the thread limit; the limit here
-//! is one. (Rust's test harness then runs each test on its main thread.)
-//! There is no exec, so no program can start another. Signals are never delivered: a fault kills
+//! Scope: threads as in linuxthread.rs, files as in linuxfs.rs, no signals.
+//! The calls below are the ones `strace` shows the programs of the K6 gate
+//! making; every other number is logged and answered -ENOSYS.
+//! There is no fork or exec, so no program can start another. Signals are never delivered: a fault kills
 //! the process (`proc::handle_user_fault`), so the three signal calls only
 //! answer what a program without handlers would see.
 //!
@@ -23,11 +21,12 @@
 //!
 //! Known limits, on purpose: the kernel does not set NX on user pages (it does
 //! not for native processes either), so PROT_EXEC requests are refused rather
-//! than pretending to control them; and PROT_NONE frees the page, so making it
-//! accessible again fails with -ENOMEM.
+//! than pretending to control them; and a PROT_NONE page is backed by a frame
+//! from the start, so a large reservation costs that much memory.
 
 use crate::cap::CapSet;
 use crate::linuxfs as fs;
+use crate::linuxthread as threads;
 use crate::proc::{self, LinuxAuxv, ProcessState};
 use crate::{elf, paging, pmm};
 use core::ptr::addr_of_mut;
@@ -134,6 +133,12 @@ core::arch::global_asm!(
     "    mov rdi, rax",
     "    call {dispatch}",
     "    add rsp, 8",
+    "    jmp 2f",
+    // A new thread starts here (linuxthread.rs): clone returns 0 in it.
+    ".globl linux_child_return",
+    "linux_child_return:",
+    "    xor eax, eax",
+    "2:",
     "    pop r15",
     "    pop r14",
     "    pop r13",
@@ -195,7 +200,7 @@ extern "C" fn linux_dispatch(
     a3: u64,
     a4: u64,
     a5: u64,
-    _a6: u64,
+    a6: u64,
 ) -> i64 {
     let cur = proc::current_process_mut();
     cur.last_syscall_cs = 0x3B;
@@ -227,15 +232,22 @@ extern "C" fn linux_dispatch(
         131 => sys_sigaltstack(a2), // old stack = none
         16 if a1 <= 2 => ENOTTY,    // ioctl: the console is not a terminal
         16 => EBADF,
-        24 => 0,
-        25 => ENOMEM,               // mremap: cannot grow in place; callers then copy
-        39 | 186 => cur.pid as i64, // getpid, gettid: one thread per process
-        56 => EAGAIN,               // clone
-        60 | 231 => proc::exit_current(a1 & 0xFF), // Linux keeps the low 8 bits
+        24 => threads::yield_now(),
+        35 => threads::sleep(proc::CLOCK_MONOTONIC, 0, a1),
+        25 => ENOMEM, // mremap: cannot grow in place; callers then copy
+        39 => cur.pid as i64,
+        56 => threads::clone(a1, a2, a3, a4, a5),
+        60 => threads::exit_thread(a1 & 0xFF),
+        231 => proc::exit_current(a1 & 0xFF), // Linux keeps the low 8 bits
+        157 if a1 == 15 => 0,                 // prctl(PR_SET_NAME): the name is not kept
         158 => sys_arch_prctl(a1, a2),
+        186 => threads::gettid(),
+        202 => threads::futex(a1, a2, a3, a4, a5, a6),
+        204 => sys_sched_getaffinity(a2, a3),
         217 => fs::getdents64(a1, a2, a3),
-        218 => proc::sys_set_tid_address(a1),
+        218 => threads::set_tid_address(a1),
         228 => proc::sys_clock_gettime(a1, a2),
+        230 => threads::sleep(a1, a2, a3),
         257 => fs::openat(a1, a2, a3),
         263 => fs::unlinkat(a1, a2, a3),
         318 => sys_getrandom(a1, a2, a3),
@@ -278,6 +290,17 @@ fn sys_arch_prctl(code: u64, addr: u64) -> i64 {
         return EPERM;
     }
     proc::sys_arch_prctl(code, addr)
+}
+
+/// One CPU: bit 0 of an 8-byte mask. Linux returns the bytes it wrote.
+fn sys_sched_getaffinity(len: u64, mask: u64) -> i64 {
+    if len < 8 {
+        return EINVAL;
+    }
+    if proc::copy_to_user(mask, &1u64.to_le_bytes()).is_err() {
+        return EFAULT;
+    }
+    8
 }
 
 /// Descriptors 0 to 2 are open; 1 and 2 are always writable; 0 never has
@@ -407,6 +430,16 @@ fn unmap_range(cr3: u64, start: u64, end: u64) {
     }
 }
 
+/// PROT_NONE: the pages keep their contents, and neither the program nor a
+/// copy to or from it (uaccess.rs) can reach them until mprotect.
+fn hide_range(cr3: u64, start: u64, end: u64) {
+    let mut page = start;
+    while page < end {
+        paging::hide_user_page(cr3, page);
+        page += PAGE;
+    }
+}
+
 /// Map zeroed pages over [start, end). On failure nothing stays mapped there.
 fn map_zeroed(cr3: u64, start: u64, end: u64, writable: bool) -> Result<(), i64> {
     let mut page = start;
@@ -475,11 +508,12 @@ fn sys_mmap(addr: u64, len: u64, prot: u64, flags: u64, _fd: u64) -> i64 {
         }
     };
     unmap_range(cur.cr3, start, end);
-    if prot != proc::PROT_NONE {
-        let writable = prot & proc::PROT_WRITE != 0;
-        if let Err(e) = map_zeroed(cur.cr3, start, end, writable) {
-            return e;
-        }
+    let writable = prot & proc::PROT_WRITE != 0;
+    if let Err(e) = map_zeroed(cur.cr3, start, end, writable) {
+        return e;
+    }
+    if prot == proc::PROT_NONE {
+        hide_range(cur.cr3, start, end);
     }
     if flags & MAP_FIXED == 0 || (start < MMAP_MAX && end > cur.mmap_cur) {
         cur.mmap_cur = end.max(cur.mmap_cur);
@@ -509,11 +543,17 @@ fn sys_mprotect(addr: u64, len: u64, prot: u64) -> i64 {
         None => return EINVAL,
     };
     let cr3 = proc::current_process().cr3;
+    let mut page = start;
     if prot == proc::PROT_NONE {
-        unmap_range(cr3, start, end);
+        while page < end {
+            if paging::translate_cr3(cr3, page).is_none() {
+                return ENOMEM;
+            }
+            hide_range(cr3, page, page + PAGE);
+            page += PAGE;
+        }
         return 0;
     }
-    let mut page = start;
     while page < end {
         let frame = match paging::translate_cr3(cr3, page) {
             Some(f) => f,
