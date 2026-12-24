@@ -144,6 +144,14 @@ def main() -> int:
         check("ui.click Delete all waits for a yes", refused.state == "confirmation_required", refused.message)
         time.sleep(1.0)
         check("Delete all did not run without the yes", not (work / "deleted.txt").exists())
+        # "all" is part of "Delete all" only, and does not sound risky by itself.
+        partial = broker.request("ui.click", {"app": "form", "control": "all"})
+        check("ui.click all does not press Delete all", partial.state == "failed" and "did not press" in partial.message,
+              partial.message)
+        time.sleep(1.0)
+        check("Delete all did not run from a partial name", not (work / "deleted.txt").exists())
+        done = broker.request("ui.click", {"app": "form", "control": "hi"})
+        check("a harmless partial name still works", done.state == "done", done.message)
         done = broker.request("ui.click", {"app": "form", "control": "Delete all"}, owner_confirmed=True)
         check("ui.click Delete all runs after the yes", done.state == "done", done.message)
         check("the form's Delete all button really ran", wait_for(lambda: (work / "deleted.txt").exists()))

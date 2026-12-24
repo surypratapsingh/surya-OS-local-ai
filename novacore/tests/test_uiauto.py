@@ -159,6 +159,19 @@ class WindowsUITests(unittest.TestCase):
             set(__import__("re").findall(r"\$env:(\w+)", uiauto.SCRIPT)),
         )
 
+    def test_the_script_knows_every_risky_word(self) -> None:
+        # The script cannot be run here; windows_ui_check.py runs it.
+        self.assertNotIn("@RISKY_WORDS@", uiauto.SCRIPT)
+        listed = uiauto.SCRIPT.split("$risky = '", 1)[1].split("'", 1)[0].split(" ")
+        for word in ("delete", "send", "pay", "discard", "ok", "yes", "save", "uninstall"):
+            self.assertIn(word, listed)
+        self.assertEqual(uiauto.RISKY_WORDS, set(listed))
+
+    def test_the_command_line_fits_windows_limit(self) -> None:
+        # CreateProcessW: lpCommandLine is at most 32,767 characters.
+        ui, _ = _ui(None)
+        self.assertLess(len(subprocess.list2cmdline(ui.argv())), 32767)
+
     def test_read_parses_lists_and_single_items(self) -> None:
         ui, _ = _ui(_answer({
             "ok": True, "windows": "Untitled - Notepad", "cut": False,
@@ -180,6 +193,8 @@ class WindowsUITests(unittest.TestCase):
         self.assertEqual(UIOutcome("ambiguous", matches=("Save", "Save as")), ui.click("n.exe", "save"))
         ui, _ = _ui(_answer({"ok": False, "error": "password", "name": "PIN", "kind": "field"}))
         self.assertEqual("password", ui.type_text("n.exe", "PIN", "1234").problem)
+        ui, _ = _ui(_answer({"ok": False, "error": "risky", "name": "Delete account", "kind": "button"}))
+        self.assertEqual(UIOutcome("risky", "Delete account", "button"), ui.click("n.exe", "account"))
         ui, _ = _ui(_answer({"ok": False, "error": "something new", "detail": "x" * 500}))
         outcome = ui.click("n.exe", "Bold")
         self.assertEqual(("failed", 200), (outcome.problem, len(outcome.detail)))
@@ -251,6 +266,18 @@ class BridgeTests(Base):
         self.assertEqual([("click", "notepad.exe", "Delete")], self.ui.calls)
         self.assertTrue(_events(self.events)[-1]["owner_confirmed"])
 
+    def test_a_failing_risk_check_asks(self) -> None:
+        class Broken(DesktopBridge):
+            def needs_confirmation(self, name: str, arguments: object) -> bool:
+                raise RuntimeError("boom")
+
+        config = DesktopConfig(apps=APPS, folders=(), confirm_all_actions=False, pc_control=True)
+        bridge = Broken(config, PcFake(), memory=None, info_reader=lambda: INFO, temp_root=self.base,
+                        ui=self.ui)  # type: ignore[arg-type]
+        asked = CapabilityBroker(self.events, bridge).request("ui.click", {"app": "notepad", "control": "Bold"})
+        self.assertEqual("confirmation_required", asked.state)
+        self.assertEqual([], self.ui.calls)
+
     def test_a_bad_control_argument_never_reaches_the_app(self) -> None:
         broker = CapabilityBroker(self.events, self.bridge())
         for arguments in (
@@ -290,6 +317,9 @@ class BridgeTests(Base):
             UIOutcome("ambiguous", matches=("Save", "Save as")):
                 'More than one thing matches "Undo" in "notepad": "Save", "Save as". Say which one.',
             UIOutcome("not_pressable", "Undo", "item"): '"Undo" in "notepad" cannot be pressed this way.',
+            UIOutcome("risky", "Undo and delete", "button"):
+                'The only thing matching "Undo" in "notepad" is "Undo and delete", which may delete, send, pay, '
+                "save over or confirm something. NOVA did not press it. Say its full name to be asked about it.",
         }
         for outcome, message in cases.items():
             result = CapabilityBroker(self.events, self.bridge(ui=FakeUI(outcome=outcome))).request(

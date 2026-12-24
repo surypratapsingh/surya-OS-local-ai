@@ -294,6 +294,20 @@ class TempCleanTests(BridgeBase):
         self.assertEqual((1, 1), (deleted, skipped))
         self.assertTrue(self.outside_old.exists())
 
+    def test_a_folder_swapped_for_a_link_after_the_scan_is_skipped(self) -> None:
+        # Same file name, old, regular and ours, but now outside the temp folder.
+        scan = pccontrol.scan_temp(self.temp)
+        self.assertIn(str(self.old_sub), scan.files)
+        victim = self.outside_old.parent / "cache.dat"
+        victim.write_bytes(b"x")
+        _age(victim, 5)
+        self.old_sub.unlink()
+        (self.temp / "sub").rmdir()
+        os.symlink(self.outside_old.parent, self.temp / "sub")
+        deleted, _, skipped = pccontrol.clean_temp(self.temp, scan)
+        self.assertEqual((1, 1), (deleted, skipped))
+        self.assertTrue(victim.exists())
+
     def test_a_whole_drive_is_never_the_temp_folder(self) -> None:
         bridge = DesktopBridge(
             DesktopConfig(apps={}, folders=(), confirm_all_actions=False, pc_control=True),

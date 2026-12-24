@@ -87,7 +87,8 @@ class UIRead:
 class UIOutcome:
     """What a click or a typing attempt did. `problem` is None on success,
     else one of: no_window, not_found, ambiguous, not_pressable, password,
-    focus, failed."""
+    focus, risky (only a partial match, with a risky word the request did not
+    say), failed."""
 
     problem: str | None
     name: str = ""
@@ -102,7 +103,7 @@ class UIOutcome:
 # NOVA_UI_CONTROL (a name, or empty), NOVA_UI_TEXT (type only). Output: one
 # JSON object on stdout.
 # https://learn.microsoft.com/dotnet/framework/ui-automation/ui-automation-overview
-SCRIPT = r"""
+_SOURCE = r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 function Send-Result($o) { [Console]::Out.Write((ConvertTo-Json -InputObject $o -Compress -Depth 5)); exit 0 }
@@ -307,6 +308,17 @@ try {
   if ($hits.Count -gt 1) { Send-Result @{ ok = $false; error = 'ambiguous'; matches = @($hits | Select-Object -First 15 | ForEach-Object { $_.Name }) } }
   $m = $hits[0]
   if ($op -eq 'click') {
+    # The owner was asked about the name in the request. When the match is only
+    # partial, a risky word the request did not say ("account" -> "Delete
+    # account", "save" -> "Don't save") was never asked about: do not press.
+    $risky = '@RISKY_WORDS@'.Split(' ')
+    $asked = @([regex]::Matches($want.ToLowerInvariant(), '[a-z0-9]+') | ForEach-Object { $_.Value })
+    $unasked = @([regex]::Matches($m.Name.ToLowerInvariant(), '[a-z0-9]+') | ForEach-Object { $_.Value } |
+      Where-Object { ($risky -contains $_) -and ($asked -notcontains $_) })
+    $dont = "don['\u2019]t"
+    if ($unasked.Count -gt 0 -or ($m.Name -imatch $dont -and $want -inotmatch $dont)) {
+      Send-Result @{ ok = $false; error = 'risky'; name = $m.Name; kind = $m.Kind }
+    }
     $problem = [NovaMsaa]::Press($m)
     if ($problem) { Send-Result @{ ok = $false; error = $problem; name = $m.Name; kind = $m.Kind } }
     Send-Result @{ ok = $true; name = $m.Name; kind = $m.Kind }
@@ -330,6 +342,17 @@ try {
   Send-Result @{ ok = $false; error = 'failed'; detail = [string]$_.Exception.Message }
 }
 """
+
+
+def _compact_script(source: str) -> str:
+    """The script without indentation, blank lines and whole-line comments: a
+    Windows command line holds at most 32,767 characters, and base64 of UTF-16
+    takes almost three for each one here."""
+    lines = (line.strip() for line in source.splitlines())
+    return "\n".join(line for line in lines if line and not line.startswith(("#", "//"))) + "\n"
+
+
+SCRIPT = _compact_script(_SOURCE.replace("@RISKY_WORDS@", " ".join(sorted(RISKY_WORDS))))
 
 ENCODED_SCRIPT = base64.b64encode(SCRIPT.encode("utf-16-le")).decode("ascii")
 
@@ -416,7 +439,7 @@ def _outcome(answer: dict[str, object]) -> UIOutcome:
     if answer.get("ok"):
         return UIOutcome(None, str(answer.get("name", "")), str(answer.get("kind", "")))
     problem = str(answer.get("error") or "failed")
-    if problem not in {"no_window", "not_found", "ambiguous", "not_pressable", "password", "focus"}:
+    if problem not in {"no_window", "not_found", "ambiguous", "not_pressable", "password", "focus", "risky"}:
         problem = "failed"
     return UIOutcome(
         problem, str(answer.get("name", "")), str(answer.get("kind", "")), matches, str(answer.get("detail", ""))[:200]
