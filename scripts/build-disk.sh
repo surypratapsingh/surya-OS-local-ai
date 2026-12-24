@@ -135,7 +135,7 @@ fi
 if [ "${NOVA_TEST:-0}" = "1" ]; then
   if ! bash "$REPO_ROOT/scripts/build-k6-user.sh"; then
     echo "build-disk: WARNING: K6-8 programs not built; selftest image made without them" >&2
-    sed -i '/HELLO\.ELF$/d; /MATHD\.ELF$/d; /CLAIMS\.TXT$/d; /\.TST$/d' "$CONF"
+    sed -i '/\.ELF$/d; /\.TXT$/d; /\.TST$/d' "$CONF"
   fi
 fi
 

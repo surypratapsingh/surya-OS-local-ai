@@ -18,9 +18,9 @@ fn module(name: &str) -> Option<&'static [u8]> {
     Some(unsafe { core::slice::from_raw_parts(m.address as *const u8, m.size as usize) })
 }
 
-fn run_one(label: &str, image: &[u8], argv: &[&str]) {
+fn run_one(label: &str, caps: CapSet, image: &[u8], argv: &[&str]) {
     sprintln!("K6_RUN_BEGIN {}", label);
-    let pid = match linux::spawn_elf(argv[0], CapSet::new(), image, argv) {
+    let pid = match linux::spawn_elf(argv[0], caps, image, argv) {
         Ok(pid) => pid,
         Err(e) => {
             sprintln!("K6_RUN_END {} not-started: {}", label, e);
@@ -66,7 +66,11 @@ impl Tiny {
 const EXIT_RAX: [u8; 9] = [0x89, 0xC7, 0xB8, 60, 0, 0, 0, 0x0F, 0x05];
 
 fn run_code(code: &[u8]) -> ProcessExitReason {
-    match linux::spawn_elf("tiny", CapSet::new(), &Tiny::new(code).0, &["tiny"]) {
+    run_code_with(CapSet::new(), code)
+}
+
+fn run_code_with(caps: CapSet, code: &[u8]) -> ProcessExitReason {
+    match linux::spawn_elf("tiny", caps, &Tiny::new(code).0, &["tiny"]) {
         Ok(pid) => {
             let why = proc::run_user_process(pid);
             let _ = proc::reap_process(pid);
@@ -188,6 +192,36 @@ fn run_hostile() -> (u64, u64) {
         "a rounding mode set by one program does not reach the next",
     );
 
+    // mov eax, 2; mov edi, 0x400000; xor esi, esi; syscall (open, no fs:read)
+    let r = rax_after(&[
+        0xB8, 2, 0, 0, 0, 0xBF, 0, 0, 0x40, 0, 0x31, 0xF6, 0x0F, 0x05,
+    ]);
+    check(
+        r == errno(13),
+        "open without the fs:read capability is -EACCES",
+    );
+
+    // stat("corpus/domain_claims.jsonl"), exit with the low byte of st_size;
+    // Limine's size for that module is the reference:
+    // mov eax, 4; mov edi, path; lea rsi, [rsp-256]; syscall; mov eax, [rsp-208]
+    if let Some(data) = module("/DOMAIN.TXT") {
+        let head = [
+            0xB8, 4, 0, 0, 0, 0xBF, 0x9C, 0, 0x40, 0, 0x48, 0x8D, 0xB4, 0x24, 0, 0xFF, 0xFF, 0xFF,
+            0x0F, 0x05, 0x8B, 0x84, 0x24, 0x30, 0xFF, 0xFF, 0xFF,
+        ];
+        let path = b"corpus/domain_claims.jsonl";
+        let mut code = [0u8; 63]; // the path's NUL is the last byte
+        code[..27].copy_from_slice(&head);
+        code[27..36].copy_from_slice(&EXIT_RAX);
+        code[36..62].copy_from_slice(path);
+        let caps = CapSet::from_manifest(&[("fs:read", true)]).unwrap_or(CapSet::new());
+        let r = run_code_with(caps, &code);
+        check(
+            r == ProcessExitReason::Exited(data.len() as u64 & 0xFF),
+            "stat reports the file's size",
+        );
+    }
+
     // Fill 992 KiB of stack with ones, then exit:
     // std; lea rdi, [rsp-8]; mov ecx, 0x1F000; mov rax, -1; rep stosq
     let r = rax_after(&[
@@ -269,7 +303,12 @@ fn run_programs() {
         }
     };
     let free_before = pmm::frames_free();
-    run_one("hello", hello, &["hello-musl", "one", "two words"]);
+    run_one(
+        "hello",
+        CapSet::new(),
+        hello,
+        &["hello-musl", "one", "two words"],
+    );
     // mathd's own test binaries, unmodified: every module named *.TST.
     let mut tests = 0u64;
     for i in 0..limine::module_count() {
@@ -284,7 +323,8 @@ fn run_programs() {
         }
         tests += 1;
         let image = unsafe { core::slice::from_raw_parts(m.address as *const u8, m.size as usize) };
-        run_one(name, image, &[name, "--test-threads=1"]);
+        let caps = CapSet::from_manifest(&[("fs:read", true)]).unwrap_or(CapSet::new());
+        run_one(name, caps, image, &[name, "--test-threads=1"]);
     }
     let mut n = 0u64;
     for line in claims.split(|&b| b == b'\n') {
@@ -296,7 +336,12 @@ fn run_programs() {
         // The label is the line number; core::fmt needs no allocation.
         let mut buf = Label::new();
         let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}", n));
-        run_one(buf.as_str(), mathd, &["mathd-cli", "--claim", claim]);
+        run_one(
+            buf.as_str(),
+            CapSet::new(),
+            mathd,
+            &["mathd-cli", "--claim", claim],
+        );
     }
     sprintln!(
         "K6_RUN_DONE tests={} claims={} frames_free_before={} frames_free_after={}",

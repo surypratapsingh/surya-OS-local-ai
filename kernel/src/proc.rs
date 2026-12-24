@@ -199,6 +199,8 @@ pub struct Process {
     pub linux: bool,
     /// Lowest program break (`linux` processes only).
     pub heap_base: u64,
+    /// Files a `linux` process has open; index 0 is descriptor 3.
+    pub linux_files: [Option<crate::linux::File>; crate::linux::MAX_FILES],
 }
 
 impl Process {
@@ -227,6 +229,7 @@ impl Process {
             clear_child_tid: 0,
             linux: false,
             heap_base: USER_HEAP_BASE,
+            linux_files: [None; crate::linux::MAX_FILES],
         }
     }
 

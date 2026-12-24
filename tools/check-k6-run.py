@@ -51,8 +51,8 @@ def guest_runs(log: str) -> dict[str, tuple[str, str]]:
     return runs
 
 
-def linux_run(image: Path, argv: list[str]) -> tuple[str, str]:
-    done = subprocess.run(argv, executable=str(image), env={}, stdin=subprocess.DEVNULL,
+def linux_run(image: Path, argv: list[str], cwd: str | None = None) -> tuple[str, str]:
+    done = subprocess.run(argv, executable=str(image.resolve()), env={}, cwd=cwd, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
     return ELAPSED.sub("finished in T", done.stdout.decode("utf-8")), f"exit={done.returncode}"
 
@@ -104,8 +104,9 @@ def main() -> int:
     with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
         results = pool.map(lambda c: linux_run(k6 / "MATHD.ELF", ["mathd-cli", "--claim", c]), claims)
         linux = {str(i): result for i, result in enumerate(results, start=1)}
+    cwd = (k6 / "FILES.TXT").read_text(encoding="utf-8").splitlines()[0]
     for binary in sorted(k6.glob("*.TST")):
-        linux[binary.name] = linux_run(binary, [binary.name, "--test-threads=1"])
+        linux[binary.name] = linux_run(binary, [binary.name, "--test-threads=1"], cwd)
         if not TESTS_OK.search(linux[binary.name][0]):
             print(f"FAIL: {binary.name} does not pass on Linux either: {linux[binary.name]!r}")
             return 1
