@@ -11,6 +11,106 @@ use_stdin = true
 timeout_seconds = 120
 max_output_chars = 8000
 
+# Optional (N1, N4): commands by chat. A second model call picks at most one
+# desktop action from the [desktop] table below; the broker checks it and runs
+# it. Leave this table out and every message is plain chat.
+#
+# Default: NOVA's own command model, trained in this repository
+# (intent/README.md). Nothing to download; it runs in plain Python. Change the
+# three paths to your Python and your copy of the repository. -I (isolated
+# mode) is needed: NovaCore starts the runner with a reduced environment.
+[router]
+command = ["C:/Python313/python.exe", "-I", "C:/nova/novacore/src/novacore/intent.py", "--model", "C:/nova/intent/model/nova-intent.bin", "{schema_file}"]
+use_stdin = true
+timeout_seconds = 30
+max_output_chars = 2000
+
+# Alternative: a downloaded model through llama.cpp. UNVERIFIED: these flags
+# were read from llama.cpp's source (common/arg.cpp, 2026-10-30 tree), not run.
+# -jf limits the answer to the JSON Schema NovaCore writes to {schema_file}.
+# command = ["C:/tools/llama-completion.exe", "-m", "C:/models/router.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0"]
+# use_stdin = false
+# timeout_seconds = 60
+
+# Optional (N1): what the desktop bridge may touch. Nothing outside it.
+[desktop]
+# true: every action waits for your typed "yes". Keep it true until the N3
+# evaluation shows your router model picks actions correctly.
+confirm_all_actions = true
+# files.find and files.open search only inside these folders (absolute paths).
+folders = ["C:/Users/you/Documents", "C:/Users/you/Music"]
+# N7: PC control. true adds system.info, volume.set, web.open (the sites
+# below), apps.close (the apps below) and temp.clean, and quick commands such
+# as "set the volume to 40" or "close notepad" that need no model.
+# apps.close and temp.clean always wait for your typed yes.
+# N7b (Windows): it also adds ui.read, ui.click and ui.type inside the apps
+# below: "what can I click in notepad", "click Bold in notepad", "type Hello
+# into notepad". A click on anything named like delete, send, pay, OK, save or
+# close waits for your typed yes; NOVA never presses Enter or types passwords.
+pc_control = false
+
+# apps.open starts only these, by name. The program must be an absolute path.
+[desktop.apps]
+notepad = ["C:/Windows/System32/notepad.exe"]
+calculator = ["C:/Windows/System32/calc.exe"]
+
+# N7: web.open opens only these, by name. https:// addresses only.
+[desktop.sites]
+youtube = "https://www.youtube.com"
+gmail = "https://mail.google.com"
+
+# Optional (N2): always-on voice, offline. Run with --voice. A listener program
+# hears the microphone and prints text; NovaCore acts only on lines that start
+# with a wake word ("nova", "hey nova", "ok nova") and drops every other line.
+# A speaker program says each reply. Windows: nothing to install (System.Speech).
+# UNVERIFIED: the two Windows scripts were not run in the session that wrote them.
+# [voice]
+# listener = ["C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/nova/novacore/voice/windows-listen.ps1"]
+# speaker = ["C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/nova/novacore/voice/windows-speak.ps1"]
+# Linux: speaker = ["/usr/bin/espeak-ng", "--stdin"]; listener: any program that
+# prints one recognised utterance per line (for example whisper.cpp's stream tool).
+# While NOVA waits for your yes, a line without "nova" counts only if it is just
+# "yes" or "no"; anything else is ignored. The offer expires after this many
+# seconds (N2b); a later yes confirms nothing.
+# confirm_seconds = 30
+
+# Optional (N4d): NOVA learns from your own commands. Off unless you turn it on.
+# Your yes to a proposed action is kept as a lesson for those exact words (the
+# words "nova", "please", "can you" and "thanks" at the start or end are
+# ignored), and next time those words skip the router. Your no keeps NOVA from
+# offering that action for those words again. /teach WORDS => chat and
+# /teach WORDS => CAPABILITY {json} teach directly; /lessons lists them.
+# Lessons stay in state_dir/lessons.jsonl on this computer; memory.save is never
+# learned. With confirm_all_actions = false most actions never ask, so NOVA then
+# learns only what you /teach.
+# [learning]
+# enabled = true
+# trust_learned = true    # false: a learned action still waits for your yes
+
+# Optional (N6): let an AI app that speaks MCP use some of NOVA's actions.
+# Run NOVA as an MCP server with --mcp (the app starts it; see novacore/README.md).
+# Only the actions listed here exist for the app; each call is checked by NOVA
+# and recorded in state_dir/mcp-events.jsonl. memory.save and timer.set cannot
+# be listed. A cloud AI app would act from outside your computer and receive
+# every result; read docs/threat-model.md T31 before you connect one.
+# [mcp]
+# tools = ["time.now", "media.control", "volume.control", "music.play"]
+
+# Optional (N8, N8b): NOVA AI runs NOVA OS's own apps (notes, calculator,
+# settings, timer) in QEMU. Put these two lines in [desktop] above:
+#   nova_os_image = "C:/Users/you/surya-OS-local-ai/build/nova.hdd"
+#   nova_os_qemu = "C:/Program Files/qemu/qemu-system-x86_64.exe"
+# With only that, fixed sentences work ("add a note buy milk").
+# Add [agent] and a local model thinks instead: it reads your goal, uses one
+# NOVA OS app at a time, reads what NOVA OS answered and decides the next step.
+# It is offered NOVA OS's apps and nothing else; deleting notes and shutting
+# NOVA OS down still wait for your yes. First run: ollama pull gemma3:4b
+# [agent]
+# command = ["ollama", "run", "gemma3:4b", "--format", "json"]
+# timeout_seconds = 120
+# max_output_chars = 4000
+# max_steps = 8           # model calls per request, 1 to 20
+
 [conversation]
 history_turns = 12
 memory_results = 6

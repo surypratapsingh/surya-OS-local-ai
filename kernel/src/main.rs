@@ -16,6 +16,7 @@
 #[macro_use]
 mod serial;
 mod apic;
+mod apps;
 mod cap;
 mod capselftest;
 mod console;

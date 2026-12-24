@@ -1020,6 +1020,330 @@ lower grade; it does not ship.
 
 ---
 
+# Phase N — The owner's assistant (voice and chat → the PC)
+
+The owner asked on 2026-10-31 for "a personal AI for all the stuff a human needs
+to do on a PC, all of it in reach of my audio or chat command, with the best AI
+model that runs on a local machine". This phase builds that on `novacore/`, on
+the daily-driver host (Windows today, minimal Linux next; `docs/plan-v2.md`,
+"The three layers"). Nucleus adapters come after K4–K7.
+
+```
+owner words (typed in N1; spoken in N2)
+    → router model call that sees ONLY the owner's words and the action list;
+      a grammar limits its output to {"route":"chat"} or one catalogue action
+    → CapabilityBroker: re-validates the request, applies the risk policy,
+      asks the owner to confirm where required, logs to the chained outbox
+    → desktop bridge: one narrow executor per capability, no shell
+    → result shown (and spoken in N2)
+```
+
+The model proposes; it never executes. What changes from W4 (owner decision,
+`decisions.md` 2026-10-31): model text may now become a *proposal* for a
+catalogue action. It still cannot confirm one, name an action outside the
+catalogue, or read untrusted text while it picks an action.
+
+## N1 · Command router and desktop bridge — lead (claude)
+
+> Work in `novacore/` only. Do not touch `kernel/` or `mathd/`. Stdlib only.
+>
+> 1. **Router** (`novacore/src/novacore/router.py`). One function builds the
+>    router prompt from the owner's words and the available actions. Its
+>    signature takes nothing else, so recalled memory, history and imported
+>    files cannot reach the call that picks an action. A JSON Schema for the
+>    runner's grammar admits exactly `{"route":"chat"}` or one available action
+>    with its arguments. A strict parser re-checks the runner's output: one
+>    JSON object and nothing else, no duplicate keys, no NaN or Infinity, no
+>    extra keys, every argument inside its declared bounds. Anything else is
+>    not an action and falls back to chat.
+> 2. **Desktop bridge** (`novacore/src/novacore/desktop.py`). Capabilities:
+>    `apps.open` (only names the owner listed in config, each with a fixed
+>    argv and an absolute program path), `files.find` and `files.open` (only
+>    under owner-listed folders; only document and media types; the bridge
+>    searches by name, so the model never writes a path), `media.control`,
+>    `volume.control`, `system.lock`, `time.now`, `timer.set`, and
+>    `memory.save` (always confirmed: the owner reads the exact text first).
+>    Linux and Windows back-ends. No shell anywhere.
+> 3. **Broker and CLI.** An available capability with an executor runs after
+>    the policy check. Every run is logged in the chained outbox with
+>    `applied` true or false. A confirmation comes only from the owner's next
+>    typed line, never from model output.
+> 4. **Prompt and the W4 property.** Name every new capability in
+>    `SYSTEM_PROMPT` and in the test vocabulary: the documented three-place
+>    change (`decisions.md` 2026-10-12).
+>
+> **Oracles.** The broker and the bridge are tested through fakes that record
+> calls. Required: a canary in recalled memory never reaches the router
+> runner; the parser rejects every output in a hand-written hostile list
+> (shell strings, unknown capability, extra key, duplicate key, NaN, prompt
+> echo, trailing text); a path outside the folders, through `..` or through a
+> symlink, is refused; a confirmed-only action never runs without the owner's
+> typed yes, and a yes inside model output does not count.
+>
+> **Done when** the suite passes, each of four planted breaks is caught
+> (router sees memory; parser accepts an extra key; path check removed;
+> confirmation skipped), and `tools/novacore-evidence.py w4` still prints
+> `4 of 4 probes caught`.
+>
+> **Not in N1, and the report must say so:** a real model in the loop. How
+> often a real model picks the right action is N3.
+
+## N2 · Voice in, voice out
+
+Started 2026-11-01 by the lead (owner: "it is always on voice ... works
+offline"). Design: NovaCore never receives audio. A listener program owns the
+microphone and prints recognised text, one utterance per line; only lines
+that start with the wake word ("nova", "hey nova", "ok nova") reach the
+assistant, except the answer to a waiting confirmation. Ignored lines are
+dropped at once and never stored. A speaker program reads each reply on stdin.
+Windows needs nothing installed (System.Speech, offline); whisper.cpp and
+Piper are the better-quality options.
+
+> Speech-to-text and text-to-speech as owner-installed local programs, run
+> under the same subprocess rules as `llm.py`. Audio never touches the disk:
+> either the speech program reads the microphone itself (for example
+> whisper.cpp's stream tool) or samples move through pipes in memory. Speech
+> output is piped from the TTS program to the player. Push-to-talk first; a
+> wake word later.
+>
+> **Done when** a W5-style scan after a spoken session finds no audio sample
+> on disk, and a spoken "open music" on the owner's machine runs `apps.open`,
+> with the transcript committed.
+
+## N3 · Pick the model on the owner's machine
+
+> `docs/local-models.md` gives model tiers by RAM and GPU, with sources.
+> `novacore/eval/` holds a hand-written command set, labelled as hand-written,
+> and a script that runs it through the configured router and prints accuracy
+> per capability, the false-action count (an action where chat was right) and
+> the wrong-action count.
+>
+> **Done when** the owner has run the eval on their own hardware with at least
+> two models and the transcript is committed. The gate is zero wrong actions on
+> the capabilities that run without confirmation; accuracy alone is not.
+
+## N4 · NOVA's own command model, trained from scratch — lead (claude)
+
+The owner asked on 2026-10-31 for the lead to "do the most difficult part: make
+the AI model". A general chat model cannot be trained in a container (it needs
+trillions of tokens and GPUs), and downloading one is blocked here. The part
+that can be made here from nothing, and that matters most for safety, is the
+model that turns the owner's words into one action: the router of N1.
+
+> New crate `intent/` (std-only Rust, no dependencies) and
+> `novacore/src/novacore/intent.py` (stdlib only).
+>
+> 1. **Data.** `intent/data/test.jsonl` is written by hand and committed before
+>    any generator or training code exists, so its commit predates the model.
+>    `intent/data/generate.py` (stdlib, seeded) writes the training and
+>    development sets from templates. The test set is never used for training
+>    or for choosing any setting.
+> 2. **Model.** A transformer encoder written from scratch: hashed word and
+>    character-trigram features (FNV-1a), learned positions, two pre-LN
+>    layers, one intent head and one BIO slot-tagging head. Backpropagation is
+>    written by hand. Training is deterministic for a fixed seed.
+> 3. **Runtime.** `novacore.intent` runs the trained model in plain Python and
+>    acts as an N1 router runner: it reads the router prompt and
+>    `{schema_file}`, and prints one JSON answer. Anything it is unsure of, or
+>    any action the schema does not offer, is `{"route":"chat"}`. N1's strict
+>    parser and the broker still check everything it prints.
+>
+> **Oracles.** Gradients against central finite differences (a second
+> algorithm). FNV-1a against the published test vectors. The Python runtime
+> against the Rust trainer on the same weights (two implementations). Accuracy
+> against the hand-written test set only.
+>
+> **Gate, fixed before training (2026-10-31), measured once on the test set:**
+> 0 actions on lines labelled chat; at most 2 wrong actions (wrong capability
+> or wrong arguments) on lines labelled with an action; at least 85% of action
+> lines exactly right. A missed action (chat instead of the action) is a safe
+> failure and counts only against the 85%. Arguments are compared after
+> lower-casing, trimming end punctuation, and dropping leading "my", "the",
+> "a", "an", "to", "for", "that".
+>
+> **Done when** the gate is met or the report says which part is not, the
+> planted breaks are caught, and the model file is reproduced bit for bit by
+> retraining from the committed code and data.
+
+## N5 · Two more skills: play a song, make a document — lead (claude)
+
+The owner asked on 2026-11-01 for music by voice ("open your Spotify and change
+songs") and for making documents ("make a PDF or a doc"). Offline first.
+
+> 1. **`music.play`** `{query}` (1-80 characters): play the one audio file in
+>    the owner's folders whose name matches (an exact name wins); if several
+>    match, list them; if none match and the owner set
+>    `spotify_search = true`, open Spotify's own search for the words
+>    (`spotify:search:` with the words percent-encoded; Spotify, not NOVA,
+>    goes online). Otherwise say nothing was found.
+> 2. **`docs.create`** `{title, format, text}`: format is `pdf`, `docx` or
+>    `txt`; title 1-80 characters, text 0-2000. A new file in the owner's
+>    `documents_folder`, named from the title, never overwriting (a number
+>    is added), then opened in the default application. Files are written by
+>    stdlib code (`novacore/src/novacore/documents.py`).
+>
+> **Oracles:** the PDF is read back by Poppler (`pdftotext`, `pdfinfo`), the
+> DOCX by pandoc and by LibreOffice; neither shares code with the writer.
+> **Done when** both skills pass their tests, every planted break is caught,
+> and the router model (N4b) knows them.
+
+## N4b · Command model v2: fix the N4 gate failure, learn the N5 skills — lead (claude)
+
+N4 failed its gate (docs/logs/n4-evidence.log): 4 wrong actions, 1 false
+action. The owner chose (2026-11-01) to fix it the honest way.
+
+> 1. **A new hand-written test set, `intent/data/test2.jsonl`, committed
+>    before any change to the generator, the trainer or the model.** The N4
+>    set is now seen data: it may be used for development, never as the test.
+> 2. Conventions, decided before the test set: words naming a file's type or
+>    number stay in the file query ("open the resume pdf" -> "resume pdf");
+>    "file" and "document" do not. A music query has no leading "some" and no
+>    trailing "music", "song", "songs" or "on spotify". A document title is
+>    the name given ("called", "named", "titled", "about"); the body is what
+>    follows "with", "saying" or a colon. A document with no format named is
+>    `docx`.
+> 3. Intents grow to 18 (`music.play`, `docs.pdf`, `docs.word`, `docs.text`);
+>    tags to 13 (`B-title`, `I-title`).
+>
+> **Gate, fixed before the new data and before training, measured once on
+> test2:** the N4 gate (0 actions on chat lines, at most 2 wrong actions, at
+> least 85% of action lines exactly right). Arguments are compared as in N4,
+> with "some" added to the dropped leading words; `format` exactly.
+
+## N4c · Command model v3: spans by position, much more varied chat — lead (claude)
+
+N4b failed (docs/logs/n4b-evidence.log): spans stopped after the first
+unfamiliar word, and unfamiliar chat was read as an action. test2 is spent and
+may now guide development; the test is a new set.
+
+> 1. `intent/data/test3.jsonl` (new, hand-written) and
+>    `intent/data/dev-hand.jsonl` (hand-written development set) are committed
+>    before any v3 change. No line repeats a line of test.jsonl or test2.jsonl.
+> 2. Slot values are drawn half the time from a fixed word list
+>    (`intent/data/words.txt`, extracted once by a committed command) as 1-4
+>    random words, so a span is learned by its position. Chat grows with
+>    question and statement frames around random words.
+> 3. **Threshold rule, fixed before training:** the smallest of 0.5, 0.6, 0.7,
+>    0.8, 0.9, 0.95 at which no chat line of dev-hand.jsonl is read as an
+>    action; 0.95 if none qualifies.
+>
+> **Gate (same as N4b), measured once on test3:** 0 actions on chat lines, at
+> most 2 wrong actions, at least 85% of action lines exactly right.
+
+## N4d · NOVA learns from the owner's own commands — lead (claude)
+
+The owner approved on 2026-11-02 ("yes learn from my commands"). Off unless
+`[learning] enabled = true`. Local, text-only, tamper-evident, never sent anywhere.
+
+> 1. **Lessons** (`novacore/src/novacore/teaching.py`, `state_dir/lessons.jsonl`,
+>    chained like the memory log): a proposal the owner confirms is a "do"
+>    lesson; one the owner cancels is a "not" lesson; `/teach WORDS => chat` and
+>    `/teach WORDS => CAPABILITY {json}` are taught lessons. Words are matched
+>    after dropping wake and politeness words ("nova", "please", "can you").
+> 2. **Use:** a "do" lesson answers its words without the router; it runs at once
+>    if `trust_learned = true` (default) and the capability does not itself need
+>    confirmation; a "chat" lesson sends its words to chat; a "not" lesson stops
+>    the router proposing that capability for those words again. The broker
+>    checks every learned action like any other.
+> 3. **Retraining:** `--export-lessons FILE` writes the "do" and "chat" lessons as
+>    training lines; `intent-train train --extra FILE --extra-weight N` adds
+>    them. This runs on the owner's machine only: lessons never leave it.
+>
+> **Done when** the lesson rules are tested end to end, a tampered lesson log is
+> refused, nothing is written with learning off, and planted breaks are caught.
+> Whether retraining on lessons generalises to new wording can only be measured
+> on the owner's real commands; the report must say so.
+
+
+## N6 · NOVA's MCP server: AI apps use NOVA's actions through the broker — lead (claude)
+
+The owner asked on 2026-11-02: "ai should have custom mcp to control
+everything on nova os and can run all stuff which available online". This work
+order is the half that keeps the invariants. The online half changes "no network
+calls, no remote instruction path" (AGENTS.md) and waits for the owner's
+explicit decision (the N6 report asks).
+
+> 1. `python -m novacore --config CONFIG --mcp` serves MCP on stdin and stdout
+>    (the stdio transport). It opens no socket and writes nothing else to
+>    stdout. It answers the `initialize` handshake (revisions 2024-11-05 to
+>    2025-11-25). It answers a 2026 `server/discover` probe with "method not
+>    found"; the official Python SDK then falls back to the handshake.
+> 2. Tools: one per desktop capability the owner lists in `[mcp] tools`, and
+>    nothing else. Each tool's input schema comes from the broker's argument
+>    rules. `memory.save` cannot be listed, because it needs the owner's typed
+>    yes and MCP cannot carry that from NOVA's own channel. Neither can
+>    `timer.set`, because it announces in NOVA's window, which an MCP server
+>    lacks.
+> 3. A tool call is model output. It goes to `CapabilityBroker.request` like a
+>    router proposal, never as owner-confirmed, and is recorded in its own
+>    chained outbox, `mcp-events.jsonl`. One server per state folder, enforced
+>    by an OS lock. Results are the broker's one-line message. Notes, lessons
+>    and history are never read.
+> 4. Errors follow the spec: an unknown tool is JSON-RPC -32602; bad arguments
+>    and refused or failed actions return a result with `isError: true`.
+>
+> **Done when** an official MCP client (the Python SDK, run as an outside
+> oracle in a scratch environment, never a dependency) lists and calls the
+> tools; the tests and planted breaks pass; and the threat model says what an
+> MCP client can and cannot do, including when the client is a cloud AI app.
+
+## N2b · Voice: a waiting offer hears only yes or no, and expires — lead (claude)
+
+Found during N4d and reported to the owner on 2026-11-02: while an action waits
+for confirmation, `VoiceLoop.step` passes the next recognised line to the
+assistant even without the wake word, and `Assistant.handle` treats any line
+that is not yes or no as a new command. Overheard speech can then reach the
+router and the chat model. With `confirm_all_actions = false` it can run an
+action. Also, the offer never expires, so a "yes" said in the room much later
+confirms it, and with learning on teaches it. And "Yes." with a full stop, as
+speech recognisers write it, is not read as yes.
+
+> 1. While an offer waits, a line without the wake word counts only if the whole
+>    line is a yes or no answer (punctuation and case ignored). Any other such
+>    line is dropped, unstored, and the offer keeps waiting.
+> 2. A spoken offer expires `[voice] confirm_seconds` after NOVA made it
+>    (default 30). After that, a bare "yes" is dropped and "nova yes" confirms
+>    nothing. The expiry is shown on screen.
+> 3. `Assistant.handle` reads "Yes." and "no!" as yes and no, typed or spoken.
+>
+> **Done when** an overheard canary line said while an offer waits reaches no
+> file and does not cancel the offer; an expired offer cannot be confirmed; and
+> planted breaks of each rule are caught.
+
+## N7 · PC control, after OpenUltron — lead (claude)
+
+The owner asked on 2026-12-15, after an Instagram reel of OpenUltron
+(github.com/codeWithNitish01/OpenUltron, Apache-2.0, built on Stanford's
+OpenJarvis), for an assistant that "can physically open app, change things",
+"more than better than this". Ideas only; no OpenUltron code is copied. Built
+on its own branch; main stays as it was for the 2026-12-16 demo.
+
+> 1. `[desktop] pc_control = true` (off by default) offers five actions:
+>    **`system.info`** (CPU load, memory, disk, battery, uptime; observe only),
+>    **`volume.set`** `{level}` 0-100, **`web.open`** `{site}` (a name from
+>    `[desktop.sites]`, each an `https://` address the owner wrote),
+>    **`apps.close`** `{app}` (a name from `[desktop.apps]`; the owner's own
+>    processes of that program get SIGTERM, never SIGKILL), and
+>    **`temp.clean`** (the owner's own regular files in the temp folder, not
+>    changed for a day; links, pipes and linked folders are left alone).
+> 2. `apps.close` and `temp.clean` are HIGH risk and always wait for the
+>    owner's typed yes, whatever `confirm_all_actions` says. The offer says
+>    how many copies are running, or how many files and how many MB would go.
+>    MCP clients may not be given either.
+> 3. Quick commands: fixed sentences ("set the volume to 40", "close
+>    notepad", "how is my pc doing", "open youtube", "clean my temp files")
+>    reach these actions without any model, through the same broker and the
+>    same confirmation rules. A listed app wins over a site of the same name.
+> 4. Stdlib only, no shell. Windows parts are written from Microsoft's
+>    documentation and marked UNVERIFIED.
+>
+> **Oracles:** procps `free -b` and coreutils `df -B1` for the numbers; real
+> processes for closing (the listed one ends by SIGTERM, a plain `sleep` and
+> another user's copy survive); a real folder tree for cleaning; pactl(1) for
+> the argv. **Done when** every new test passes, every plant is caught, and the
+> rest of the suite is unchanged.
+---
+
 # The scorecard, as gates
 
 | Area | Gate |
@@ -1051,3 +1375,35 @@ the table at the top of this file.
 5. **Does every displayed count match its data?** "95 glyphs" was nine.
 6. **Read "what I could not do" and "what I am unsure of" first.** Three empty
    deliveries in a row means things are being hidden.
+
+## N7b · Clicking and typing inside apps — lead (claude)
+
+The owner answered "Build it" on 2026-12-16 to: clicking and typing inside
+apps, Windows only, with a yes before any risky click (OpenUltron's UI
+Automation tools, credited in README.md; no code copied).
+
+Done when:
+
+1. `ui.read`, `ui.click` and `ui.type` exist in the catalogue, prompt and
+   test vocabulary together, and are offered only with `pc_control = true`, a
+   UI back-end (Windows) and at least one listed app. Only listed apps can be
+   named; the model and the owner name a control by its visible words.
+2. A click on a control whose name holds a risky word (`uiauto.RISKY_WORDS`:
+   delete, send, pay, OK, yes, save, close, sign out and more) waits for the
+   owner's typed yes at the broker, the check that counts, even with
+   `confirm_all_actions = false` and even for a learned sentence.
+   Nothing reaches the app before the yes, and nothing is recorded.
+3. Typed text never holds Enter, Tab or any control character (TextArg), is
+   typed at the cursor (never replacing the field's contents), and is refused
+   for password boxes, both as found and as focused.
+4. The PowerShell script is fixed and sent whole (-EncodedCommand); the
+   owner's words reach it only as environment variables. A test proves a
+   hostile name appears nowhere in the argv.
+5. MCP may not be given ui.click or ui.type.
+6. A Windows job drives a real window through the broker and checks the
+   window's own files: a click ran, a risky click did not run before the
+   yes and did after, the typed text arrived exactly (SendKeys escaping),
+   the PIN box stayed empty. It also runs N7's never-run Windows pieces
+   (system.info, apps.close on Notepad).
+
+Evidence: docs/logs/n7b-evidence.log; plants in docs/logs/n7b-plants.py.
