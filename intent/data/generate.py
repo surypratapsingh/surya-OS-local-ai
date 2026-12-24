@@ -126,6 +126,11 @@ topics for revision|pay the fees by the 10th|bring the charger and the cable""".
 
 # A file query keeps the words naming its type or number (N4b convention).
 FILE_SUFFIXES = ["", "", "", "", " pdf", " docx", " 2025", " 3", ".pdf", ".docx", ".xlsx", " slides", " notes"]
+# N4g: every hand-written set keeps "document", "papers", "photo" ... in the query
+# and drops only "file" ("open the insurance policy document" -> "insurance policy
+# document"). v5 had templates that dropped "document" and "papers"; they are gone,
+# and these words now end a query value instead.
+FILE_SUFFIXES += [" document", " papers", " photo", " form", " scan", " copy", " folder"]
 
 
 def file_query(rng: random.Random) -> str:
@@ -165,17 +170,36 @@ def _template_words() -> list[str]:
     for values in (QUERIES, MUSIC, TITLES, LABELS):
         for value in values:
             found.update(tokens(value))
-    return sorted(found)
+    # N4g: and the words that fill the hard negatives ("open the gate" is chat, but
+    # test5's "open my gate exam admit card" is files.open and was missed).
+    for values in FILLS.values():
+        for value in values:
+            found.update(tokens(value))
+    return sorted(found - TITLE_ENDS)
+
+
+# N4g: words that end a document title in the docs templates ("called X saying Y",
+# "named X with Y"). v5 borrowed them into random values (its train.tsv has the
+# title "saying application close", and "with" from CONNECTORS in many titles), while
+# test3 and test5 show titles running on past "saying" ("errands saying pick",
+# "grocery saying rice") and "with" ("parent meeting with points to"). A title
+# value never holds one now; queries, labels and notes still may.
+TITLE_ENDS = {"saying", "called", "named", "titled", "with"}
+
+# N4g: words with an apostrophe are two tokens ("don't" -> "don", "t"). v5's
+# random values never held one, so "play don't stop me now" gave "t stop".
+CONTRACTIONS = ("don't", "can't", "won't", "i'm", "it's", "you're", "we're", "let's", "that's", "ain't",
+                "isn't", "didn't", "i'll", "she's", "he's", "they're", "o'clock", "rock 'n' roll", "y'all")
 
 
 _BORROWED: list[str] = []
 
 
-def _word(rng: random.Random, borrow: bool) -> str:
+def _word(rng: random.Random, borrow: bool, first: bool = False) -> str:
     if not _BORROWED:
         _BORROWED.extend(_template_words())
     roll = rng.random()
-    if borrow and roll < 0.3:
+    if borrow and roll < (0.5 if first else 0.3):
         return rng.choice(_BORROWED)
     return rng.choice(WORDS) if roll < 0.72 else pseudo_word(rng)
 
@@ -183,7 +207,12 @@ def _word(rng: random.Random, borrow: bool) -> str:
 def filler(rng: random.Random, low: int = 1, high: int = 4, borrow: bool = False) -> str:
     """1-4 unfamiliar tokens: words from words.txt, made-up words, sometimes a number.
     N4e: from two parts on, small words sometimes join them."""
-    parts = [_word(rng, borrow) for _ in range(rng.randint(low, high))]
+    # N4g: the first word of a value is borrowed more often: v6 runs cut values that
+    # start with a word the templates use outside slots ("gate exam admit card",
+    # "cricket team photo", "last month's electricity bill" lost their first word).
+    parts = [_word(rng, borrow, first=index == 0) for index in range(rng.randint(low, high))]
+    if rng.random() < 0.1:  # N4g
+        parts.insert(rng.randrange(len(parts) + 1), rng.choice(CONTRACTIONS))
     if rng.random() < 0.25:  # N4e: was 0.15; numbers inside names ("grade 11 chemistry")
         parts.insert(rng.randrange(len(parts) + 1), str(rng.randint(1, 2030)))
     if len(parts) >= 2 and rng.random() < 0.45:
@@ -226,8 +255,10 @@ def duration(rng: random.Random) -> str:
 
 TEMPLATES: dict[str, list[str]] = {
     "music.play": [
-        "i want to hear {music}", "play {music} for me", "play the song {music}", "play some {music} songs please",  # N4e
-        "play {music}", "play some {music}", "play {music} music", "play {music} songs", "play {music} on spotify",
+        "i want to hear {music}", "play {music} for me", "play the song {music}",  # N4e
+        # N4g: "songs" stays in the query, "music" does not: the hand-written sets
+        # keep "songs" 2 times of 3 and drop "music" 5 times of 7 (v5 dropped both).
+        "play {music}", "play some {music}", "play {music} music", "play {music} on spotify",
         "put on {music}", "put on some {music} music", "i want to listen to {music}", "listen to {music}",
         "start playing {music}", "can you play {music}", "play my {music}", "play {music} from spotify",
         "i'd like to hear {music}", "queue up {music}", "play me {music}", "play {music} please",
@@ -267,6 +298,7 @@ TEMPLATES: dict[str, list[str]] = {
     ],
     "files.find": [
         "where is the {query}", "where's my {query}", "where has my {query} gone", "where can i find my {query}",  # N4f
+        "find any file about {query}", "find any files on {query}", "is there any file about {query}",  # N4g
         "find anything named {query}", "find the {query}", "where did i keep the {query}", "find a file named {query}", "search my computer for {query}",  # N4e
         "find {query}", "find my {query}", "search for {query}", "look for {query}", "where is my {query}",
         "where are my {query}", "locate {query}", "locate my {query}", "search my files for {query}",
@@ -277,17 +309,18 @@ TEMPLATES: dict[str, list[str]] = {
         "search the folder for {query}", "find every file with {query}", "is there a file named {query}",
     ],
     "files.open": [
-        "show me the {query}", "open the {query} papers", "open my {query} please", "show me my {query} file", "open up the {query}",  # N4e
+        "show me the {query}", "open my {query} please", "show me my {query} file", "open up the {query}",  # N4e
         "open the file {query}", "open my {query}", "open the document {query}",
         "open the {query} file", "open my {query} file", "show me the {query} file", "pull up the {query}",
-        "pull up my {query}", "open the {query} document", "open {query} file", "can you open my {query}",
+        "pull up my {query}", "open {query} file", "can you open my {query}",
         "open the document called {query}", "open the file called {query}", "show me my {query}",
         "display my {query}", "open up my {query}", "read my {query} file",
-        "open the {query}", "bring up my {query} document", "open {query}",
+        "open the {query}", "open {query}",
     ],
     "media.play_pause": [
         "hit pause", "hit pause on the video", "hit pause on the lecture video", "pause the lecture", "pause the class recording", "hit play on the video",  # N4f
         "resume playing", "hold the song for a second", "hold the music for a minute", "pause for a second", "unpause the music", "pause what is playing", "resume the playback",  # N4e
+        "carry on playing", "carry on playing the song", "carry on with the music", "keep the music going", "go on playing the song",  # N4g
         "pause", "pause the music", "pause music", "play", "resume", "resume the music", "resume playback",
         "play music", "continue playing", "stop the music", "pause the video", "play the song",
         "unpause", "hit play", "hold the music", "pause the song", "pause playback", "resume the song",
@@ -333,6 +366,7 @@ TEMPLATES: dict[str, list[str]] = {
     ],
     "system.lock": [
         "lock the computer while i am away", "lock my pc while i am gone", "lock the screen before i leave", "i will be right back lock it", "lock the laptop while i am away",  # N4f
+        "lock my workstation", "lock the workstation", "lock my system", "lock the work computer", "lock my desktop",  # N4g
         "lock", "lock my computer", "lock the screen", "lock my pc", "lock the laptop", "lock it",
         "lock the system", "lock my screen", "screen lock", "lock the computer", "lock my laptop",
         "i'm stepping away lock the screen", "lock the pc now", "lock up the computer", "lock the desktop",
@@ -340,6 +374,7 @@ TEMPLATES: dict[str, list[str]] = {
     ],
     "time.now": [
         "what's the time in my place now", "what time is it here", "what's the local time", "what is the time where i am", "tell me the local time",  # N4f
+        "what day of the week is it", "which day of the week is today", "what month is it", "which month is it", "what year is it",  # N4g
         "what time is it", "what's the time", "tell me the time", "time please", "current time",
         "what is the time now", "what's today's date", "what day is it", "what is the date today",
         "which day is today", "date and time", "what's the date", "what is the time", "the time please",
@@ -470,6 +505,9 @@ HARD_NEGATIVE_TEMPLATES = [
     "my {relative} plays the {instrument}", "my {relative} plays {game}", "my {relative} plays the {instrument} very well",
     "{relative} plays the {instrument} every evening", "i play the {instrument}", "i used to play the {instrument}",
     "search engines are amazing", "search engines are {w_adj}", "search engine optimisation is {w_adj}", "how do search engines work",
+    # N4g: NOVA tells only the local time; the time somewhere else is a question for chat.
+    "what is the time in {city}", "what time is it in {city}", "what's the time in {city} now", "time in {city}",
+    "what time is it in {city} right now", "tell me the time in {city}", "what's the date in {city}",
     "can you keep a secret", "keep a secret", "keep it a secret", "keep calm", "keep it up", "keep smiling",
     "i keep forgetting things", "keep going you are doing great",
 ]
@@ -488,6 +526,87 @@ SHORT_CHAT = ("ok|sure|nice|great|bye|see you later|good job|no thanks|maybe lat
               "|wow|interesting|haha|lol|nothing|forget it|many thanks|thanks buddy|thank you nova|cheers"
               "|good one|well done|not now|what|why|how come|is that so|oh no|oops|hello there|hi|hey nova|yo"
               "|good morning to you|have a nice day|take care|i'm fine|i am good|not bad|so so|i'm tired|i'm hungry").split("|")
+
+# N4g: statements that merely contain a command word. v5's false actions on
+# test5 were statements, not requests ("I remember my first day at school" ->
+# memory.save, "search algorithms are interesting" -> files.find), and its chat
+# had few sentences that start with or hold a command word and then go on as a
+# statement. These frames put each command word into a statement with random
+# words around it: first person and third person reports, the word as a noun
+# phrase that is the subject of "is/are/was", and gerunds.
+COMMAND_VERBS = {  # present form, past form
+    "remember": "remembered", "find": "found", "search": "searched", "open": "opened", "play": "played",
+    "lock": "locked", "note": "noted", "save": "saved", "start": "started", "launch": "launched",
+    "run": "ran", "pause": "paused", "skip": "skipped", "listen to": "listened to", "make": "made",
+    "create": "created", "write": "wrote", "set": "set", "show": "showed", "mute": "muted", "keep": "kept",
+    "load": "loaded", "locate": "located", "put on": "put on", "turn up": "turned up", "turn down": "turned down",
+}
+GERUNDS = ("remembering", "finding", "searching", "opening", "playing", "locking", "saving", "starting",
+           "running", "skipping", "listening to", "making", "creating", "writing", "setting", "showing",
+           "launching", "noting", "taking notes", "keeping")
+# Not "note": "note X is Y" is a memory.save request ("note my exam is on monday").
+COMMAND_NOUNS = ("search", "play", "music", "song", "songs", "file", "files", "document", "documents", "pdf",
+                 "folder", "notes", "timer", "time", "lock", "screen", "volume", "sound", "app", "apps",
+                 "photo", "photos", "next", "previous", "launch", "open", "memory", "playlist", "alarm", "reminder")
+SUBJECTS = ("i", "we", "they", "people", "my friend", "my sister", "my brother", "my mom", "my dad", "she", "he",
+            "our teacher", "my teacher", "everyone", "nobody", "my roommate", "the kids")
+BE = ("is", "are", "was", "were", "is so", "are so", "was really", "seems", "looks", "can be", "will be")
+
+
+def told(rng: random.Random) -> str:
+    """What a statement is about: random words, or words like a real note or file
+    (test5's "I remember my first day at school" reads like a note, and v6 run 3,
+    with random words only here, still saved it as one)."""
+    roll = rng.random()
+    if roll < 0.4:
+        return filler(rng, 1, 5, borrow=True)
+    if roll < 0.6:
+        return rng.choice(NOTES).lower()
+    det = rng.choice(["my", "the", "a", "our", "his", "her", "that", "an old", "my old", "some"])
+    if roll < 0.8:
+        return f"{det} {rng.choice(QUERIES)}"
+    return f"{det} {filler(rng, 1, 2)}"
+
+
+def statement_line(rng: random.Random) -> str:
+    present = rng.choice(sorted(COMMAND_VERBS))
+    past = COMMAND_VERBS[present]
+    noun = rng.choice(COMMAND_NOUNS)
+    adjective = rng.choice(FILLS["w_adj"]) if rng.random() < 0.4 else filler(rng, 1, 2)
+    roll = rng.random()
+    if roll < 0.14:  # "what is a text file", "how do i open a jar"
+        return rng.choice([f"what is a {filler(rng, 1, 1) + ' ' if rng.random() < 0.5 else ''}{noun}",
+                           f"what does {noun} mean", f"how do i {present} {filler(rng, 1, 3)}",
+                           f"how does a {noun} work", f"why do people {present} {filler(rng, 1, 3)}",
+                           f"what is the best {noun} {filler(rng, 1, 2)}", f"is it hard to {present} {filler(rng, 1, 3)}"])
+    roll = rng.random()
+    if roll < 0.12:  # memory notes are statements too, so "I remember ..." needs the most examples
+        return f"{rng.choice(['i', 'i still', 'i can', 'i clearly', 'i do', 'i really', 'we', 'we all', 'i always'])} " \
+               f"{rng.choice(['remember', 'remember', 'recall', 'remember when'])} {told(rng)}"
+    if roll < 0.3:  # "we played it all day"
+        subject = rng.choice(SUBJECTS)
+        verb = present if subject in ("i", "we", "they", "people") and rng.random() < 0.5 else past
+        return f"{subject} {verb} {told(rng)}"
+    if roll < 0.32:  # "my sister remembers everything"
+        third = {"search": "searches", "listen to": "listens to", "put on": "puts on", "turn up": "turns up",
+                 "turn down": "turns down"}.get(present, present + "s")
+        return f"{rng.choice(SUBJECTS[4:])} {third} {told(rng)}"
+    if roll < 0.52:  # "search algorithms are interesting"
+        return f"{noun} {filler(rng, 1, 2)} {rng.choice(BE)} {adjective}"
+    if roll < 0.66:  # "my documents folder is huge"
+        owner = rng.choice(["my", "the", "your", "our", "this", "that"])
+        if rng.random() < 0.5:  # "the next match is on sunday"
+            return f"{owner} {noun} {filler(rng, 1, 2)} {rng.choice(BE)} {adjective}"
+        middle = filler(rng, 1, 1) + " " if rng.random() < 0.4 else ""
+        return f"{owner} {middle}{noun} {rng.choice(BE)} {adjective}"
+    if roll < 0.8:  # "playing chess is fun"
+        return f"{rng.choice(GERUNDS)} {filler(rng, 1, 3)} {rng.choice(BE)} {adjective}"
+    if roll < 0.9:  # "i always remember to call her", "i keep forgetting to lock the door"
+        return f"{rng.choice(SUBJECTS[:4])} {rng.choice(['always', 'never', 'often', 'sometimes', 'usually', 'used to', 'forgot to', 'tried to', 'had to'])} {present} {told(rng)}"
+    # "yesterday i opened the old box"
+    return f"{rng.choice(['yesterday', 'last week', 'this morning', 'once', 'when i was young', 'today'])} {rng.choice(SUBJECTS[:4])} {past} {told(rng)}"
+
+
 OPS = ["plus", "minus", "times", "divided by", "multiplied by", "+", "-", "*", "/"]
 
 
@@ -548,6 +667,8 @@ FILLS = {
     "relative": ["sister", "brother", "mother", "father", "cousin", "friend", "uncle", "aunt", "son", "daughter"],  # N4f
     "instrument": ["violin", "guitar", "piano", "flute", "tabla", "drums", "sitar", "harmonium"],  # N4f
     "w_adj": ["annoying", "great", "so catchy", "too long", "boring", "amazing", "sad"],
+    "city": ["london", "new york", "tokyo", "dubai", "paris", "sydney", "toronto", "singapore", "berlin", "moscow",
+             "los angeles", "chicago", "beijing", "karachi", "kathmandu", "dhaka", "cairo", "nairobi"],
     "physical": ["door", "window", "gate", "jar", "bottle", "curtains", "fridge", "box", "garage door", "main door"],
 }
 
@@ -564,11 +685,28 @@ def fill_slot(rng: random.Random, slot: str) -> str:
         return rng.choice(APP_NAMES)
     random_value = rng.random() < 0.5
     if slot == "query":
-        return filler(rng, borrow=True) + rng.choice(FILE_SUFFIXES) if random_value else file_query(rng)
+        value = filler(rng, borrow=True) + rng.choice(FILE_SUFFIXES) if random_value else file_query(rng)
+        roll = rng.random()
+        if roll < 0.08:  # N4g: the words that open statements ("my old", "yesterday") occur in queries too
+            return rng.choice(["old ", "new ", "latest ", "last year's ", "last month's ", "first ", "final "]) + value
+        if roll < 0.13:
+            return value + rng.choice([" from yesterday", " from last week", " from today", " from 2024", " from college"])
+        return value
     if slot == "music":
-        return filler(rng, borrow=True) if random_value else rng.choice(MUSIC)
+        value = filler(rng, borrow=True) if random_value else rng.choice(MUSIC)
+        roll = rng.random()
+        if roll < 0.08:  # N4g: "a song by kishore kumar" is the query, "a song by" included
+            return f"{rng.choice(['a song', 'songs', 'some songs', 'the song', 'something', 'anything', 'music'])} by {value}"
+        if roll < 0.16:
+            return value + " songs"
+        return value
     if slot == "title":
-        return filler(rng, borrow=True) if random_value else rng.choice(TITLES)
+        if not random_value:
+            return rng.choice(TITLES)
+        while True:  # N4g: a title never holds a word that ends titles
+            value = filler(rng, borrow=True)
+            if not set(tokens(value)) & TITLE_ENDS:
+                return value
     if slot == "body":
         return filler(rng, 2, 7, borrow=True) if random_value else rng.choice(BODIES)
     if slot == "num":
@@ -576,6 +714,10 @@ def fill_slot(rng: random.Random, slot: str) -> str:
     if slot == "label":
         return filler(rng, 1, 4, borrow=True) if rng.random() < 0.5 else rng.choice(LABELS)
     if slot == "text":
+        if rng.random() < 0.15:  # N4g: notes in the first person ("remember that i kept the keys on the shelf")
+            verb = rng.choice(["kept", "left", "parked", "put", "lent", "paid", "booked", "gave", "owe", "promised",
+                               "need", "have", "hid", "moved", "sent", "ordered"])
+            return f"{rng.choice(['i', 'i', 'we'])} {verb} {told(rng)}"
         if rng.random() < 0.12:  # N4f: notes that end in a number ("the locker code is 2580")
             kind = rng.choice(["code", "pin", "number", "room number", "seat number", "combination"])
             return f"{rng.choice(['the', 'my', 'our'])} {filler(rng, 1, 2)} {kind} is {rng.randint(1, 99999)}"
@@ -629,13 +771,59 @@ def typo(rng: random.Random, text: str) -> str:
     return text[:word.start()] + w + text[word.end():]
 
 
+# N4g: a place or a reason after the command, outside every slot. test5 missed
+# "open telegram on my computer", "start obs so i can record" and "lock the
+# screen, i'm going out": v5 never saw a command followed by more words. Only
+# commands with no free-text slot at the end get them: words after a song or
+# file name would teach the tagger to leave the last words of a name outside it
+# (an earlier v6 run, with clauses after songs, cut "calm study music" to
+# "calm"), and a reason with a verb ("i'm going to sleep") taught one run that
+# "I am going to sleep now" is a pause command. The runtime's frame rule
+# (FRAME_WORDS in novacore/src/novacore/intent.py) is built from these words too.
+CLAUSES = ["i'm going out", "i'm leaving", "i'll be back soon", "i'm stepping out", "i'm heading out",
+           "i'll be right back"]
+REASONS = ["so i can record", "so i can work", "so i can study", "so i can write", "so i can listen"]
+PLACES = [" on my computer", " on my laptop", " on the pc", " on this computer", " on my desktop", " on the laptop"]
+PLACE_INTENTS = {"apps.open", "volume.up", "volume.down", "volume.mute", "system.lock", "time.now"}
+
+
+def context(rng: random.Random, intent: str) -> str:
+    if rng.random() >= 0.12:
+        return ""
+    if intent in PLACE_INTENTS and rng.random() < 0.4:
+        return rng.choice(PLACES)
+    if intent in ("system.lock", "media.play_pause"):
+        return rng.choice([", ", " "]) + rng.choice(CLAUSES)
+    if intent == "apps.open":
+        return rng.choice([", ", " "]) + rng.choice(REASONS)
+    return ""
+
+
+MEDIA_SUFFIXES = [" a little", " a bit", " a little bit", " for a second", " for a moment"]  # N4e
+
+
+def frame_words() -> list[str]:
+    """N4g: every word an action line holds outside its slots (templates, prefixes,
+    suffixes, places, clauses; typos aside). The runtime's FRAME_WORDS must equal
+    this list; novacore/tests/test_intent.py checks that they do."""
+    found: set[str] = set()
+    for lines in TEMPLATES.values():
+        for line in lines:
+            found.update(tokens(PART.sub(" ", line)))
+    for part in PREFIXES + SUFFIXES + ENDINGS + MEDIA_SUFFIXES + PLACES + CLAUSES + REASONS:
+        found.update(tokens(part))
+    return sorted(found)
+
+
 def decorate(rng: random.Random, text: str, tags: list[str], intent: str) -> tuple[str, list[str]]:
+    text = text + context(rng, intent)
+    tags = tags + ["O"] * (len(tokens(text)) - len(tags))
     prefix = rng.choice(PREFIXES)
     if intent in {"time.now", "chat"} and prefix in VERB_ONLY:
         prefix = ""
     suffix = rng.choice(SUFFIXES) if intent != "chat" else rng.choice(["", "", "", " please", " nova"])
     if intent.startswith(("media.", "volume.")) and rng.random() < 0.2:  # N4e
-        suffix = rng.choice([" a little", " a bit", " a little bit", " for a second", " for a moment"]) + suffix
+        suffix = rng.choice(MEDIA_SUFFIXES) + suffix
     ending = rng.choice(ENDINGS)
     full = prefix + text + suffix + ending
     full_tags = ["O"] * len(tokens(prefix)) + tags + ["O"] * len(tokens(suffix + ending))
@@ -671,7 +859,7 @@ HAND_WRITTEN = _hand_written_lines()
 
 
 def examples(rng: random.Random, count: int) -> list[tuple[str, str, list[str]]]:
-    # Share of each kind (N4c): 44% chat (fixed, hard negatives, framed and random), the rest the actions.
+    # Share of each kind (N4c): 44% chat (fixed, hard negatives, framed and random), N4g: 8% statements, the rest the actions.
     out: list[tuple[str, str, list[str]]] = []
     action_intents = [name for name in INTENTS if name != "chat"]
     for _ in range(count):
@@ -684,6 +872,9 @@ def examples(rng: random.Random, count: int) -> list[tuple[str, str, list[str]]]
             tags = ["O"] * len(tokens(text))
         elif roll < 0.44:
             text, intent = chat_line(rng), "chat"
+            tags = ["O"] * len(tokens(text))
+        elif roll < 0.52:  # N4g: 8% statements holding a command word (the actions' share falls from 56% to 48%)
+            text, intent = statement_line(rng), "chat"
             tags = ["O"] * len(tokens(text))
         else:
             intent = rng.choice(action_intents)
@@ -705,7 +896,9 @@ def write(path: Path, rows: list[tuple[str, str, list[str]]]) -> None:
 
 
 def main() -> None:
-    write(OUT / "train.tsv", examples(random.Random(20261031), 60_000))
+    # N4g: 90,000 generated lines (60,000 in N4f); runs with 60,000, 90,000 and
+    # 120,000 lines are compared in docs/logs/n4g-evidence.log.
+    write(OUT / "train.tsv", examples(random.Random(20261031), 90_000))
     write(OUT / "dev.tsv", examples(random.Random(31102026), 3_000))
 
 
