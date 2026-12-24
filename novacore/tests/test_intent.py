@@ -115,6 +115,38 @@ class DecodingTests(unittest.TestCase):
             if current.startswith("I-"):
                 self.assertEqual(current[2:], previous[2:], tags)
 
+    def test_slot_rule_refuses_tags_the_model_contradicts(self) -> None:
+        # v6 (N4g): Viterbi keeps the BIO sequence valid even where the model's own
+        # probabilities say otherwise; such a line is chat, not a cut argument.
+        def row(**probs: float) -> list[float]:
+            rest = (1.0 - sum(probs.values())) / (len(intent.TAGS) - len(probs))
+            return [probs.get(t.replace("-", "_"), rest) for t in intent.TAGS]
+
+        def docs_text(rows: list[list[float]]) -> intent.Reading:
+            probs = [0.001] * len(intent.INTENTS)
+            probs[intent.INTENTS.index("docs.text")] = 1.0 - 0.001 * (len(intent.INTENTS) - 1)
+            return intent.Reading(probs, rows)
+
+        text = "create a note called grocery saying rice dal and oil"
+        offer = intent.Offer(intent.ALL_CAPABILITIES, ())
+        head = [row(O=0.99)] * 4 + [row(B_title=0.99), row(O=0.99)]
+        tail = [row(B_text=0.97), row(I_text=0.99), row(I_text=0.99)]
+        # "rice" is a title word by the model (0.97), but no valid path can put it
+        # there after an O: Viterbi chooses another tag, and the rule answers chat.
+        contradicted = docs_text(head + [row(I_title=0.97)] + tail)
+        self.assertEqual({"route": "chat"}, intent.answer(contradicted, text, offer))
+        self.assertTrue(intent.slots_agree(contradicted.tag_probs, intent.best_tags(contradicted.tag_probs), 0.0))
+        self.assertFalse(intent.slots_agree(contradicted.tag_probs, intent.best_tags(contradicted.tag_probs)))
+        # The same line with tags the model agrees with is an action.
+        agreed = docs_text(head + [row(B_text=0.97)] + [row(I_text=0.99)] * 3)
+        self.assertEqual({"route": "action", "capability": "docs.create",
+                          "args": {"title": "grocery", "format": "txt", "text": "rice dal and oil"}},
+                         intent.answer(agreed, text, offer))
+        # Membership adds B- and I- of one slot: 0.3 + 0.3 is even odds and more.
+        self.assertAlmostEqual(0.6, intent.membership(row(B_query=0.3, I_query=0.3), intent.TAGS.index("B-query")))
+        self.assertTrue(intent.slots_agree([row(B_query=0.3, I_query=0.3)], [intent.TAGS.index("I-query")]))
+        self.assertFalse(intent.slots_agree([row(B_query=0.2, I_query=0.2, O=0.6)], [intent.TAGS.index("B-query")]))
+
     def test_app_names(self) -> None:
         offered = ("vscode", "calculator", "spotify")
         self.assertEqual("vscode", intent.match_app(["vs", "code"], offered))

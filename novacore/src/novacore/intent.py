@@ -52,6 +52,19 @@ GELU_C = math.sqrt(2.0 / math.pi)
 # (docs/logs/n4c-evidence.log). v1 and v2 used 0.5, chosen on generated data.
 THRESHOLD = 0.95
 
+# v6 (N4g): the slot rule. Viterbi decoding (v5) returns a valid BIO sequence even
+# where the model's own tag probabilities contradict it, and the action then
+# carries a cut or stretched argument ("create a note called grocery saying rice
+# dal and oil": the model gives "rice" title 1.00, the valid path puts it outside
+# every slot). For a capability that reads a slot, every token must be where the
+# model itself gives at least even odds: P(O) for a token outside the slots,
+# P(B-x) + P(I-x) for a token in slot x. Otherwise the answer is chat, because a
+# missed action is safe and a wrong one is not. 0.5 is fixed by that meaning
+# ("at least even odds"), not tuned (docs/logs/n4g-evidence.log).
+SLOT_ODDS = 0.5
+SLOT_CAPABILITIES = frozenset({"apps.open", "files.find", "files.open", "timer.set", "memory.save", "music.play",
+                               "docs.create"})
+
 ACTION_OF_INTENT = {
     "apps.open": ("apps.open", None),
     "files.find": ("files.find", None),
@@ -355,6 +368,21 @@ def best_tags(tag_probs: Sequence[Sequence[float]]) -> list[int]:
     return path[::-1]
 
 
+def membership(row: Sequence[float], tag: int) -> float:
+    """The model's probability that a token is where `tag` puts it: outside every
+    slot for O, in slot x (as B-x or I-x) otherwise."""
+    name = TAGS[tag]
+    if name == "O":
+        return row[tag]
+    return row[TAGS.index("B-" + name[2:])] + row[TAGS.index("I-" + name[2:])]
+
+
+def slots_agree(tag_probs: Sequence[Sequence[float]], tags: Sequence[int], odds: float | None = None) -> bool:
+    """v6 (N4g) slot rule: every decoded tag has at least `odds` membership."""
+    floor = SLOT_ODDS if odds is None else odds
+    return all(membership(row, tag) >= floor for row, tag in zip(tag_probs, tags))
+
+
 def first_spans(words: list[Token], tags: list[int]) -> dict[str, tuple[int, int]]:
     """slot -> (first token, last token) of its first span.
 
@@ -451,6 +479,8 @@ def answer(reading: Reading | None, text: str, offer: Offer, threshold: float = 
         return chat
     words = tokens(text)
     tags = best_tags(tag_probs)
+    if capability in SLOT_CAPABILITIES and not slots_agree(tag_probs, tags):
+        return chat
     spans = first_spans(words, tags)
 
     def span_text(slot: str) -> str:
