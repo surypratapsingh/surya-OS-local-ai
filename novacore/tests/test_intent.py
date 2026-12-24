@@ -14,6 +14,7 @@ Oracles:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -146,6 +147,37 @@ class DecodingTests(unittest.TestCase):
         self.assertAlmostEqual(0.6, intent.membership(row(B_query=0.3, I_query=0.3), intent.TAGS.index("B-query")))
         self.assertTrue(intent.slots_agree([row(B_query=0.3, I_query=0.3)], [intent.TAGS.index("I-query")]))
         self.assertFalse(intent.slots_agree([row(B_query=0.2, I_query=0.2, O=0.6)], [intent.TAGS.index("B-query")]))
+
+    def test_frame_rule_refuses_an_unknown_word_left_outside_the_slots(self) -> None:
+        # v6 (N4g): a word outside every slot must be a word of some command frame.
+        def row(**probs: float) -> list[float]:
+            rest = (1.0 - sum(probs.values())) / (len(intent.TAGS) - len(probs))
+            return [probs.get(t.replace("-", "_"), rest) for t in intent.TAGS]
+
+        probs = [0.001] * len(intent.INTENTS)
+        probs[intent.INTENTS.index("timer.set")] = 1.0 - 0.001 * (len(intent.INTENTS) - 1)
+        text = "in 5 minutes remind me to turn off the heater"
+        offer = intent.Offer(intent.ALL_CAPABILITIES, ())
+        head = [row(O=0.99), row(B_num=0.99), row(I_num=0.99)] + [row(O=0.99)] * 3
+        label = [row(B_label=0.99), row(I_label=0.99), row(I_label=0.99)]
+        self.assertNotIn("heater", intent.FRAME_WORDS)
+        cut = intent.Reading(probs, head + label + [row(O=0.9)])
+        self.assertEqual({"route": "chat"}, intent.answer(cut, text, offer))
+        whole = intent.Reading(probs, head + label + [row(I_label=0.9)])
+        self.assertEqual({"route": "action", "capability": "timer.set",
+                          "args": {"minutes": 5, "label": "turn off the heater"}}, intent.answer(whole, text, offer))
+        # Frame words outside the slots are fine ("please" is a suffix of the generator).
+        polite = intent.Reading(probs, head + label + [row(I_label=0.9), row(O=0.99)])
+        self.assertEqual("action", intent.answer(polite, text + " please", offer)["route"])
+
+    def test_frame_words_are_the_generators(self) -> None:
+        # The runtime's list must be the frame vocabulary of intent/data/generate.py,
+        # computed there from its templates; a word added to one side only fails here.
+        spec = importlib.util.spec_from_file_location("intent_generate", ROOT / "intent" / "data" / "generate.py")
+        assert spec is not None and spec.loader is not None
+        generate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generate)
+        self.assertEqual(sorted(intent.FRAME_WORDS), generate.frame_words())
 
     def test_app_names(self) -> None:
         offered = ("vscode", "calculator", "spotify")
