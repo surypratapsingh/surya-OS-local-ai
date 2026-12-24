@@ -77,3 +77,18 @@ $found=@($env:FAKE -split '\|' | ForEach-Object { [pscustomobject]@{Name=$_;Kind
     return got["err"][:90] or "not pressed", out.problem, uiauto.risky_click(want)
 for names,want in [(["Delete account","Help"],"account"),(["Delete all","Say hi"],"all"),(["Don't save","Help"],"save"),(["Don\u2019t Save","Help"],"save"),(["Say hi","Help"],"hi"),(["Delete all","Help"],"Delete all"),(["Delete all","Help"],"delete"),(["Save and send","Help"],"save")]:
     p,prob,r=click(names,want); print(f"want={want!r:14} window={names[0]!r:18} asked_owner={r!s:5} -> {p} / {prob}")
+
+ADDED LATER: the real Windows window, pc-control-windows run 51649542486 on 67ac335 (contains the fix): success.
+From its log:
+Ran 30 tests in 0.113s
+PASS ui.click Say hi reports done  [Clicked "Say hi" in "form".]
+PASS the form's Say hi button really ran
+PASS ui.click Delete all waits for a yes  [ui.click with these arguments requires explicit owner confirmation.]
+PASS Delete all did not run without the yes
+PASS ui.click all does not press Delete all  [The only thing matching "all" in "form" is "Delete all", which may delete, send, pay, save over or confirm something. NOVA di
+PASS Delete all did not run from a partial name
+PASS a harmless partial name still works  [Clicked "Say hi" in "form".]
+PASS ui.click Delete all runs after the yes  [Clicked "Delete all" in "form".]
+PASS the form's Delete all button really ran
+0 failed
+(lines cut at 170 characters)
