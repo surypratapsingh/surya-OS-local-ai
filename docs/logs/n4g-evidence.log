@@ -1,0 +1,296 @@
+# N4g evidence: command model v6 (2026-12-24, claude, N4g builder)
+
+## 1. Test set
+The v6 test set (test6) is written and held by the lead. It is not in this branch and was not
+read, searched for or fetched. The lead scores the frozen model on it. Everything below is
+development data: test.jsonl, test2-5.jsonl and dev-hand.jsonl (all scored before, so all spent).
+One thing to report: a directory listing of the session scratchpad
+(/tmp/claude-0/s/245008332311/scratchpad, `ls -la`) showed an older file named check_test6.py
+(dated Dec 18, from before this work order). It was not opened or run.
+
+## 2. Changes (from v5's failures on test5; test5 is development data now)
+decoding (novacore/src/novacore/intent.py), both only turn actions into chat, both only for the
+capabilities that read a slot (apps.open, files.*, timer.set, memory.save, music.play, docs.create):
+  slot rule (commit 1bdadc7): every decoded tag must have at least even odds by the model:
+    P(O) >= 0.5 outside the slots, P(B-x) + P(I-x) >= 0.5 in slot x. Viterbi (v5) keeps the path valid
+    by overruling the model ("grocery saying rice dal and oil": "rice" title 1.00 by the model).
+    0.5 is fixed by "even odds", not tuned.
+    test: DecodingTests.test_slot_rule_refuses_tags_the_model_contradicts; plant (rule off) FAILS it.
+  frame rule (commit f98cfcb): every token left outside the slots must be a frame word, a word that
+    generate.py puts outside the slots of action lines (frame_words(): templates, prefixes, suffixes,
+    places, clauses; 248 words). FRAME_WORDS in the runtime equals it.
+    tests: DecodingTests.test_frame_rule_refuses_an_unknown_word_left_outside_the_slots and
+    test_frame_words_are_the_generators; plants (rule off; "heater" added to the runtime list) each FAIL one.
+generator (commit 03f1933): 8% chat statements holding a command word ("i remember ...", "search
+  algorithms are ...", "my documents folder is ...", "what is a text file"); contractions in random
+  values; no title-ending word (saying, with, called, named, titled) inside a title; first word of a
+  random value borrowed more often (template and hard-negative words, e.g. "gate"); type words kept in
+  file queries ("document", "papers", "photo" ..., as every hand-written set does), "songs" kept and
+  "music" dropped in music queries (the hand-written majority, see section 6), "a song by X" values;
+  places and short clauses after commands with no free-text slot at the end; time in another city is
+  chat; a few vocabulary templates (workstation, day of the week, carry on playing, any file about);
+  query values sometimes start with old/new/last month's or end with "from yesterday"; first-person
+  notes; 90,000 training lines (was 60,000).
+
+## 3. Runs (every model re-scored with the final v6 runtime, both rules on, threshold 0.95;
+right/missed/wrong/false per set; "base" is the committed v5 model, 3e15eaa6...)
+run   generator state
+base  v5 generator and model (v5 file reproduced here bit for bit: sha256 3e15eaa6...)
+exp1  statements, contractions, title words, type words, clauses (60k lines)
+exp2  exp1 + hard-negative words borrowed, vocabulary templates (60k)
+exp3  exp2 + questions about command words, 8% statements, fewer clauses after names (60k)      exp3b: same, 90k lines
+exp4  exp3 + songs kept, "a song by", any file about, time in a city (90k)   exp4b: same, 120k
+exp5  exp4 + "I remember" statements, first word borrowed more (90k)        exp5b: same, 120k
+exp6  exp5 + clause verbs fixed words only (90k)
+exp7  exp6 + query prefixes/suffixes, first-person notes, no "i remember that" statements (90k)
+exp8  exp7 + clauses only after commands with no free-text slot, frame_words() (90k)  <- frozen
+exp8s exp8 generator with generator seed 777 instead of 20261031 (90k): a variance check only,
+      not a candidate (the trainer seed is unchanged)
+== base 3e15eaa6b82b
+test       124/3/0/0
+test2      78 132/7/2/0
+test3     actions  97 chat  55 91/4/2/0
+test4     actions  98 chat  55 89/6/3/1
+test5     actions  98 chat  55 79/14/5/1
+dev-hand  actions  31 chat  26 29/2/0/1
+total right/missed/wrong/false 544/36/12/3
+== exp1 fe8ea16ad3d3
+test       122/5/0/0
+test2      78 134/6/1/1
+test3     actions  97 chat  55 89/8/0/0
+test4     actions  98 chat  55 87/9/2/0
+test5     actions  98 chat  55 85/10/3/1
+dev-hand  actions  31 chat  26 29/2/0/1
+total right/missed/wrong/false 546/40/6/3
+== exp2 e80a29302a3a
+test       124/3/0/0
+test2      78 132/7/2/0
+test3     actions  97 chat  55 89/8/0/1
+test4     actions  98 chat  55 93/4/1/1
+test5     actions  98 chat  55 88/8/2/1
+dev-hand  actions  31 chat  26 28/3/0/0
+total right/missed/wrong/false 554/33/5/3
+== exp3 a658385366f9
+test       125/2/0/0
+test2      78 133/8/0/0
+test3     actions  97 chat  55 93/4/0/0
+test4     actions  98 chat  55 88/7/3/0
+test5     actions  98 chat  55 88/6/4/2
+dev-hand  actions  31 chat  26 30/1/0/1
+total right/missed/wrong/false 557/28/7/3
+== exp3b 8e2baf5311b3
+test       126/1/0/0
+test2      78 137/4/0/0
+test3     actions  97 chat  55 91/5/1/0
+test4     actions  98 chat  55 91/4/3/0
+test5     actions  98 chat  55 89/5/4/1
+dev-hand  actions  31 chat  26 30/1/0/1
+total right/missed/wrong/false 564/20/8/2
+== exp4 2c9ed5b787f6
+test       125/2/0/0
+test2      78 134/5/2/0
+test3     actions  97 chat  55 91/6/0/0
+test4     actions  98 chat  55 89/7/2/0
+test5     actions  98 chat  55 87/9/2/1
+dev-hand  actions  31 chat  26 29/2/0/1
+total right/missed/wrong/false 555/31/6/2
+== exp4b bd687b13b699
+test       125/2/0/0
+test2      78 134/5/2/1
+test3     actions  97 chat  55 92/5/0/0
+test4     actions  98 chat  55 93/3/2/0
+test5     actions  98 chat  55 88/8/2/1
+dev-hand  actions  31 chat  26 29/2/0/0
+total right/missed/wrong/false 561/25/6/2
+== exp5 7f9804187fad
+test       124/3/0/0
+test2      78 134/5/2/0
+test3     actions  97 chat  55 88/8/1/0
+test4     actions  98 chat  55 91/6/1/0
+test5     actions  98 chat  55 86/11/1/0
+dev-hand  actions  31 chat  26 26/5/0/0
+total right/missed/wrong/false 549/38/5/0
+== exp5b 7050435e2844
+test       122/5/0/0
+test2      78 135/4/2/0
+test3     actions  97 chat  55 91/5/1/0
+test4     actions  98 chat  55 93/3/2/2
+test5     actions  98 chat  55 82/16/0/0
+dev-hand  actions  31 chat  26 30/1/0/0
+total right/missed/wrong/false 553/34/5/2
+== exp6 dea6adfff81d
+test       123/4/0/0
+test2      78 137/3/1/0
+test3     actions  97 chat  55 92/3/2/0
+test4     actions  98 chat  55 90/6/2/2
+test5     actions  98 chat  55 83/11/4/0
+dev-hand  actions  31 chat  26 28/2/1/0
+total right/missed/wrong/false 553/29/10/2
+== exp7 8915c210f3f1
+test       124/3/0/0
+test2      78 135/4/2/0
+test3     actions  97 chat  55 92/5/0/0
+test4     actions  98 chat  55 90/7/1/0
+test5     actions  98 chat  55 90/6/2/1
+dev-hand  actions  31 chat  26 28/3/0/0
+total right/missed/wrong/false 559/28/5/1
+== exp8 be627c115b1f
+test       126/1/0/0
+test2      78 134/7/0/0
+test3     actions  97 chat  55 93/4/0/0
+test4     actions  98 chat  55 95/2/1/0
+test5     actions  98 chat  55 90/7/1/0
+dev-hand  actions  31 chat  26 31/0/0/0
+total right/missed/wrong/false 569/21/2/0
+== exp8s c1dcb361bc5e
+test       126/1/0/1
+test2      78 133/5/3/0
+test3     actions  97 chat  55 89/8/0/0
+test4     actions  98 chat  55 93/4/1/0
+test5     actions  98 chat  55 89/7/2/0
+dev-hand  actions  31 chat  26 29/2/0/0
+total right/missed/wrong/false 559/27/6/1
+
+Notes: v5's own model under the v6 rules scores test5 79/14/5/1, so the rules alone do not pass.
+The frozen model is the best of 13 runs on these sets; its development scores are therefore
+optimistic. exp8s, the same generator with another data seed, is a fairer guess of the spread:
+559/27/6/1 (test5 89/7/2/0).
+Line counts: 60k vs 90k: exp3 557 vs exp3b 564 right; 90k vs 120k: exp4 555 vs exp4b 561,
+exp5 549 vs exp5b 553 (and 0 vs 2 false). 90k was kept: 120k costs a third more time for a gain
+within the run-to-run spread.
+Slot and frame rules, measured before the frame rule was committed (scratch scorer, slot odds 0.5,
+an earlier 256-word frame list that held the exp5/exp6 clause verbs):
+  exp5: 550/35/7/0 without the frame rule, 549/38/5/0 with it
+  exp6: 554/23/15/2 without, 553/29/10/2 with
+  (exp5 without the slot rule either: 557/26/9/0; exp2: 569/13/10/3 without, 556/28/8/3 with)
+
+## 4. Training (frozen run, exp8 = the committed generator)
+train 89185 examples (0 too long, skipped), dev 2979 (0 skipped); config Config { buckets: 8192, d: 48, heads: 4, ff: 96, layers: 2, max_len: 64, intents: 18, tags: 13 }; epochs 12 batch 32 lr 0.002 seed 20261031
+parameters: 435823
+epoch 12: train loss 0.0002  dev loss 0.0343  dev intent accuracy 0.9973  dev tag accuracy 0.9973  dev chat lines read as an action 3 of 1531  [1039 s]
+shipped f32 model on dev: loss 0.0343 intent accuracy 0.9973 tag accuracy 0.9973 chat lines read as an action 3 of 1531
+sha256 be627c115b1f789fe45c2862ead1dd3c97dfb165f5690833b63cf946582e738e  intent/model/nova-intent.bin
+
+Regenerate and retrain (run again from the committed generator at f98cfcb):
+$ python3 intent/data/generate.py        (train.tsv and dev.tsv unchanged: git status clean)
+$ cargo run --release --manifest-path intent/Cargo.toml --bin intent-train -- train --train intent/data/train.tsv --dev intent/data/dev.tsv --out /tmp/claude-0/s/245008332311/scratchpad/retrain.bin
+shipped f32 model on dev: loss 0.0343 intent accuracy 0.9973 tag accuracy 0.9973 chat lines read as an action 3 of 1531
+real	16m20.709s
+$ sha256sum retrain.bin n4g/intent/model/nova-intent.bin
+be627c115b1f789fe45c2862ead1dd3c97dfb165f5690833b63cf946582e738e  retrain.bin
+be627c115b1f789fe45c2862ead1dd3c97dfb165f5690833b63cf946582e738e  n4g/intent/model/nova-intent.bin
+train.tsv sha256 36e50ff64c8ee86200f9142bf3a25a708a0cd0a826380c0e37078a9d42ae0511
+dev.tsv   sha256 d80a31b39d7ce7ab7274ec5315e6ca605a2b039ae3d782f4011e0a705118842a
+
+## 5. Threshold rule (hand-written dev chat lines of test3 + dev-hand + test4 + test5, every app offered)
+$ cat intent/data/test3.jsonl intent/data/dev-hand.jsonl intent/data/test4.jsonl intent/data/test5.jsonl > hand-dev-v6.jsonl
+$ python3 -I novacore/src/novacore/intent.py --model intent/model/nova-intent.bin --select-threshold-hand hand-dev-v6.jsonl
+threshold 0.5: 8 of 191 hand-written dev chat lines read as an action
+threshold 0.6: 6 of 191 hand-written dev chat lines read as an action
+threshold 0.7: 6 of 191 hand-written dev chat lines read as an action
+threshold 0.8: 6 of 191 hand-written dev chat lines read as an action
+threshold 0.9: 6 of 191 hand-written dev chat lines read as an action
+threshold 0.95: 6 of 191 hand-written dev chat lines read as an action
+chosen threshold (rule in docs/work-orders.md N4c): 0.95
+(with every app name accepted, "open photoshop" and the like count; with the test apps, 0 of these
+chat lines is an action, section 6). THRESHOLD stays 0.95.
+
+## 6. Development scores at 0.95, frozen model, test apps
+$ python3 -I novacore/src/novacore/intent.py --model intent/model/nova-intent.bin --evaluate intent/data/test.jsonl --apps intent/data/test-config.json
+    missed: 'opne spotify' -> {"route": "chat"}
+    {"lines": 227, "action_lines": 127, "chat_lines": 100, "right_actions": 126, "missed_actions": 1, "wrong_actions": 0, "false_actions": 0}
+$ python3 -I novacore/src/novacore/intent.py --model intent/model/nova-intent.bin --evaluate intent/data/test2.jsonl --apps intent/data/test2-config.json
+    missed: 'launch obs studio' -> {"route": "chat"}
+    missed: 'start vlc player' -> {"route": "chat"}
+    missed: 'the music is too loud' -> {"route": "chat"}
+    missed: 'play despacito' -> {"route": "chat"}
+    missed: 'play shape of you' -> {"route": "chat"}
+    missed: 'play arijit singh songs' -> {"route": "chat"}
+    missed: 'play hotel california' -> {"route": "chat"}
+    {"lines": 219, "action_lines": 141, "chat_lines": 78, "right_actions": 134, "missed_actions": 7, "wrong_actions": 0, "false_actions": 0}
+$ python3 -I novacore/src/novacore/intent.py --model intent/model/nova-intent.bin --evaluate intent/data/test3.jsonl --apps intent/data/test2-config.json
+    missed: 'open the grade 11 chemistry worksheet' -> {"route": "chat"}
+    missed: 'open the canteen menu' -> {"route": "chat"}
+    missed: 'find the music festival tickets' -> {"route": "chat"}
+    missed: 'create a note called errands saying pick up the dry cleaning' -> {"route": "chat"}
+    {"lines": 152, "action_lines": 97, "chat_lines": 55, "right_actions": 93, "missed_actions": 4, "wrong_actions": 0, "false_actions": 0}
+$ python3 -I novacore/src/novacore/intent.py --model intent/model/nova-intent.bin --evaluate intent/data/test4.jsonl --apps intent/data/test2-config.json
+    missed: 'open microsoft word for me nova' -> {"route": "chat"}
+    missed: 'put on arijit singh songs' -> {"route": "chat"}
+    WRONG ACTION: 'play classical guitar music' -> {"route": "action", "capability": "music.play", "args": {"query": "classical guitar"}}
+    {"lines": 153, "action_lines": 98, "chat_lines": 55, "right_actions": 95, "missed_actions": 2, "wrong_actions": 1, "false_actions": 0}
+$ python3 -I novacore/src/novacore/intent.py --model intent/model/nova-intent.bin --evaluate intent/data/test5.jsonl --apps intent/data/test2-config.json
+    missed: 'open notes for database systems' -> {"route": "chat"}
+    missed: 'pause the podcast for a bit' -> {"route": "chat"}
+    missed: 'make the music louder' -> {"route": "chat"}
+    missed: 'lower the music a bit' -> {"route": "chat"}
+    missed: 'in 5 minutes remind me to turn off the heater' -> {"route": "chat"}
+    missed: 'play lo fi music for sleeping' -> {"route": "chat"}
+    WRONG ACTION: "play don't stop me now" -> {"route": "action", "capability": "music.play", "args": {"query": "don't stop"}}
+    missed: 'create a note called grocery saying rice dal and oil' -> {"route": "chat"}
+    {"lines": 153, "action_lines": 98, "chat_lines": 55, "right_actions": 90, "missed_actions": 7, "wrong_actions": 1, "false_actions": 0}
+$ python3 -I novacore/src/novacore/intent.py --model intent/model/nova-intent.bin --evaluate intent/data/dev-hand.jsonl --apps intent/data/test2-config.json
+    {"lines": 57, "action_lines": 31, "chat_lines": 26, "right_actions": 31, "missed_actions": 0, "wrong_actions": 0, "false_actions": 0}
+
+Music queries: the hand-written sets disagree. "music" after a name: dropped in 5 golds (lofi,
+classical, soft piano, punjabi, calm study), kept in 2 (classical guitar music, lo fi music for
+sleeping). "songs": kept in 2 (test4 arijit singh songs, old hindi songs), dropped in 1 (test2
+arijit singh songs). The generator follows the majority of each; the minority lines stay wrong or
+missed.
+
+## 7. Suites
+fixture regenerated: intent-train fixture --model intent/model/nova-intent.bin --out intent/model/fixture.json
+$ LANG=C.UTF-8 PYTHONPATH=novacore/src python3 -m unittest discover -s novacore/tests
+Ran 531 tests in 34.219s
+OK (skipped=17)
+(GateTests passes, but it still points at test5, which is development data now: it proves nothing.)
+Without LANG, test_llm_privacy.test_environment_is_scrubbed fails here with "undocumented
+environment variables: {'LC_CTYPE'}" (Python's C-locale coercion); it fails the same way at the
+base commit 710a017 in this container, so it is the container, not this change.
+$ cargo test --release --manifest-path intent/Cargo.toml
+test result: ok. 1 passed / 3 passed / 5 passed / 2 passed (and three empty targets); 0 failed
+largest Rust/Python probability difference (test_intent): 3.775e-15
+
+## 8. Scored once on test6 by the lead, after the freeze: GATE NOT MET
+Frozen commit 28c565f. The builder's transcript has no command that opens, lists or searches for
+test6; the set was committed in 23a49d6.
+$ sha256sum intent/data/test6.jsonl intent/model/nova-intent.bin
+2f9150382d47ea2df9756f13017f9ffc6c0f523fc66408360a2b1e6bc91eea1f  intent/data/test6.jsonl
+be627c115b1f789fe45c2862ead1dd3c97dfb165f5690833b63cf946582e738e  intent/model/nova-intent.bin
+$ python3 -I tools/check_intent_test_set.py intent/data/test6.jsonl intent/data
+rows 153 actions 98 chat 55
+lines compared against: 69857
+overlap with existing data: {}
+(its per-capability and empty-list lines are left out here)
+$ PYTHONPATH=novacore/src python3 -m unittest discover -s novacore/tests -p test_intent.py -v   (failure part)
+======================================================================
+FAIL: test_the_hand_written_test_set_meets_the_gate (test_intent.GateTests.test_the_hand_written_test_set_meets_the_gate)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/user/surya-OS-local-ai/novacore/tests/test_intent.py", line 328, in test_the_hand_written_test_set_meets_the_gate
+    self.assertEqual(0, result["false_actions"], report)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2 : {"lines": 153, "action_lines": 98, "chat_lines": 55, "right_actions": 85, "missed_actions": 11, "wrong_actions": 2, "false_actions": 2}
+missed: 'open up excel so i can do the budget' -> {'route': 'chat'}
+missed: 'open word, i have to write a letter' -> {'route': 'chat'}
+missed: 'open the updated cv for placements' -> {'route': 'chat'}
+missed: 'open the train ticket to jaipur' -> {'route': 'chat'}
+missed: 'i feel like hearing coldplay' -> {'route': 'chat'}
+WRONG ACTION: 'play workout music' -> {'route': 'action', 'capability': 'music.play', 'args': {'query': 'workout'}}
+missed: 'unpause whatever was playing' -> {'route': 'chat'}
+WRONG ACTION: 'jump to the track after this' -> {'route': 'action', 'capability': 'media.control', 'args': {'action': 'previous'}}
+missed: 'cut all the audio nova' -> {'route': 'chat'}
+missed: 'lock the desktop before my cousin uses it' -> {'route': 'chat'}
+missed: 'nova how late is it right now' -> {'route': 'chat'}
+missed: 'nova set a timer of 3 minutes' -> {'route': 'chat'}
+missed: 'put a timer on for 7 minutes' -> {'route': 'chat'}
+FALSE ACTION: 'the next bus is late again' -> {'route': 'action', 'capability': 'media.control', 'args': {'action': 'next'}}
+FALSE ACTION: 'note taking is a useful skill' -> {'route': 'action', 'capability': 'memory.save', 'args': {'text': 'taking is a useful skill'}}
+
+----------------------------------------------------------------------
+Ran 22 tests in 2.716s
+
+FAILED (failures=1)
+
+Right 85 (needs 84) and wrong 2 (at most 2) are inside the gate; false actions 2 (must be 0) are
+not. The gate is unchanged and stays red. test6 is development data from here on.

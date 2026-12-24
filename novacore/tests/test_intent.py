@@ -14,6 +14,7 @@ Oracles:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -29,9 +30,10 @@ from novacore.capabilities import ChoiceArg, IntArg, TextArg
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "intent" / "model" / "nova-intent.bin"
 FIXTURE = ROOT / "intent" / "model" / "fixture.json"
-# N4f: the test is test5 (committed in e32c8b0 and 1cf155b before any change). N4e: the test was test4 (app names from test2-config, committed in 64f5be3
+# N4g: the test is test6 (committed in 23a49d6, held by the lead, scored once after the freeze).
+# N4f: the test was test5 (committed in e32c8b0 and 1cf155b before any change). N4e: the test was test4 (app names from test2-config, committed in 64f5be3
 # before any v4 change). test.jsonl, test2.jsonl and test3.jsonl are seen data now.
-TEST_SET = ROOT / "intent" / "data" / "test5.jsonl"
+TEST_SET = ROOT / "intent" / "data" / "test6.jsonl"
 TEST_CONFIG = ROOT / "intent" / "data" / "test2-config.json"
 
 _MODEL: intent.Model | None = None
@@ -114,6 +116,69 @@ class DecodingTests(unittest.TestCase):
         for previous, current in zip(["O"] + tags, tags):
             if current.startswith("I-"):
                 self.assertEqual(current[2:], previous[2:], tags)
+
+    def test_slot_rule_refuses_tags_the_model_contradicts(self) -> None:
+        # v6 (N4g): Viterbi keeps the BIO sequence valid even where the model's own
+        # probabilities say otherwise; such a line is chat, not a cut argument.
+        def row(**probs: float) -> list[float]:
+            rest = (1.0 - sum(probs.values())) / (len(intent.TAGS) - len(probs))
+            return [probs.get(t.replace("-", "_"), rest) for t in intent.TAGS]
+
+        def docs_text(rows: list[list[float]]) -> intent.Reading:
+            probs = [0.001] * len(intent.INTENTS)
+            probs[intent.INTENTS.index("docs.text")] = 1.0 - 0.001 * (len(intent.INTENTS) - 1)
+            return intent.Reading(probs, rows)
+
+        text = "create a note called grocery saying rice dal and oil"
+        offer = intent.Offer(intent.ALL_CAPABILITIES, ())
+        head = [row(O=0.99)] * 4 + [row(B_title=0.99), row(O=0.99)]
+        tail = [row(B_text=0.97), row(I_text=0.99), row(I_text=0.99)]
+        # "rice" is a title word by the model (0.97), but no valid path can put it
+        # there after an O: Viterbi chooses another tag, and the rule answers chat.
+        contradicted = docs_text(head + [row(I_title=0.97)] + tail)
+        self.assertEqual({"route": "chat"}, intent.answer(contradicted, text, offer))
+        self.assertTrue(intent.slots_agree(contradicted.tag_probs, intent.best_tags(contradicted.tag_probs), 0.0))
+        self.assertFalse(intent.slots_agree(contradicted.tag_probs, intent.best_tags(contradicted.tag_probs)))
+        # The same line with tags the model agrees with is an action.
+        agreed = docs_text(head + [row(B_text=0.97)] + [row(I_text=0.99)] * 3)
+        self.assertEqual({"route": "action", "capability": "docs.create",
+                          "args": {"title": "grocery", "format": "txt", "text": "rice dal and oil"}},
+                         intent.answer(agreed, text, offer))
+        # Membership adds B- and I- of one slot: 0.3 + 0.3 is even odds and more.
+        self.assertAlmostEqual(0.6, intent.membership(row(B_query=0.3, I_query=0.3), intent.TAGS.index("B-query")))
+        self.assertTrue(intent.slots_agree([row(B_query=0.3, I_query=0.3)], [intent.TAGS.index("I-query")]))
+        self.assertFalse(intent.slots_agree([row(B_query=0.2, I_query=0.2, O=0.6)], [intent.TAGS.index("B-query")]))
+
+    def test_frame_rule_refuses_an_unknown_word_left_outside_the_slots(self) -> None:
+        # v6 (N4g): a word outside every slot must be a word of some command frame.
+        def row(**probs: float) -> list[float]:
+            rest = (1.0 - sum(probs.values())) / (len(intent.TAGS) - len(probs))
+            return [probs.get(t.replace("-", "_"), rest) for t in intent.TAGS]
+
+        probs = [0.001] * len(intent.INTENTS)
+        probs[intent.INTENTS.index("timer.set")] = 1.0 - 0.001 * (len(intent.INTENTS) - 1)
+        text = "in 5 minutes remind me to turn off the heater"
+        offer = intent.Offer(intent.ALL_CAPABILITIES, ())
+        head = [row(O=0.99), row(B_num=0.99), row(I_num=0.99)] + [row(O=0.99)] * 3
+        label = [row(B_label=0.99), row(I_label=0.99), row(I_label=0.99)]
+        self.assertNotIn("heater", intent.FRAME_WORDS)
+        cut = intent.Reading(probs, head + label + [row(O=0.9)])
+        self.assertEqual({"route": "chat"}, intent.answer(cut, text, offer))
+        whole = intent.Reading(probs, head + label + [row(I_label=0.9)])
+        self.assertEqual({"route": "action", "capability": "timer.set",
+                          "args": {"minutes": 5, "label": "turn off the heater"}}, intent.answer(whole, text, offer))
+        # Frame words outside the slots are fine ("please" is a suffix of the generator).
+        polite = intent.Reading(probs, head + label + [row(I_label=0.9), row(O=0.99)])
+        self.assertEqual("action", intent.answer(polite, text + " please", offer)["route"])
+
+    def test_frame_words_are_the_generators(self) -> None:
+        # The runtime's list must be the frame vocabulary of intent/data/generate.py,
+        # computed there from its templates; a word added to one side only fails here.
+        spec = importlib.util.spec_from_file_location("intent_generate", ROOT / "intent" / "data" / "generate.py")
+        assert spec is not None and spec.loader is not None
+        generate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generate)
+        self.assertEqual(sorted(intent.FRAME_WORDS), generate.frame_words())
 
     def test_app_names(self) -> None:
         offered = ("vscode", "calculator", "spotify")
@@ -250,9 +315,9 @@ class RouterRunnerTests(unittest.TestCase):
 
 
 class GateTests(unittest.TestCase):
-    """docs/work-orders.md N4c gate, unchanged, on the new set test5 (N4f; test4 was N4e): 0 actions
+    """docs/work-orders.md N4c gate, unchanged, on the new set test6 (N4g; test5 was N4f): 0 actions
     on chat lines, at most 2 wrong actions, at least 85% of action lines (84 of 98)
-    exactly right. Earlier results: docs/logs/n4-evidence.log, n4b-, n4c-, n4e-evidence.log."""
+    exactly right. Earlier results: docs/logs/n4-evidence.log, n4b-, n4c-, n4e-, n4f-, n4g-evidence.log."""
 
     def test_the_hand_written_test_set_meets_the_gate(self) -> None:
         rows = [json.loads(line) for line in TEST_SET.read_text(encoding="utf-8").splitlines() if line.strip()]
