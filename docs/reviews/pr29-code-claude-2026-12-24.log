@@ -1,0 +1,79 @@
+PR #29 code review, second part: planted faults in N1 to N8b (claude, 2026-12-24)
+Reviewed head 710a017. Fix commit: 3afc880. Follows docs/reviews/pr29-claude-2026-12-18.log on main,
+whose section 4 said this was not done.
+
+FINDING (fixed in 3afc880): ui.click could press a risky control without the owner's yes.
+uiauto.SCRIPT fell back to a partial match; the risk check (uiauto.risky_click) saw only the requested name.
+Proof: the real matching lines of SCRIPT run under PowerShell 7.5.5 on Linux (Microsoft's package, unpacked,
+not installed), with a fake list of controls and a fake press. asked_owner = whether NOVA asks for a yes first.
+
+Before (710a017):
+want='account'      window='Delete account'   asked_owner=False -> PRESSED Delete account / None
+want='all'          window='Delete all'       asked_owner=False -> PRESSED Delete all / None
+want='save'         window="Don't save"       asked_owner=True  -> PRESSED Don't save / None
+want='save'         window='Don’t Save'       asked_owner=True  -> PRESSED Don’t Save / None
+want='hi'           window='Say hi'           asked_owner=False -> PRESSED Say hi / None
+want='Delete all'   window='Delete all'       asked_owner=True  -> PRESSED Delete all / None
+want='delete'       window='Delete all'       asked_owner=True  -> PRESSED Delete all / None
+want='save'         window='Save and send'    asked_owner=True  -> PRESSED Save and send / None
+
+After (3afc880):
+want='account'      window='Delete account'   asked_owner=False -> not pressed / risky
+want='all'          window='Delete all'       asked_owner=False -> not pressed / risky
+want='save'         window="Don't save"       asked_owner=True  -> not pressed / risky
+want='save'         window='Don’t Save'       asked_owner=True  -> not pressed / risky
+want='hi'           window='Say hi'           asked_owner=False -> PRESSED Say hi / None
+want='Delete all'   window='Delete all'       asked_owner=True  -> PRESSED Delete all / None
+want='delete'       window='Delete all'       asked_owner=True  -> PRESSED Delete all / None
+want='save'         window='Save and send'    asked_owner=True  -> not pressed / risky
+
+PLANTED FAULTS, first round on 710a017 (whole test_*.py or the named module):
+R1 broker ignores per-call confirmation         CAUGHT  test_uiauto
+R2 needs_confirmation exception fails open      SURVIVED (its only error was test_eval, because the harness copy had no train.tsv)
+R3 broker skips capability confirmation         SURVIVED, redundant: call_needs_confirmation checks the same flag (see R3b)
+R4 temp.clean drops the regular-file recheck    CAUGHT  test_pccontrol
+R5 temp.clean drops the inside-root recheck     SURVIVED
+R6 MCP call marked owner confirmed              CAUGHT  test_mcp
+R7 voice offer never expires                    CAUGHT  test_voice
+R8 agent offered non-nova_os actions            CAUGHT  test_agent
+Second round, with the tests added in the fix commit:
+R2 needs_confirmation exception fails open: CAUGHT [test_uiauto.py] ['FAIL: test_a_failing_risk_check_asks (test_uiauto.BridgeTests.test_a_failing_risk_check_asks)'] | FAILED (failures=1)
+R3b both capability confirmation checks removed: CAUGHT [test_pccontrol.py] ['FAIL: test_closing_asks_first_and_no_cancels (test_pccontrol.AssistantQuickTests.test_closing_asks_first_and_no_cancels)', 'FAIL: test_closing_and_cleaning_always_wait_for_a_yes (test_pccontrol.BridgeTests.test_closing_and_cleaning_always_wait_for_a_yes)'] | FAILED (failures=4)
+R5 temp.clean drops inside-root recheck: CAUGHT [test_pccontrol.py] ['FAIL: test_a_folder_swapped_for_a_link_after_the_scan_is_skipped (test_pccontrol.TempCleanTests.test_a_folder_swapped_for_a_link_after_the_scan_is_skipped)'] | FAILED (failures=1)
+R9 'risky' answer not recognised: CAUGHT [test_uiauto.py] ['FAIL: test_no_window_and_problems (test_uiauto.WindowsUITests.test_no_window_and_problems)'] | FAILED (failures=1)
+R10 word list not filled in: CAUGHT [test_uiauto.py] ['FAIL: test_the_script_knows_every_risky_word (test_uiauto.WindowsUITests.test_the_script_knows_every_risky_word)'] | FAILED (failures=1)
+
+SUITE after the fix: Ran 532 tests, FAILED (failures=1, skipped=17). The one failure is
+test_intent.GateTests (model v5 on test5), unchanged: #29 stays blocked on N4g.
+In a container with no locale set, test_llm_privacy.test_environment_is_scrubbed also fails (LC_CTYPE);
+it fails the same way on 8685187 and passes with LANG=C.UTF-8.
+
+NOT DONE / UNSURE:
+- The fix on a real Windows window: novacore/tests/windows_ui_check.py has new checks for it; see the
+  pc-control-windows run for the commit. Not run at the time of writing.
+- RISKY_WORDS is a list, so it has gaps: "empty" ("Empty Recycle Bin") and "unsubscribe" are not in it.
+- The code was read around the confirmation, voice, MCP, agent and temp.clean paths, not line by line everywhere.
+
+HARNESS (match.py, run from a folder holding the unpacked PowerShell in x/):
+# Runs the REAL matching lines of uiauto.SCRIPT under pwsh against a fake window.
+import sys,os,subprocess,json,importlib
+src=sys.argv[1]; sys.path.insert(0,src+"/novacore/src")
+from novacore import uiauto
+s=uiauto.SCRIPT; a=s.index("if ($op -eq 'type') { $allowed"); b=s.index("if ($op -eq 'type') {\nif ($m.Password)")
+part=s[a:b].replace("[NovaMsaa]::Press($m)","(Fake-Press $m)")
+assert "Fake-Press" in part
+def click(names,want):
+    pre=r"""$ErrorActionPreference='Stop'
+function Send-Result($o){[Console]::Out.Write((ConvertTo-Json -InputObject $o -Compress -Depth 5)); exit 0}
+function Fake-Press($m){[Console]::Error.Write('PRESSED '+$m.Name); ''}
+$op=$env:NOVA_UI_OP; $want=([string]$env:NOVA_UI_CONTROL).Trim()
+$found=@($env:FAKE -split '\|' | ForEach-Object { [pscustomobject]@{Name=$_;Kind='button';Password=$false} })
+"""
+    got={}
+    def run(argv,env,**k):
+        r=subprocess.run(["x/opt/microsoft/powershell/7/pwsh","-NoProfile","-NonInteractive","-Command",pre+part],env=dict(env,FAKE="|".join(names)),capture_output=True)
+        got["err"]=r.stderr.decode(); return r
+    out=uiauto.WindowsUI(run=run,which=lambda n:"powershell").click("a.exe",want)
+    return got["err"][:90] or "not pressed", out.problem, uiauto.risky_click(want)
+for names,want in [(["Delete account","Help"],"account"),(["Delete all","Say hi"],"all"),(["Don't save","Help"],"save"),(["Don\u2019t Save","Help"],"save"),(["Say hi","Help"],"hi"),(["Delete all","Help"],"Delete all"),(["Delete all","Help"],"delete"),(["Save and send","Help"],"save")]:
+    p,prob,r=click(names,want); print(f"want={want!r:14} window={names[0]!r:18} asked_owner={r!s:5} -> {p} / {prob}")
