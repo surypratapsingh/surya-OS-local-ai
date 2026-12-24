@@ -49,7 +49,8 @@ intents, tags, parameter count), then the parameters as little-endian f32.
 ## Training
 
 `data/generate.py` (stdlib, seeded) writes `data/train.tsv` and
-`data/dev.tsv` from templates. AdamW (beta 0.9 / 0.999, weight decay 0.01 on
+`data/dev.tsv` from templates (v6, N4g: 90,000 generated training lines, before
+lines equal to a hand-written line are dropped; 60,000 before). AdamW (beta 0.9 / 0.999, weight decay 0.01 on
 the weight matrices), peak rate 2e-3 after 300 warm-up steps, then linear
 decay to a tenth, batch 32, 12 epochs, gradient norm clipped at 1, seed
 20261031. Training uses only +, -, *, / and square root (its own `exp`, see
@@ -90,6 +91,27 @@ can read (digits or number words, minutes or hours, "half an hour", "an
 hour"), from 1 to 1440 minutes. `files.*` and `memory.save` need a non-empty
 span. Anything that fails is chat.
 
+v5 (N4f) decodes the tags as the most likely valid BIO sequence (Viterbi).
+v6 (N4g) adds two rules, for the capabilities that read a slot (`apps.open`,
+`files.*`, `timer.set`, `memory.save`, `music.play`, `docs.create`):
+
+- **Slot rule.** Every token must be where the model itself gives at least
+  even odds: P(O) >= 0.5 for a token the decoded path leaves outside the slots,
+  P(B-x) + P(I-x) >= 0.5 for a token in slot x. Viterbi can only keep a path
+  valid by overruling the model somewhere, and then the argument is cut or
+  stretched. 0.5 is fixed by "even odds", not tuned.
+- **Frame rule.** Every token left outside the slots must be a frame word: a
+  word that `data/generate.py` puts outside the slots of action lines (its
+  templates, prefixes, suffixes, places and clauses; `frame_words()`). The
+  runtime holds the same list (`FRAME_WORDS`); `novacore/tests/test_intent.py`
+  checks that the two agree. A token outside that list was never outside a slot
+  in a training command, and in v6 development runs it was usually the cut end
+  of a name. So a model retrained on the owner's lessons (N4d) reads a taught
+  phrasing with a new frame word ("open spotify for my homework") as chat; the
+  lesson itself still answers those exact words.
+
+Both rules only turn actions into chat: a missed action is safe, a wrong one is not.
+
 **The threshold is chosen on the development set only, by this rule written
 before any training run:** the smallest value in 0.5, 0.6, 0.7, 0.8, 0.9 at
 which the full runtime reads no chat line of `data/dev.tsv` as an action; 0.9
@@ -102,6 +124,7 @@ its changes, because a scored set becomes development data:
 | v1 | N4 | `data/test.jsonl` (gate not met) | `data/dev.tsv` (generated) |
 | v2 | N4b | `data/test2.jsonl` (gate not met) | `data/dev.tsv` (generated) |
 | v3 | N4c | `data/test3.jsonl` | `data/dev-hand.jsonl` (hand-written), smallest of 0.5 ... 0.95 with no chat line read as an action |
+| v6 | N4g | test6, written and held by the lead, scored by the lead after the freeze | `data/test3.jsonl`, `test4.jsonl`, `test5.jsonl` and `dev-hand.jsonl`, same rule |
 
 v3 also draws half of all slot values from random words (`data/words.txt`,
 written once by `data/make_words.py` from Python's standard library sources)
