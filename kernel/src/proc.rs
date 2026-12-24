@@ -195,6 +195,10 @@ pub struct Process {
     pub pkg_sequence: u64,
     pub fs_base: u64,
     pub clear_child_tid: u64,
+    /// Started by `linux::spawn_elf`: uses Linux's syscall table.
+    pub linux: bool,
+    /// Lowest program break (`linux` processes only).
+    pub heap_base: u64,
 }
 
 impl Process {
@@ -221,6 +225,8 @@ impl Process {
             pkg_sequence: 0,
             fs_base: 0,
             clear_child_tid: 0,
+            linux: false,
+            heap_base: USER_HEAP_BASE,
         }
     }
 
@@ -510,12 +516,22 @@ pub fn setup_linux_stack(
     envp: &[&str],
     auxv: &LinuxAuxv,
 ) -> Result<u64, &'static str> {
+    setup_linux_stack_at(ustack_frame, USER_STACK_PAGE, argv, envp, auxv)
+}
+
+/// `setup_linux_stack` for a top stack page mapped at `page_vaddr`.
+pub fn setup_linux_stack_at(
+    ustack_frame: u64,
+    page_vaddr: u64,
+    argv: &[&str],
+    envp: &[&str],
+    auxv: &LinuxAuxv,
+) -> Result<u64, &'static str> {
     let hhdm = crate::limine::hhdm_offset().ok_or("HHDM required")?;
     let k_buf = (hhdm + ustack_frame) as *mut u8;
 
     // 1. Place 16 random bytes at the top of the stack page (offset 4080..4096)
-    // User virtual address: USER_STACK_TOP - 16 = 0x007F_FFF0.
-    let at_random_vaddr = USER_STACK_TOP - 16;
+    let at_random_vaddr = page_vaddr + 4096 - 16;
     let random_bytes: [u8; 16] = [
         0xd4, 0x1d, 0x8c, 0xd9, 0x8f, 0x00, 0xb2, 0x04, 0xe9, 0x80, 0x09, 0x98, 0xec, 0xf8, 0x42,
         0x7e,
@@ -540,7 +556,7 @@ pub fn setup_linux_stack(
             core::ptr::copy_nonoverlapping(bytes.as_ptr(), k_buf.add(cur_offset), bytes.len());
             *k_buf.add(cur_offset + bytes.len()) = 0;
         }
-        env_vaddrs[i] = USER_STACK_PAGE + cur_offset as u64;
+        env_vaddrs[i] = page_vaddr + cur_offset as u64;
     }
 
     let mut argv_vaddrs = [0u64; 16];
@@ -558,7 +574,7 @@ pub fn setup_linux_stack(
             core::ptr::copy_nonoverlapping(bytes.as_ptr(), k_buf.add(cur_offset), bytes.len());
             *k_buf.add(cur_offset + bytes.len()) = 0;
         }
-        argv_vaddrs[i] = USER_STACK_PAGE + cur_offset as u64;
+        argv_vaddrs[i] = page_vaddr + cur_offset as u64;
     }
 
     // Align down to 8-byte boundary
@@ -635,7 +651,7 @@ pub fn setup_linux_stack(
 
     assert_eq!(idx, total_words, "table word count mismatch");
 
-    let user_rsp = USER_STACK_PAGE + table_start_offset as u64;
+    let user_rsp = page_vaddr + table_start_offset as u64;
     assert_eq!(user_rsp % 16, 0, "user_rsp must be 16-byte aligned");
 
     Ok(user_rsp)
@@ -704,6 +720,63 @@ pub fn spawn_user_linux(
 
         Ok(pid)
     }
+}
+
+/// Reserve a slot with an empty address space and a kernel stack. The caller
+/// (`linux::spawn_elf`) fills it in, or calls `cleanup_process` on failure.
+pub fn alloc_linux_process(name: &str, caps: CapSet) -> Result<usize, &'static str> {
+    unsafe {
+        let pid = alloc_process_slot()?;
+        let proc = &mut PROCESS_TABLE[pid];
+        *proc = Process::new(pid);
+        proc.state = ProcessState::Blocked;
+        proc.set_name(name);
+        proc.caps = caps;
+        let made = create_process_pml4()
+            .ok_or("failed to allocate process PML4")
+            .and_then(|cr3| {
+                proc.cr3 = cr3;
+                alloc_process_kstack(pid)
+            });
+        match made {
+            Ok(top) => {
+                proc.kstack_top = top;
+                Ok(pid)
+            }
+            Err(e) => {
+                cleanup_process(pid);
+                Err(e)
+            }
+        }
+    }
+}
+
+/// The IRETQ frame and zeroed registers a first timer switch pops
+/// (same layout as `spawn_user`).
+pub fn write_initial_frame(kstack_top: u64, rip: u64, rsp: u64) {
+    let frame = (kstack_top - 160) as *mut u64;
+    unsafe {
+        for i in 0..15 {
+            core::ptr::write(frame.add(i), 0);
+        }
+        for (i, v) in [rip, 0x3B, 0x202, rsp, 0x33].into_iter().enumerate() {
+            core::ptr::write(frame.add(15 + i), v);
+        }
+    }
+}
+
+/// End the current process and go back to the kernel context that ran it.
+pub fn exit_current(code: u64) -> ! {
+    let cur = current_process_mut();
+    cur.state = ProcessState::Exited;
+    cur.exit_reason = ProcessExitReason::Exited(code);
+    sprintln!(
+        "proc: PID {} ({}) exited with code {}",
+        cur.pid,
+        cur.name_str(),
+        code
+    );
+    unsafe { return_to_kernel(0) }
 }
 
 /// Spawn a process with a given capability set (legacy helper).
@@ -843,6 +916,9 @@ pub fn run_user_process(pid: usize) -> ProcessExitReason {
         switch_to(pid);
 
         let proc = &mut PROCESS_TABLE[pid];
+        if proc.linux {
+            crate::linux::reset_fpu();
+        }
 
         // Enter user mode (returns when return_to_kernel is invoked)
         let _ = enter_user_mode(proc.context.rip, proc.context.rsp, proc.context.rflags);
@@ -1767,20 +1843,14 @@ pub extern "C" fn syscall_dispatch(
 ) -> i64 {
     let cur = current_process_mut();
     cur.last_syscall_cs = frame_cs;
+    // Linux programs have their own table (linux.rs); native numbers mean
+    // other things there, so this door is closed to them.
+    if cur.linux {
+        return ERR_NOSYS;
+    }
     match num {
         SYS_LINUX_SCHED_YIELD => 0,
-        SYS_EXIT | SYS_LINUX_EXIT | SYS_LINUX_EXIT_GROUP => unsafe {
-            let cur = current_process_mut();
-            cur.state = ProcessState::Exited;
-            cur.exit_reason = ProcessExitReason::Exited(arg1);
-            sprintln!(
-                "proc: PID {} ({}) exited with code {}",
-                cur.pid,
-                cur.name_str(),
-                arg1
-            );
-            return_to_kernel(0);
-        },
+        SYS_EXIT | SYS_LINUX_EXIT | SYS_LINUX_EXIT_GROUP => exit_current(arg1),
         SYS_REQUEST_RESOURCE => {
             let res = match Resource::from_index(arg1 as usize) {
                 Some(r) => r,

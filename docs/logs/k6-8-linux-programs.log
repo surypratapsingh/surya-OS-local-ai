@@ -1,0 +1,158 @@
+K6-8: static Linux programs on Nucleus, compared with the same files on Linux (2026-12-24)
+Host: Linux x86-64, QEMU 8.2.2, SeaBIOS. OVMF was NOT run here (no firmware installed); CI runs it.
+
+COMMANDS (full claim set; CI uses the default K6_CLAIMS_STEP=8 and the 60 s limit):
+  (cd kernel && cargo build --release --features qemu-exit --target-dir target/selftest)
+  K6_CLAIMS_STEP=1 NOVA_TEST=1 bash scripts/build-disk.sh
+  NOVA_BOOT_TIMEOUT=170 bash kernel/scripts/test-boot.sh
+  python3 tools/check-k6-run.py build/k6 build/serial-SeaBIOS-selftest.log
+
+RESULT (exit=33 is the kernel's selftest success code):
+--- SeaBIOS/selftest: exit=33 serial tail:
+PASS: 440.0 Hz tone verified by Goertzel filter
+PASS (SeaBIOS/selftest)
+serial-SeaBIOS-selftest.log: 5 of 5 mathd test binaries pass on Nucleus, 18 tests
+serial-SeaBIOS-selftest.log: 1303 of 1303 runs identical to Linux; 551 of 551 true claims Verified, 0 of 746 false claims Verified
+PASS: K6-8
+
+1303 runs = hello-musl, 5 mathd test binaries, 1297 mathd-cli claims (551 that SymPy calls true, 746 false).
+The oracle is the same file run by Linux with the same arguments: output bytes and exit code must be equal,
+except libtest's "finished in N.NNs".
+
+SERIAL LOG, from the start of the gate to the second claim:
+linux gate:  static Linux programs in ring 3 (K6-8)
+proc: PID 6 (tiny) exited with code 218
+  ok    k6-8: int 0x80 from a Linux program is -ENOSYS
+linux: PID 6 (tiny) syscall 57 -> -ENOSYS
+proc: PID 6 (tiny) exited with code 218
+  ok    k6-8: a call that is not provided is -ENOSYS
+proc: PID 6 (native) exited with code 18446744073709551578
+  ok    k6-8: syscall from a native process is -ENOSYS
+proc: PID 6 (tiny) exited with code 9
+  ok    k6-8: syscall with a null user stack uses the kernel stack
+proc: PID 6 (tiny) exited with code 234
+  ok    k6-8: munmap of the whole address space is refused
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: a non-canonical FS base is refused, not loaded
+proc: PID 6 (tiny) exited with code 242
+  ok    k6-8: getrandom into kernel memory is -EFAULT
+proc: PID 6 (tiny) killed by fault: vector=14 code=0x7 rip=0x400078 cr2=0x400000 cs=0x3b
+  ok    k6-8: a write to the program's read-only text kills it
+proc: PID 6 (tiny) exited with code 0
+proc: PID 6 (tiny) exited with code 31
+  ok    k6-8: a rounding mode set by one program does not reach the next
+proc: PID 6 (tiny) exited with code 255
+proc: PID 6 (tiny) exited with code 0
+  ok    k6-8: memory past the file bytes is zero, not the last program's data
+  ok    k6-8: an image for the kernel half is refused
+  ok    k6-8: a segment that wraps the address space is refused
+  ok    k6-8: an entry point in a segment without PF_X is refused
+  ok    k6-8: a position-independent image is refused
+  ok    k6-8: a truncated image is refused
+  ok    k6-8: arguments that do not fit are refused
+  ok    k6-8: every frame came back after the refusals and kills
+linux gate:  17 checks passed, 0 failed
+K6_RUN_BEGIN hello
+hello from nucleus linux abi
+argv[0]: hello-musl
+argv[1]: one
+argv[2]: two words
+proc: PID 6 (hello-musl) exited with code 0
+K6_RUN_END hello exit=0
+K6_RUN_BEGIN CANON.TST
+
+running 3 tests
+test agreement_equivalent_by_construction_hash_identically ... ok
+test hashes_are_deterministic_across_runs ... ok
+test separation_structurally_different_exprs_collide_rarely ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+
+proc: PID 6 (CANON.TST) exited with code 0
+K6_RUN_END CANON.TST exit=0
+K6_RUN_BEGIN CARDS.TST
+
+running 9 tests
+test test_100k_card_cache_hit_lookup_under_1ms ... ok
+test test_all_verdict_variants_exhaustive_rejection ... ok
+test test_card_store_get_returns_most_recent_card_in_bucket ... ok
+test test_card_store_promotion_threshold_zero_clamped_to_one ... ok
+test test_differing_shapes_do_not_promote ... ok
+test test_method_card_candidate_promotion_and_never_autopromotes ... ok
+test test_structural_hash_cache_keying_canonical_equivalence ... ok
+test test_unverified_verdict_cannot_construct_card ... ok
+test test_verified_verdict_constructs_card_with_exact_evidence ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.15s
+
+proc: PID 6 (CARDS.TST) exited with code 0
+K6_RUN_END CARDS.TST exit=0
+K6_RUN_BEGIN MUTANTS.TST
+
+running 5 tests
+test test_m04_constant_finite_evaluation_hand_verdicts ... ok
+test test_m09_kill_max_relative_error_accumulation ... ok
+test test_m35_kill_integer_serialization_tag ... ok
+test test_m36_kill_decimal_serialization_tag ... ok
+test test_m37_m38_fnv1a_published_vectors_and_basis ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+proc: PID 6 (MUTANTS.TST) exited with code 0
+K6_RUN_END MUTANTS.TST exit=0
+K6_RUN_BEGIN ROUNDTR.TST
+
+running 1 test
+test round_trip_over_generated_expressions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+proc: PID 6 (ROUNDTR.TST) exited with code 0
+K6_RUN_END ROUNDTR.TST exit=0
+K6_RUN_BEGIN MAINBIN.TST
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+proc: PID 6 (MAINBIN.TST) exited with code 0
+K6_RUN_END MAINBIN.TST exit=0
+K6_RUN_BEGIN 1
+Verdict: Verified
+Evidence:
+  points_tested: 16
+  max_relative_error: 0.0000000000
+proc: PID 6 (mathd-cli) exited with code 0
+K6_RUN_END 1 exit=0
+K6_RUN_BEGIN 2
+Verdict: Verified
+Evidence:
+  points_tested: 16
+  max_relative_error: 0.0000000000
+proc: PID 6 (mathd-cli) exited with code 0
+K6_RUN_END 2 exit=0
+...
+K6_RUN_DONE tests=5 claims=1297 frames_free_before=117523 frames_free_after=117523
+
+PLANTED FAULTS (each built into a copy of the tree, default gate, one at a time):
+text-writable CAUGHT ["  FAIL  k6-8: a write to the program's read-only text kills it"]
+brk-noop CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run 1 differs', 'FAIL: serial-SeaBIOS-selftest.log: run 2 differs']
+int80-open CAUGHT ['  FAIL  k6-8: int 0x80 from a Linux program is -ENOSYS']
+clone-enosys SURVIVED test.log: 5 of 5 mathd test binaries pass on Nucleus, 18 tests
+exit-code CAUGHT ['  FAIL  k6-8: int 0x80 from a Linux program is -ENOSYS', '  FAIL  k6-8: a call that is not provided is -ENOSYS']
+no-fpu-reset CAUGHT ['  FAIL  k6-8: a rounding mode set by one program does not reach the next']
+r9-lost CAUGHT ['FAIL: serial-SeaBIOS-selftest.log: run 1 differs', 'FAIL: serial-SeaBIOS-selftest.log: run 2 differs']
+leak-on-refuse CAUGHT ['  FAIL  k6-8: every frame came back after the refusals and kills']
+no-range-cap CAUGHT 
+bss-dirty CAUGHT ["  FAIL  k6-8: memory past the file bytes is zero, not the last program's data"]
+no-range-cap hangs the kernel (one munmap walks the whole address space), so the boot times out: caught.
+clone-enosys survives because it changes nothing a program can see: musl's pthread_create returns EAGAIN for
+any clone failure. In a first round bss-dirty and leak-on-refuse also survived; the checks "memory past the
+file bytes is zero" and "arguments that do not fit are refused" were added for them.
+
+NOT DONE (so K6 is not done):
+- 7 of mathd's 12 test binaries do not run: corpus, differentiator, evaluator, ledger, verifier, and the unit
+  tests of lib and mathd-cli. They read files (ledger also writes files and starts python); a Linux program on
+  Nucleus has no files yet.
+- One thread per process: clone answers -EAGAIN, so libtest runs each test on its main thread.
+- User pages are not marked no-execute (true for native processes too).

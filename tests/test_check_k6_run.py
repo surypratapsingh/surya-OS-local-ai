@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""tools/check-k6-run.py must fail on every kind of difference.
+
+The "Linux" side here is a made-up pair of results, so this runs anywhere; the
+real comparison is check stage 8b.
+"""
+
+import contextlib
+import importlib.util
+import io
+from pathlib import Path
+import unittest
+
+TOOL = Path(__file__).resolve().parent.parent / "tools" / "check-k6-run.py"
+spec = importlib.util.spec_from_file_location("check_k6_run", TOOL)
+k6 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(k6)
+
+LINUX = {"1": ("Verdict: Verified\n", "exit=0"), "2": ("Verdict: Failed\n", "exit=2")}
+EXPECTED = [True, False]
+LOG = (
+    "boot noise\r\n"
+    "K6_RUN_BEGIN 1\r\nVerdict: Verified\r\nproc: PID 2 (mathd-cli) exited with code 0\r\nK6_RUN_END 1 exit=0\r\n"
+    "K6_RUN_BEGIN 2\r\nVerdict: Failed\r\nproc: PID 2 (mathd-cli) exited with code 2\r\nK6_RUN_END 2 exit=2\r\n"
+    "K6_RUN_DONE claims=2 frames_free_before=5 frames_free_after=5\r\n"
+)
+
+
+class CompareTests(unittest.TestCase):
+    def problems(self, log, linux=LINUX, expected=EXPECTED):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return k6.compare("log", log, linux, expected)
+
+    def test_equal_runs_pass(self):
+        self.assertEqual(self.problems(LOG), [])
+
+    def test_every_difference_is_a_problem(self):
+        changes = {
+            "output": ("Verdict: Failed\r\n", "Verdict: Fai1ed\r\n"),
+            "extra line": ("Verdict: Failed\r\n", "Verdict: Failed\r\nlinux: PID 2 syscall 3\r\n"),
+            "exit code": ("END 2 exit=2", "END 2 exit=3"),
+            "killed": ("END 2 exit=2", "END 2 killed: Fault"),
+            "missing run": ("K6_RUN_END 2 exit=2\r\n", ""),
+            "unknown run": ("K6_RUN_DONE", "K6_RUN_BEGIN 9\r\nK6_RUN_END 9 exit=0\r\nK6_RUN_DONE"),
+            "unfinished": ("K6_RUN_DONE", "K6_RUN_DON"),
+            "leak": ("free_after=5", "free_after=4"),
+        }
+        for name, (old, new) in changes.items():
+            with self.subTest(name):
+                self.assertEqual(LOG.count(old), 1)
+                self.assertNotEqual(self.problems(LOG.replace(old, new)), [])
+
+    def test_a_false_claim_verified_on_both_sides_is_still_a_problem(self):
+        self.assertNotEqual(self.problems(LOG, expected=[False, False]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

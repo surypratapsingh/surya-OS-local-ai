@@ -129,6 +129,16 @@ PYEOF
   fi
 fi
 
+# K6-8: the Linux programs the selftest image runs in ring 3. Without the musl
+# target they cannot be built; then the image is made without them, the gate
+# prints K6_RUN_SKIPPED, and check.sh counts that as a skip.
+if [ "${NOVA_TEST:-0}" = "1" ]; then
+  if ! bash "$REPO_ROOT/scripts/build-k6-user.sh"; then
+    echo "build-disk: WARNING: K6-8 programs not built; selftest image made without them" >&2
+    sed -i '/HELLO\.ELF$/d; /MATHD\.ELF$/d; /CLAIMS\.TXT$/d; /\.TST$/d' "$CONF"
+  fi
+fi
+
 "${PYCMD[@]}" "$REPO_ROOT/tools/make-esp.py" "$KERNEL_DIR" "$LIMINE_BIN_DIR" "$OUT" "$KERNEL_ELF" "$CONF"
 
 # Find the host `limine` tool: vendored Windows exe, vendored binary, or PATH.

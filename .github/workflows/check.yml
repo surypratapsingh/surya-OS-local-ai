@@ -19,6 +19,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 ovmf gdisk dosfstools mtools python3-tk poppler-utils pandoc
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target x86_64-unknown-none
+          # K6-8: the Linux programs the selftest image runs. Without this
+          # target check stage 8b would be a skip, and a skip fails here.
+          "$HOME/.cargo/bin/rustup" target add x86_64-unknown-linux-musl
 
       - name: Clippy (deny warnings)
         run: |

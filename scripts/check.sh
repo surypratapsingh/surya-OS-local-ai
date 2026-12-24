@@ -11,6 +11,7 @@ ORACLE_OUT="$ROOT/build/check-stage7-oracle.log"
 BOOTTEST_OUT="$ROOT/build/check-stage8-boottest.log"
 RTC_OUT="$ROOT/build/check-stage10-rtc.log"
 CAP_OUT="$ROOT/build/check-stage11-cap.log"
+K6_OUT="$ROOT/build/check-stage8b-k6.log"
 SKIPPED_RTC=0
 SKIPPED_CAP=0
 SKIPPED_SHELL=0
@@ -86,6 +87,7 @@ echo "=== check 4/15: host tests"
 "${PYCMD[@]}" "$ROOT/tests/test_create_manifest_and_evidence.py" || FAILED=1
 PYTHONPATH="$ROOT/novacore/src" "${PYCMD[@]}" -m unittest discover -s "$ROOT/novacore/tests" -v || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_check_intent_test_set.py" || FAILED=1
+"${PYCMD[@]}" "$ROOT/tests/test_check_k6_run.py" || FAILED=1
 (cd "$ROOT" && "${PYCMD[@]}" -m unittest discover -s tools/truth -p 'test_*.py') || FAILED=1
 
 echo
@@ -121,6 +123,14 @@ echo "=== check 8/15: QEMU boot tests (SeaBIOS + OVMF)"
 bash "$ROOT/kernel/scripts/test-boot.sh" 2>&1 | tee "$BOOTTEST_OUT"
 BOOTTEST_RC=${PIPESTATUS[0]}
 if [ "$BOOTTEST_RC" -ne 0 ]; then
+  FAILED=1
+fi
+
+echo
+echo "=== check 8b/15: Linux programs on Nucleus against the same files on Linux (K6-8)"
+"${PYCMD[@]}" "$ROOT/tools/check-k6-run.py" "$ROOT/build/k6" "$ROOT"/build/serial-*-selftest.log 2>&1 | tee "$K6_OUT"
+K6_RC=${PIPESTATUS[0]}
+if [ "$K6_RC" -ne 0 ] && [ "$K6_RC" -ne 2 ]; then
   FAILED=1
 fi
 
@@ -569,7 +579,7 @@ fi
 # A skipped check is not a pass: count the SKIP lines the stages emitted
 # (oracles without their tools, boot tests without QEMU or firmware) and
 # say so in the verdict instead of claiming ALL PASSED.
-SKIPPED=$(grep -hE '^[[:space:]]*SKIP |UEFI case skipped' "$ORACLE_OUT" "$BOOTTEST_OUT" "$RTC_OUT" "$CAP_OUT" "$SHELL_OUT" "$ELF64_OUT" "$USB_OUT" 2>/dev/null | wc -l)
+SKIPPED=$(grep -hE '^[[:space:]]*SKIP |UEFI case skipped' "$ORACLE_OUT" "$BOOTTEST_OUT" "$K6_OUT" "$RTC_OUT" "$CAP_OUT" "$SHELL_OUT" "$ELF64_OUT" "$USB_OUT" 2>/dev/null | wc -l)
 if [ "$SKIPPED_RTC" -ne 0 ]; then
   SKIPPED=$((SKIPPED + 1))
 fi
