@@ -14,7 +14,7 @@ Newest entry first. Each entry: Done / In progress / Next / Blockers.
 - Not done:
   - K6-12 (CPython on Nucleus) is in PR 36, not on main. It is not counted here.
   - K6's own gate, the full suite, is open (`docs/roadmap.md`, K6 entry). Python is not on Nucleus.
-  - N4g gate stays red (2 false actions on test6). PR #29 stays blocked on it.
+  - N4g gate stays red (2 false actions on test6). PR #29 is no longer in the open PR list (checked 2026-12-25).
 - Next: an unseen test set for the command model is needed before another gate run; test6 is spent. K6-12 needs its review in PR 36.
 - Blockers: none recorded in the logs.
 
