@@ -11,9 +11,11 @@
 //! Scope: threads as in linuxthread.rs, files as in linuxfs.rs, no signals.
 //! The calls below are the ones `strace` shows the programs of the K6 gate
 //! making; every other number is logged and answered -ENOSYS.
-//! There is no fork or exec, so no program can start another. Signals are never delivered: a fault kills
-//! the process (`proc::handle_user_fault`), so the three signal calls only
-//! answer what a program without handlers would see.
+//! A program with `process:spawn` can start another (K6-11): vfork and
+//! `execve` of a boot module. Signals are never delivered to a handler: a fault
+//! kills the process (`proc::handle_user_fault`), so the signal calls only
+//! answer what a program without handlers would see; ignoring SIGPIPE is the
+//! one setting that is kept.
 //!
 //! References: System V AMD64 ABI appendix A.2 (Linux conventions: number in
 //! rax, arguments in rdi rsi rdx r10 r8 r9, rcx and r11 destroyed); Intel SDM
@@ -24,10 +26,10 @@
 //! than pretending to control them; and a PROT_NONE page is backed by a frame
 //! from the start, so a large reservation costs that much memory.
 
-use crate::cap::CapSet;
+use crate::cap::{CapSet, Resource};
 use crate::linuxfs as fs;
 use crate::linuxthread as threads;
-use crate::proc::{self, LinuxAuxv, ProcessState};
+use crate::proc::{self, LinuxAuxv, ProcessExitReason, ProcessState};
 use crate::{elf, paging, pmm};
 use core::ptr::addr_of_mut;
 
@@ -52,6 +54,13 @@ const AT_FDCWD: u64 = -100i64 as u64;
 const AT_REMOVEDIR: u64 = 0x200;
 
 pub const EPERM: i64 = -1;
+pub const ESRCH: i64 = -3;
+pub const E2BIG: i64 = -7;
+pub const ENOEXEC: i64 = -8;
+pub const ECHILD: i64 = -10;
+pub const ENFILE: i64 = -23;
+pub const EPIPE: i64 = -32;
+pub const ERANGE: i64 = -34;
 pub const ENOENT: i64 = -2;
 pub const EACCES: i64 = -13;
 pub const EMFILE: i64 = -24;
@@ -208,8 +217,7 @@ extern "C" fn linux_dispatch(
         return ENOSYS;
     }
     match num {
-        1 if a1 > 2 => fs::write(a1, a2, a3),
-        1 => proc::sys_write(a1, a2, a3),
+        1 => fs::write(a1, a2, a3),
         0 => fs::read(a1, a2, a3),
         2 => fs::openat(AT_FDCWD, a1, a2),
         3 => fs::close(a1),
@@ -221,25 +229,39 @@ extern "C" fn linux_dispatch(
         10 => sys_mprotect(a1, a2, a3),
         11 => sys_munmap(a1, a2),
         12 => sys_brk(a1),
-        13 => zero_out(a3, 32), // rt_sigaction: old action = default
-        14 => zero_out(a3, 8),  // rt_sigprocmask: old mask = empty
-        72 => fs::fcntl(a1, a2),
+        13 => sys_sigaction(a1, a2, a3),
+        14 => zero_out(a3, 8), // rt_sigprocmask: old mask = empty
+        22 => fs::pipe2(a1, 0),
+        293 => fs::pipe2(a1, a2),
+        32 => fs::fcntl(a1, 0, 0), // dup = F_DUPFD from 0
+        33 => fs::dup_to(a1, a2, 0, true),
+        292 => fs::dup_to(a1, a2, a3, false),
+        72 => fs::fcntl(a1, a2, a3),
+        79 => fs::getcwd(a1, a2),
+        80 => fs::chdir(a1),
         74 | 75 => 0, // fsync, fdatasync: files are RAM, as on tmpfs
         82 => fs::rename(a1, a2),
         83 => fs::mkdir(a1),
         84 => fs::unlinkat(AT_FDCWD, a1, AT_REMOVEDIR),
         87 => fs::unlinkat(AT_FDCWD, a1, 0),
         131 => sys_sigaltstack(a2), // old stack = none
-        16 if a1 <= 2 => ENOTTY,    // ioctl: the console is not a terminal
-        16 => EBADF,
+        16 => fs::ioctl(a1, a2, a3),
         24 => threads::yield_now(),
         35 => threads::sleep(proc::CLOCK_MONOTONIC, 0, a1),
         25 => ENOMEM, // mremap: cannot grow in place; callers then copy
         39 => cur.pid as i64,
         56 => threads::clone(a1, a2, a3, a4, a5),
+        58 => threads::vfork(0),
+        59 => sys_execve(a1, a2, a3),
+        61 => threads::wait4(a1, a2, a3, a4),
+        62 => threads::kill(a1, a2),
+        // tkill and tgkill only to the calling thread, as raise and abort do.
+        200 if a1 as i64 == threads::gettid() => threads::kill(cur.pid as u64, a2),
+        234 if a2 as i64 == threads::gettid() => threads::kill(a1, a3),
+        200 | 234 => ESRCH,
         60 => threads::exit_thread(a1 & 0xFF),
-        231 => proc::exit_current(a1 & 0xFF), // Linux keeps the low 8 bits
-        157 if a1 == 15 => 0,                 // prctl(PR_SET_NAME): the name is not kept
+        231 => threads::end_process(ProcessExitReason::Exited(a1 & 0xFF)), // Linux keeps the low 8 bits
+        157 if a1 == 15 => 0, // prctl(PR_SET_NAME): the name is not kept
         158 => sys_arch_prctl(a1, a2),
         186 => threads::gettid(),
         202 => threads::futex(a1, a2, a3, a4, a5, a6),
@@ -274,6 +296,31 @@ fn zero_out(ptr: u64, len: usize) -> i64 {
     0
 }
 
+/// rt_sigaction. The old action is "default" for all but SIGPIPE. A SIGPIPE
+/// handler would never run, so it counts as ignoring the signal: the writer
+/// then sees -EPIPE.
+fn sys_sigaction(signal: u64, new: u64, old: u64) -> i64 {
+    const SIGPIPE: u64 = 13;
+    let mut was = [0u8; 32]; // the handler is the first word; 1 = ignore
+    let cur = proc::current_process_mut();
+    if signal == SIGPIPE {
+        was[0] = cur.sigpipe_ignored as u8;
+    }
+    let mut handler = [0u8; 8];
+    if new != 0 {
+        if proc::copy_from_user(new, &mut handler).is_err() {
+            return EFAULT;
+        }
+        if signal == SIGPIPE {
+            cur.sigpipe_ignored = handler != [0; 8];
+        }
+    }
+    if old != 0 && proc::copy_to_user(old, &was).is_err() {
+        return EFAULT;
+    }
+    0
+}
+
 /// stack_t { ss_sp, ss_flags = SS_DISABLE (2), ss_size }.
 fn sys_sigaltstack(old: u64) -> i64 {
     let mut st = [0u8; 24];
@@ -303,43 +350,37 @@ fn sys_sched_getaffinity(len: u64, mask: u64) -> i64 {
     8
 }
 
-/// Descriptors 0 to 2 are open; 1 and 2 are always writable; 0 never has
-/// input. Nothing can become ready later, so a call that would wait for ever
-/// is refused.
 fn sys_poll(fds: u64, n: u64, timeout: u64) -> i64 {
-    if n > 16 {
+    if n > 32 {
         return EINVAL;
     }
-    let mut ready = 0;
-    for i in 0..n {
-        let at = match fds.checked_add(i * 8) {
-            Some(a) => a,
-            None => return EFAULT,
-        };
-        let mut p = [0u8; 8]; // struct pollfd { int fd; short events, revents; }
-        if proc::copy_from_user(at, &mut p).is_err() {
-            return EFAULT;
+    let until = threads::in_milliseconds(timeout as i32);
+    loop {
+        let mut ready = 0;
+        for i in 0..n {
+            let at = match fds.checked_add(i * 8) {
+                Some(a) => a,
+                None => return EFAULT,
+            };
+            let mut p = [0u8; 8]; // struct pollfd { int fd; short events, revents; }
+            if proc::copy_from_user(at, &mut p).is_err() {
+                return EFAULT;
+            }
+            let fd = i32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+            let revents = fs::ready(fd, u16::from_le_bytes([p[4], p[5]]));
+            if revents != 0 {
+                ready += 1;
+            }
+            p[6..8].copy_from_slice(&revents.to_le_bytes());
+            if proc::copy_to_user(at, &p).is_err() {
+                return EFAULT;
+            }
         }
-        let fd = i32::from_le_bytes([p[0], p[1], p[2], p[3]]);
-        let events = u16::from_le_bytes([p[4], p[5]]);
-        let revents: u16 = match fd {
-            i32::MIN..=-1 => 0,
-            0 => 0,
-            1 | 2 => events & 0x4, // POLLOUT
-            _ => 0x20,             // POLLNVAL
-        };
-        if revents != 0 {
-            ready += 1;
-        }
-        p[6..8].copy_from_slice(&revents.to_le_bytes());
-        if proc::copy_to_user(at, &p).is_err() {
-            return EFAULT;
+        if ready != 0 || timeout as i32 == 0 || threads::wait(threads::ON_PIPES, 0, u32::MAX, until)
+        {
+            return ready;
         }
     }
-    if ready == 0 && (timeout as i32) < 0 {
-        return EINVAL;
-    }
-    ready
 }
 
 fn rdrand() -> Option<u64> {
@@ -578,14 +619,18 @@ fn u64_at(b: &[u8], off: usize) -> u64 {
     u64::from_le_bytes(t)
 }
 
-/// Load a static ET_EXEC image and start it with `argv` (argv[0] included)
-/// and an empty environment. Returns the PID, ready to run.
-pub fn spawn_elf(
-    name: &str,
-    caps: CapSet,
-    image: &[u8],
-    argv: &[&str],
-) -> Result<usize, &'static str> {
+/// What the ELF headers say about a program that may be started.
+struct Program {
+    entry: u64,
+    loads: [Load; elf::MAX_SEGMENTS],
+    n: usize,
+    phdr: u64,
+    phnum: u64,
+    /// First page after the image.
+    end: u64,
+}
+
+fn check_image(image: &[u8]) -> Result<Program, &'static str> {
     let (entry, loads, n) = elf::parse(image).map_err(|e| e.name())?;
     let phoff = u64_at(image, 32);
     let phnum = u16::from_le_bytes([image[56], image[57]]) as u64;
@@ -608,21 +653,43 @@ pub fn spawn_elf(
     if !entry_ok {
         return Err("entry point is not in an executable segment");
     }
+    Ok(Program {
+        entry,
+        loads,
+        n,
+        phdr,
+        phnum,
+        end: (image_end + PAGE - 1) & !(PAGE - 1),
+    })
+}
 
+fn set_memory(p: &mut proc::Process, program: &Program) {
+    p.heap_base = program.end;
+    p.brk = program.end;
+    p.mmap_cur = MMAP_BASE;
+    p.ustack_top = STACK_TOP;
+}
+
+/// Load a static ET_EXEC image and start it with `argv` (argv[0] included)
+/// and an empty environment. Returns the PID, ready to run.
+pub fn spawn_elf(
+    name: &str,
+    caps: CapSet,
+    image: &[u8],
+    argv: &[&str],
+) -> Result<usize, &'static str> {
+    let program = check_image(image)?;
     let pid = proc::alloc_linux_process(name, caps)?;
-    match build_space(pid, image, &loads[..n], argv, entry, phdr, phnum) {
+    let p = proc::get_process_mut(pid).ok_or("no process")?;
+    match build_space(p.cr3, image, &program, argv, &[]) {
         Ok(rsp) => {
-            let p = proc::get_process_mut(pid).ok_or("no process")?;
             p.linux = true;
-            p.heap_base = (image_end + PAGE - 1) & !(PAGE - 1);
-            p.brk = p.heap_base;
-            p.mmap_cur = MMAP_BASE;
-            p.ustack_top = STACK_TOP;
-            p.context.rip = entry;
+            set_memory(p, &program);
+            p.context.rip = program.entry;
             p.context.rsp = rsp;
             p.context.rflags = 0x202;
             p.state = ProcessState::Ready;
-            proc::write_initial_frame(p.kstack_top, entry, rsp);
+            proc::write_initial_frame(p.kstack_top, program.entry, rsp);
             p.kstack_cur_rsp = p.kstack_top - 160;
             Ok(pid)
         }
@@ -633,20 +700,96 @@ pub fn spawn_elf(
     }
 }
 
+/// Copy the strings a NULL-terminated array of pointers names into `room`.
+fn copy_strings(
+    list: u64,
+    room: &mut &'static mut [u8],
+    out: &mut [&'static str; proc::MAX_ARGS],
+) -> Result<usize, i64> {
+    let mut count = 0;
+    if list == 0 {
+        return Ok(0);
+    }
+    loop {
+        let mut ptr = [0u8; 8];
+        let at = list.checked_add(count as u64 * 8).ok_or(EFAULT)?;
+        proc::copy_from_user(at, &mut ptr).map_err(|_| EFAULT)?;
+        let ptr = u64::from_le_bytes(ptr);
+        if ptr == 0 {
+            break;
+        }
+        if count == out.len() {
+            return Err(E2BIG);
+        }
+        let mut n = 0;
+        loop {
+            let byte = room.get_mut(n..n + 1).ok_or(E2BIG)?;
+            let at = ptr.checked_add(n as u64).ok_or(EFAULT)?;
+            proc::copy_from_user(at, byte).map_err(|_| EFAULT)?;
+            if byte[0] == 0 {
+                break;
+            }
+            n += 1;
+        }
+        let (text, rest) = core::mem::take(room).split_at_mut(n + 1);
+        *room = rest;
+        out[count] = core::str::from_utf8(&text[..n]).map_err(|_| EINVAL)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// execve(2). Arguments, environment and their tables must fit one page, and
+/// be UTF-8. The capabilities stay as they are.
+fn sys_execve(path: u64, argv: u64, envp: u64) -> i64 {
+    // Interrupts are off and nothing below waits, so one buffer is enough.
+    static mut TEXT: [u8; PAGE as usize] = [0; PAGE as usize];
+    let start = || -> Result<(), i64> {
+        let me = proc::current_process();
+        if !me.caps.grants(Resource::ProcessSpawn) {
+            return Err(EPERM);
+        }
+        let image = fs::program(path)?;
+        let program = check_image(image).map_err(|_| ENOEXEC)?;
+        let mut room: &'static mut [u8] = unsafe { &mut *addr_of_mut!(TEXT) };
+        let (mut args, mut envs) = ([""; proc::MAX_ARGS], [""; proc::MAX_ARGS]);
+        // As Linux does, no argv at all becomes one empty string.
+        let argc = copy_strings(argv, &mut room, &mut args)?.max(1);
+        let envc = copy_strings(envp, &mut room, &mut envs)?;
+        let cr3 = proc::create_process_pml4().ok_or(ENOMEM)?;
+        let rsp = match build_space(cr3, image, &program, &args[..argc], &envs[..envc]) {
+            Ok(rsp) => rsp,
+            Err(why) => {
+                unsafe { paging::destroy_user_space(cr3) };
+                return Err(if why.starts_with("out of memory") {
+                    ENOMEM
+                } else {
+                    E2BIG
+                });
+            }
+        };
+        fs::close_on_exec();
+        let p = proc::current_process_mut();
+        p.set_name(args[0].rsplit('/').next().unwrap_or(""));
+        p.image = image;
+        set_memory(p, &program);
+        threads::start_image(cr3, program.entry, rsp);
+        Ok(())
+    };
+    start().err().unwrap_or(0)
+}
+
 type Load = (usize, u64, u64, u64, u64, u32);
 
 fn build_space(
-    pid: usize,
+    cr3: u64,
     image: &[u8],
-    loads: &[Load],
+    program: &Program,
     argv: &[&str],
-    entry: u64,
-    phdr: u64,
-    phnum: u64,
+    envp: &[&str],
 ) -> Result<u64, &'static str> {
-    let cr3 = proc::get_process(pid).ok_or("no process")?.cr3;
     let hhdm = crate::limine::hhdm_offset().ok_or("HHDM required")?;
-    for &(_, vaddr, off, filesz, memsz, flags) in loads {
+    for &(_, vaddr, off, filesz, memsz, flags) in &program.loads[..program.n] {
         let writable = flags & PF_W != 0;
         let end = vaddr + memsz;
         let mut page = vaddr & !(PAGE - 1);
@@ -684,13 +827,13 @@ fn build_space(
     let top_page = STACK_TOP - PAGE;
     let frame = paging::translate_cr3(cr3, top_page).ok_or("stack not mapped")?;
     let auxv = LinuxAuxv {
-        phdr,
+        phdr: program.phdr,
         phent: 56,
-        phnum,
+        phnum: program.phnum,
         pagesz: PAGE,
-        entry,
+        entry: program.entry,
     };
-    let rsp = proc::setup_linux_stack_at(frame, top_page, argv, &[], &auxv)?;
+    let rsp = proc::setup_linux_stack_at(frame, top_page, argv, envp, &auxv)?;
     // AT_RANDOM points at the last 16 bytes; vary them (insecure, see above).
     unsafe {
         core::ptr::copy_nonoverlapping(

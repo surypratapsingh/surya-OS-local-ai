@@ -26,7 +26,7 @@ gcm = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gcm)
 
 VOCAB = ["net:send", "compute:verify", "mem:alloc", "fs:read",
-         "fs:write", "cam:read", "audio:read"]
+         "fs:write", "cam:read", "audio:read", "process:spawn"]
 
 
 def cap_rs(names=VOCAB, reserved_last=True):

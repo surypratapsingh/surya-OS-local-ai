@@ -524,7 +524,7 @@ pub fn run() {
         unbuilt_subsystems
     );
     check(
-        live_subsystems == 3 && unbuilt_subsystems == 5,
+        live_subsystems == 5 && unbuilt_subsystems == 4,
         "cap: capability inventory explicitly gates live subsystems and marks unbuilt as gating nothing (F7)",
         "capability audit failed",
     );

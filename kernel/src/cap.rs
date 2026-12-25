@@ -88,6 +88,10 @@ pub(crate) enum Resource {
     /// What it actually gates today: GATES TOKEN ONLY (in-kernel Ed25519/SHA256 package auth
     /// in trust.rs runs in ring 0; no ring 3 user compute syscall exists).
     ComputeVerify,
+    /// Start another program.
+    /// What it actually gates today: a Linux program making a child process and
+    /// `execve` (linuxthread.rs, linux.rs). The child gets the same set, never more.
+    ProcessSpawn,
     /// Kernel-reserved authority. No process ever holds it (module doc).
     /// What it actually gates today: GATES KERNEL-INTERNAL AUTHORITY (permanently ungrantable).
     Kernel,
@@ -113,6 +117,7 @@ pub(crate) const CAP_REFS: &[&str] = &[
     "fs:write",
     "compute:expression",
     "compute:verify",
+    "process:spawn",
     RESERVED_NAME,
 ];
 
@@ -129,6 +134,7 @@ impl Resource {
             Resource::FsWrite => "fs:write",
             Resource::ComputeExpression => "compute:expression",
             Resource::ComputeVerify => "compute:verify",
+            Resource::ProcessSpawn => "process:spawn",
             Resource::Kernel => RESERVED_NAME,
         }
     }
@@ -145,6 +151,7 @@ impl Resource {
             "fs:write" => Some(Resource::FsWrite),
             "compute:expression" => Some(Resource::ComputeExpression),
             "compute:verify" => Some(Resource::ComputeVerify),
+            "process:spawn" => Some(Resource::ProcessSpawn),
             RESERVED_NAME => Some(Resource::Kernel),
             _ => None,
         }
@@ -161,7 +168,8 @@ impl Resource {
             4 => Some(Resource::FsWrite),
             5 => Some(Resource::ComputeExpression),
             6 => Some(Resource::ComputeVerify),
-            7 => Some(Resource::Kernel),
+            7 => Some(Resource::ProcessSpawn),
+            8 => Some(Resource::Kernel),
             _ => None,
         }
     }
@@ -175,9 +183,10 @@ impl Resource {
             Resource::Microphone => "gating nothing (no microphone driver exists in kernel)",
             Resource::Audio => "gating nothing (no audio driver exists in kernel; HDA planned for K5c)",
             Resource::FsRead => "gates ring 3 file I/O (sys_open, sys_read) over FAT32",
-            Resource::FsWrite => "gating nothing (no filesystem write support exists in kernel)",
+            Resource::FsWrite => "gates a Linux program's RAM files (linuxfs.rs); nothing writes to a disk",
             Resource::ComputeExpression => "gating nothing (mathd evaluator runs in user space, not kernel)",
             Resource::ComputeVerify => "gating token request (in-kernel Ed25519/SHA-256 in trust.rs used in ring 0; no user compute syscall)",
+            Resource::ProcessSpawn => "gates child processes and execve of Linux programs",
             Resource::Kernel => "gating kernel-internal authority (permanently refused by from_manifest)",
         }
     }
@@ -187,8 +196,10 @@ impl Resource {
         match self {
             Resource::FsRead => true,        // in-kernel FAT16 and FAT32 readers exist
             Resource::ComputeVerify => true, // in-kernel Ed25519/SHA256 package authentication exists
+            Resource::FsWrite => true,       // a Linux program's RAM files (linuxfs.rs)
+            Resource::ProcessSpawn => true,  // child processes of Linux programs
             Resource::Kernel => true,        // kernel-internal supervisor authority exists
-            _ => false, // Camera, Microphone, Audio, FsWrite, ComputeExpression gate nothing
+            _ => false, // Camera, Microphone, Audio, ComputeExpression gate nothing
         }
     }
 }
@@ -230,7 +241,7 @@ pub(crate) struct CapError {
 }
 
 /// Upper bound on manifest rows one subject may carry. Distinct grants are
-/// bounded by the vocabulary (7 grantable resources of 8); this bounds the
+/// bounded by the vocabulary (8 grantable resources of 9); this bounds the
 /// raw row count before dedup so a malformed package cannot push unbounded
 /// input at the constructor.
 pub(crate) const MAX_CAPS: usize = 16;

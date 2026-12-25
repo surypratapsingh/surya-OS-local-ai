@@ -168,7 +168,7 @@ vocab = re.findall(r'"([^"]+)"', raw)
 grantable = [v for v in vocab if v != "reserved"]
 RESERVED = "reserved"
 
-if len(grantable) != 7:
+if len(grantable) != 8:
     print(f"  FAIL  unexpected vocabulary: {grantable}")
     sys.exit(1)
 for name in grantable:

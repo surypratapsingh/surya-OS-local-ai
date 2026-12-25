@@ -1,8 +1,9 @@
-//! K6-10: threads of a Linux program: `clone` for threads, `futex`, thread
-//! exit, sleeping, and switching between threads on one CPU.
+//! K6-10, K6-11: threads and child processes of a Linux program: `clone`,
+//! `futex`, `wait4`, `kill`, exit, sleeping, and switching on one CPU.
 //!
-//! One Linux program runs at a time (`proc::run_user_process` returns when it
-//! has ended), so there is one thread table. The process slot in proc.rs keeps
+//! One Linux program runs at a time, with the programs it started
+//! (`proc::run_user_process` returns when the first one has ended, which also
+//! ends all others), so there is one thread table. The process slot in proc.rs keeps
 //! what threads share: address space, capabilities, files. A slot here keeps
 //! what they do not: kernel stack, FS base, x87/SSE registers, waiting state.
 //!
@@ -13,29 +14,44 @@
 //! program has started a second thread.
 //!
 //! Behaviour follows the Linux manual pages clone(2), futex(2),
-//! set_tid_address(2) and _exit(2). Not provided: processes (a clone without
-//! CLONE_THREAD), signals, priority inheritance, more than one CPU.
+//! set_tid_address(2), _exit(2), vfork(2), wait(2) and kill(2). A child process
+//! starts as with vfork: it uses its parent's memory, and the calling thread
+//! waits, until the child calls execve or ends. Rust's std, musl's posix_spawn
+//! and Python's subprocess start programs this way. Not provided: a fork that
+//! copies memory, signal handlers (a signal only ever ends a process), process
+//! groups, priority inheritance, more than one CPU.
 
-use crate::linux::{EAGAIN, EFAULT, EINVAL, ENOSYS, EPERM};
-use crate::proc;
+use crate::cap::Resource;
+use crate::linux::{EAGAIN, ECHILD, EFAULT, EINVAL, ENOSYS, EPERM, ESRCH};
+use crate::proc::{self, ProcessExitReason, ProcessState};
 use core::ptr::{addr_of, addr_of_mut};
 
-/// Threads one program may have, the first one included.
+/// Threads of the running program and all its children together.
 pub const MAX_THREADS: usize = 16;
 const ETIMEDOUT: i64 = -110;
 /// About 1 ms on QEMU's 1 GHz APIC clock with the divide-by-16 of apic.rs;
 /// longer on hardware with a slower clock.
 const TICK: u32 = 62_500;
-const NEVER: u64 = u64::MAX;
+pub const NEVER: u64 = u64::MAX;
 /// What linux.rs's `syscall` entry pushes: 12 registers and the iretq frame.
 const ENTRY_FRAME: u64 = 17 * 8;
+
+/// What a waiting thread waits for: a futex word (the space is the address
+/// space's page table, never this small), or one of these.
+pub const ON_NOTHING: u64 = 0;
+/// Any pipe changing: the waiter looks again.
+pub const ON_PIPES: u64 = 1;
+/// A child ending; the address is the parent's PID.
+const ON_CHILD: u64 = 2;
+/// The child with this PID calling execve or ending.
+const ON_VFORK: u64 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Free,
     Ready,
     Running,
-    /// Until a wake on `wait_addr` (0: none can come) or `deadline`.
+    /// Until a wake on (`wait_space`, `wait_addr`) or `deadline`.
     Waiting,
 }
 
@@ -46,12 +62,14 @@ struct Fpu([u8; 512]);
 #[derive(Clone, Copy)]
 struct Thread {
     state: State,
+    pid: usize,
     tid: u32,
     kstack_top: u64,
     /// Kernel stack pointer while not running.
     ksp: u64,
     fs_base: u64,
     clear_tid: u64,
+    wait_space: u64,
     wait_addr: u64,
     wait_mask: u32,
     deadline: u64,
@@ -61,11 +79,13 @@ struct Thread {
 
 const EMPTY: Thread = Thread {
     state: State::Free,
+    pid: 0,
     tid: 0,
     kstack_top: 0,
     ksp: 0,
     fs_base: 0,
     clear_tid: 0,
+    wait_space: ON_NOTHING,
     wait_addr: 0,
     wait_mask: 0,
     deadline: NEVER,
@@ -75,6 +95,8 @@ const EMPTY: Thread = Thread {
 
 static mut THREADS: [Thread; MAX_THREADS] = [EMPTY; MAX_THREADS];
 static mut CURRENT: usize = 0;
+/// PID of the program `run_user_process` runs.
+static mut ROOT: usize = 0;
 static mut NEXT_TID: u32 = 0;
 static mut TIMER_ON: bool = false;
 /// Switches made by the timer, for the selftest's report.
@@ -127,9 +149,12 @@ pub fn begin(pid: usize, kstack_top: u64) {
     let t = &mut table()[0];
     *t = EMPTY;
     t.state = State::Running;
+    t.pid = pid;
     t.tid = pid as u32;
     t.kstack_top = kstack_top;
+    crate::linuxfs::begin(pid);
     unsafe {
+        ROOT = pid;
         CURRENT = 0;
         // Never equal to a PID, and new for every thread of the program.
         NEXT_TID = 1000;
@@ -137,7 +162,8 @@ pub fn begin(pid: usize, kstack_top: u64) {
     }
 }
 
-/// Back on the kernel's own stack: stop the timer, free the thread stacks.
+/// Back on the kernel's own stack and page table: stop the timer, end the
+/// programs the first one started, free the thread stacks.
 pub fn end() {
     unsafe {
         if TIMER_ON {
@@ -146,6 +172,19 @@ pub fn end() {
         }
         CURRENT = 0;
     }
+    for pid in 1..proc::MAX_PROCS {
+        if proc::get_process(pid).is_some_and(|p| p.linux && p.parent != 0) {
+            unsafe { proc::cleanup_process(pid) };
+        }
+    }
+    // Children whose parent ended before them.
+    for i in 0..MAX_THREADS {
+        let (pid, state) = (table()[i].pid, table()[i].state);
+        if state != State::Free && pid != unsafe { ROOT } && proc::get_process(pid).is_some() {
+            unsafe { proc::cleanup_process(pid) };
+        }
+    }
+    crate::linuxfs::end();
     for t in table()[1..].iter_mut() {
         proc::free_process_kstack(t.kstack_top);
         *t = EMPTY;
@@ -207,6 +246,10 @@ fn switch(to: usize) {
         CURRENT = to;
         core::arch::asm!("fxrstor [{}]", in(reg) next.fpu.0.as_ptr(), options(nostack, readonly));
         proc::wrmsr(proc::MSR_FS_BASE, next.fs_base);
+        if next.pid != proc::current_pid() {
+            proc::set_current_pid(next.pid);
+            proc::load_cr3(proc::current_process().cr3);
+        }
         proc::current_process_mut().fs_base = next.fs_base;
         crate::gdt::set_tss_rsp0(next.kstack_top);
         linux_switch_stack(&mut prev.ksp, next.ksp);
@@ -225,15 +268,16 @@ fn give_up() {
             // Linux would let such a program hang. Nothing else can run here,
             // so waiting for ever would hang the machine: end the program.
             sprintln!("linux: every thread waits for ever; ending the program");
-            proc::exit_current(128 + 9);
+            end_program(128 + 9);
         }
         core::hint::spin_loop();
     }
 }
 
 /// Wait for a wake or the deadline. True if the deadline came first.
-fn wait(addr: u64, mask: u32, deadline: u64) -> bool {
+pub fn wait(space: u64, addr: u64, mask: u32, deadline: u64) -> bool {
     let t = current();
+    t.wait_space = space;
     t.wait_addr = addr;
     t.wait_mask = mask;
     t.deadline = deadline;
@@ -241,6 +285,7 @@ fn wait(addr: u64, mask: u32, deadline: u64) -> bool {
     t.state = State::Waiting;
     give_up();
     let t = current();
+    t.wait_space = ON_NOTHING;
     t.wait_addr = 0;
     t.deadline = NEVER;
     t.timed_out
@@ -271,7 +316,7 @@ pub fn tick() -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// clone and exit
+// clone, execve and exit
 // ---------------------------------------------------------------------------
 
 const CLONE_SETTLS: u64 = 0x8_0000;
@@ -283,9 +328,15 @@ const THREAD_FLAGS: u64 = 0x100 | 0x200 | 0x400 | 0x800 | 0x1_0000 | 0x4_0000;
 const KNOWN: u64 =
     THREAD_FLAGS | CLONE_SETTLS | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID | 0x40_0000;
 
+/// CLONE_VM | CLONE_VFORK | SIGCHLD: vfork, or posix_spawn with its own stack.
+pub const VFORK: u64 = 0x100 | 0x4000 | 17;
+
 pub fn clone(flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> i64 {
+    if flags == VFORK {
+        return vfork(stack);
+    }
     if flags & THREAD_FLAGS != THREAD_FLAGS {
-        return EAGAIN; // a new process: none can be made
+        return EAGAIN; // a fork that copies memory: not provided
     }
     if flags & !KNOWN != 0 || stack == 0 || stack >= crate::uaccess::USER_TOP {
         return EINVAL;
@@ -293,46 +344,54 @@ pub fn clone(flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> i64 {
     if flags & CLONE_SETTLS != 0 && tls >= crate::uaccess::USER_TOP {
         return EPERM; // would fault in wrmsr, in ring 0
     }
-    let slot = match table().iter().position(|t| t.state == State::Free) {
-        Some(i) => i,
-        None => return EAGAIN,
-    };
-    // An ended thread leaves its kernel stack to the next one in the slot.
-    let mut top = table()[slot].kstack_top;
-    if top == 0 {
-        top = match proc::alloc_kstack_slot(proc::MAX_PROCS + slot) {
-            Ok(top) => top,
-            Err(_) => return EAGAIN,
-        };
-    }
-    let parent = current();
     let tid = unsafe {
         NEXT_TID += 1;
         NEXT_TID
     };
-    let child = &mut table()[slot];
-    *child = EMPTY;
-    child.tid = tid;
-    child.kstack_top = top;
-    child.fs_base = if flags & CLONE_SETTLS != 0 {
-        tls
-    } else {
-        unsafe { proc::rdmsr(proc::MSR_FS_BASE) }
+    let child = match new_thread(proc::current_pid(), tid, Some(stack)) {
+        Some(t) => t,
+        None => return EAGAIN,
     };
+    if flags & CLONE_SETTLS != 0 {
+        child.fs_base = tls;
+    }
     if flags & CLONE_CHILD_CLEARTID != 0 {
         child.clear_tid = ctid;
     }
+    if flags & CLONE_PARENT_SETTID != 0 {
+        // As on Linux, a bad address here does not undo the clone.
+        let _ = proc::copy_to_user(ptid, &tid.to_le_bytes());
+    }
+    tid as i64
+}
+
+/// A ready thread that leaves the kernel as the calling one will, but with
+/// rax = 0 and its own stack pointer. None: no slot or no memory.
+fn new_thread(pid: usize, tid: u32, stack: Option<u64>) -> Option<&'static mut Thread> {
+    let slot = table().iter().position(|t| t.state == State::Free)?;
+    // An ended thread leaves its kernel stack to the next one in the slot.
+    let mut top = table()[slot].kstack_top;
+    if top == 0 {
+        top = proc::alloc_kstack_slot(proc::MAX_PROCS + slot).ok()?;
+    }
+    let parent = current();
+    let child = &mut table()[slot];
+    *child = EMPTY;
+    child.pid = pid;
+    child.tid = tid;
+    child.kstack_top = top;
     unsafe {
+        child.fs_base = proc::rdmsr(proc::MSR_FS_BASE);
         core::arch::asm!("fxsave [{}]", in(reg) child.fpu.0.as_mut_ptr(), options(nostack));
-        // The child leaves the kernel as the parent will, with its own stack
-        // pointer (fourth word of the iretq frame) and rax = 0.
         let frame = top - ENTRY_FRAME;
         core::ptr::copy_nonoverlapping(
             (parent.kstack_top - ENTRY_FRAME) as *const u64,
             frame as *mut u64,
             17,
         );
-        *((top - 16) as *mut u64) = stack;
+        if let Some(stack) = stack {
+            *((top - 16) as *mut u64) = stack; // rsp in the iretq frame
+        }
         // What linux_switch_stack pops: six registers, then its return address.
         core::ptr::write_bytes((frame - 56) as *mut u64, 0, 6);
         *((frame - 8) as *mut u64) = linux_child_return as *const () as usize as u64;
@@ -343,11 +402,66 @@ pub fn clone(flags: u64, stack: u64, ptid: u64, ctid: u64, tls: u64) -> i64 {
             crate::apic::start_timer(TICK);
         }
     }
-    if flags & CLONE_PARENT_SETTID != 0 {
-        // As on Linux, a bad address here does not undo the clone.
-        let _ = proc::copy_to_user(ptid, &tid.to_le_bytes());
+    Some(child)
+}
+
+/// `stack` 0 keeps the caller's: the child then runs on it while the caller
+/// waits, as vfork(2) says.
+pub fn vfork(stack: u64) -> i64 {
+    if !proc::current_process().caps.grants(Resource::ProcessSpawn) {
+        return EPERM;
     }
-    tid as i64
+    if stack >= crate::uaccess::USER_TOP {
+        return EINVAL;
+    }
+    let pid = match proc::alloc_linux_child() {
+        Ok(pid) => pid,
+        Err(_) => return EAGAIN,
+    };
+    let stack = if stack == 0 { None } else { Some(stack) };
+    if new_thread(pid, pid as u32, stack).is_none() {
+        unsafe { proc::cleanup_process(pid) };
+        return EAGAIN;
+    }
+    crate::linuxfs::share_with_child(pid);
+    wait(ON_VFORK, pid as u64, u32::MAX, NEVER);
+    pid as i64
+}
+
+/// The current process runs a new image from here on: this thread is its only
+/// one and starts at `entry`. `cr3` is the new, filled address space.
+pub fn start_image(cr3: u64, entry: u64, rsp: u64) {
+    let me = unsafe { CURRENT };
+    let p = proc::current_process_mut();
+    end_borrowers(p.pid);
+    for (i, t) in table().iter_mut().enumerate() {
+        if i != me && t.pid == p.pid {
+            t.state = State::Free;
+        }
+    }
+    let old = p.cr3;
+    p.cr3 = cr3;
+    proc::load_cr3(cr3);
+    if p.borrowed {
+        p.borrowed = false;
+        wake(ON_VFORK, p.pid as u64, u32::MAX, u32::MAX);
+    } else {
+        unsafe { crate::paging::destroy_user_space(old) };
+    }
+    p.fs_base = 0;
+    let t = current();
+    t.tid = p.pid as u32;
+    t.clear_tid = 0;
+    unsafe {
+        proc::wrmsr(proc::MSR_FS_BASE, 0);
+        // Registers zero, then the iretq frame: rip, cs, rflags, rsp, ss.
+        let frame = (t.kstack_top - ENTRY_FRAME) as *mut u64;
+        core::ptr::write_bytes(frame, 0, 12);
+        *frame.add(12) = entry;
+        *frame.add(14) = 0x202;
+        *frame.add(15) = rsp;
+    }
+    crate::linux::reset_fpu();
 }
 
 pub fn gettid() -> i64 {
@@ -359,40 +473,207 @@ pub fn set_tid_address(addr: u64) -> i64 {
     gettid()
 }
 
-/// exit(2): end this thread. The program ends with its last thread, and
+/// exit(2): end this thread. The process ends with its last thread, and
 /// with that thread's exit code (seen on Linux 6.18: linuxselftest.rs).
 pub fn exit_thread(code: u64) -> i64 {
     let t = current();
     if t.clear_tid != 0 && proc::copy_to_user(t.clear_tid, &0u32.to_le_bytes()).is_ok() {
-        wake(t.clear_tid, 1, u32::MAX);
+        wake(proc::current_process().cr3, t.clear_tid, 1, u32::MAX);
     }
     if table()
         .iter()
-        .filter(|t| matches!(t.state, State::Ready | State::Running | State::Waiting))
+        .filter(|other| other.state != State::Free && other.pid == t.pid)
         .count()
         == 1
     {
-        proc::exit_current(code);
+        end_process(ProcessExitReason::Exited(code));
     }
     t.state = State::Free;
     give_up();
     ENOSYS // not reached: nothing switches to a free slot
 }
 
+/// End the whole run with this exit code of the first program.
+fn end_program(code: u64) -> ! {
+    proc::set_current_pid(unsafe { ROOT });
+    proc::exit_current(code)
+}
+
+/// End the current process, all its threads included.
+pub fn end_process(why: ProcessExitReason) -> ! {
+    let pid = proc::current_pid();
+    if pid == unsafe { ROOT } {
+        end_program(match why {
+            ProcessExitReason::Exited(code) => code,
+            // A fault of the first program does not come here (proc.rs).
+            ProcessExitReason::Killed(signal) => 128 + signal,
+            _ => 128 + 9,
+        });
+    }
+    finish(pid, why);
+    loop {
+        give_up(); // returns to nobody: this thread's slot is free
+    }
+}
+
+/// A write to a pipe nobody reads: SIGPIPE ends the process, unless it asked
+/// to ignore that signal (Rust's std and Python do).
+pub fn broken_pipe() {
+    if !proc::current_process().sigpipe_ignored {
+        end_process(ProcessExitReason::Killed(13));
+    }
+}
+
+/// Children still using this process's memory cannot outlive it.
+fn end_borrowers(pid: usize) {
+    for child in 1..proc::MAX_PROCS {
+        if proc::get_process(child).is_some_and(|c| c.borrowed && c.parent == pid) {
+            finish(child, ProcessExitReason::Killed(9));
+        }
+    }
+}
+
+/// Take everything from a child process and tell its parent.
+fn finish(pid: usize, why: ProcessExitReason) {
+    end_borrowers(pid);
+    for t in table().iter_mut().filter(|t| t.pid == pid) {
+        t.state = State::Free;
+    }
+    crate::linuxfs::close_all(pid);
+    for child in 1..proc::MAX_PROCS {
+        if let Some(c) = proc::get_process_mut(child).filter(|c| c.linux && c.parent == pid) {
+            c.parent = 0; // nobody will wait for it
+            if c.state == ProcessState::Exited {
+                unsafe { proc::cleanup_process(child) };
+            }
+        }
+    }
+    let p = match proc::get_process_mut(pid) {
+        Some(p) => p,
+        None => return,
+    };
+    if p.borrowed {
+        p.borrowed = false;
+        wake(ON_VFORK, pid as u64, u32::MAX, u32::MAX);
+    } else {
+        if pid == proc::current_pid() {
+            proc::load_cr3(crate::paging::kernel_pml4());
+        }
+        unsafe { crate::paging::destroy_user_space(p.cr3) };
+    }
+    p.cr3 = 0;
+    p.exit_reason = why;
+    p.state = ProcessState::Exited;
+    if p.parent == 0 {
+        unsafe { proc::cleanup_process(pid) };
+    } else {
+        wake(ON_CHILD, p.parent as u64, u32::MAX, u32::MAX);
+    }
+}
+
+/// The status word of wait(2): exit code in bits 8 to 15, or the signal that
+/// Linux sends for the fault.
+fn wait_status(why: ProcessExitReason) -> u32 {
+    match why {
+        ProcessExitReason::Exited(code) => (code as u32 & 0xFF) << 8,
+        ProcessExitReason::Killed(signal) => signal as u32,
+        ProcessExitReason::Fault { vector, .. } => match vector {
+            0 | 16 | 19 => 8, // SIGFPE
+            1 | 3 => 5,       // SIGTRAP
+            6 => 4,           // SIGILL
+            17 => 7,          // SIGBUS
+            _ => 11,          // SIGSEGV
+        },
+        ProcessExitReason::None => 0,
+    }
+}
+
+/// `usage` is filled with zeros: times are not counted.
+pub fn wait4(which: u64, status: u64, options: u64, usage: u64) -> i64 {
+    const WNOHANG: u64 = 1;
+    let me = proc::current_pid();
+    let which = which as i32;
+    if which == 0 || which < -1 {
+        return EINVAL; // process groups
+    }
+    loop {
+        let mut any = false;
+        for pid in 1..proc::MAX_PROCS {
+            if which != -1 && which as usize != pid {
+                continue;
+            }
+            let child = match proc::get_process(pid) {
+                Some(p) if p.linux && p.parent == me => p,
+                _ => continue,
+            };
+            any = true;
+            if child.state != ProcessState::Exited {
+                continue;
+            }
+            let word = wait_status(child.exit_reason);
+            if (status != 0 && proc::copy_to_user(status, &word.to_le_bytes()).is_err())
+                || (usage != 0 && proc::copy_to_user(usage, &[0u8; 144]).is_err())
+            {
+                return EFAULT;
+            }
+            unsafe { proc::cleanup_process(pid) };
+            return pid as i64;
+        }
+        if !any {
+            return ECHILD;
+        }
+        if options & WNOHANG != 0 {
+            return 0;
+        }
+        wait(ON_CHILD, me as u64, u32::MAX, NEVER);
+    }
+}
+
+/// kill, and tkill or tgkill to the caller itself. No program here has signal
+/// handlers, so SIGABRT, SIGKILL and SIGTERM do what they do by default.
+pub fn kill(pid: u64, signal: u64) -> i64 {
+    let pid = pid as i32;
+    let target = match proc::get_process(pid.max(0) as usize) {
+        Some(p) if pid > 0 && p.linux => p,
+        _ => return ESRCH,
+    };
+    if signal == 0 {
+        return 0;
+    }
+    if !matches!(signal, 6 | 9 | 15) {
+        return EINVAL;
+    }
+    if target.state == ProcessState::Exited {
+        return 0; // ended, not yet waited for
+    }
+    let me = proc::current_process();
+    if target.pid == me.pid {
+        end_process(ProcessExitReason::Killed(signal));
+    }
+    if me.cr3 == target.cr3 {
+        return EPERM; // before execve: it would take away our own memory
+    }
+    if target.pid == unsafe { ROOT } {
+        end_program(128 + signal);
+    }
+    finish(target.pid, ProcessExitReason::Killed(signal));
+    0
+}
+
 // ---------------------------------------------------------------------------
 // futex and sleeping
 // ---------------------------------------------------------------------------
 
-/// Wake up to `n` threads waiting on `addr` whose mask shares a bit.
-fn wake(addr: u64, n: u32, mask: u32) -> i64 {
+/// Wake up to `n` threads waiting on (`space`, `addr`) whose mask shares a bit.
+pub fn wake(space: u64, addr: u64, n: u32, mask: u32) -> i64 {
     let mut woken = 0;
     let cur = unsafe { CURRENT };
     for i in 1..MAX_THREADS {
         let t = &mut table()[(cur + i) % MAX_THREADS];
         if woken < n
             && t.state == State::Waiting
+            && t.wait_space == space
             && t.wait_addr == addr
-            && addr != 0
             && t.wait_mask & mask != 0
         {
             t.state = State::Ready;
@@ -422,6 +703,14 @@ fn read_time(ptr: u64) -> Result<u64, i64> {
         .min(NEVER - 1))
 }
 
+/// `ms` from now as a deadline; negative: never.
+pub fn in_milliseconds(ms: i32) -> u64 {
+    match u64::try_from(ms) {
+        Ok(ms) => now_ns().saturating_add(ms * 1_000_000),
+        Err(_) => NEVER,
+    }
+}
+
 /// A time on `clock` as a deadline on the monotonic clock.
 fn deadline(clock: u64, time: u64, absolute: bool) -> u64 {
     let since = if absolute && clock == proc::CLOCK_REALTIME {
@@ -446,6 +735,7 @@ pub fn futex(addr: u64, op: u64, val: u64, arg4: u64, addr2: u64, val3: u64) -> 
     const REALTIME: u64 = 256;
     let (op, realtime) = (op & 0xFFFF_FFFF & !PRIVATE & !REALTIME, op & REALTIME != 0);
     let (val, mask) = (val as u32, val3 as u32);
+    let space = proc::current_process().cr3;
     if !addr.is_multiple_of(4) {
         return EINVAL;
     }
@@ -479,14 +769,14 @@ pub fn futex(addr: u64, op: u64, val: u64, arg4: u64, addr2: u64, val3: u64) -> 
                 return e;
             }
             let mask = if op == WAIT { u32::MAX } else { mask };
-            if wait(addr, mask, until) {
+            if wait(space, addr, mask, until) {
                 ETIMEDOUT
             } else {
                 0
             }
         }
-        WAKE => wake(addr, val, u32::MAX),
-        WAKE_BITSET => wake(addr, val, mask),
+        WAKE => wake(space, addr, val, u32::MAX),
+        WAKE_BITSET => wake(space, addr, val, mask),
         REQUEUE | CMP_REQUEUE => {
             if !addr2.is_multiple_of(4) || (val as i32) < 0 || (arg4 as i32) < 0 {
                 return EINVAL;
@@ -497,10 +787,14 @@ pub fn futex(addr: u64, op: u64, val: u64, arg4: u64, addr2: u64, val3: u64) -> 
                     return e;
                 }
             }
-            let woken = wake(addr, val, u32::MAX);
+            let woken = wake(space, addr, val, u32::MAX);
             let mut moved = 0;
             for t in table().iter_mut() {
-                if moved < arg4 as u32 && t.state == State::Waiting && t.wait_addr == addr {
+                if moved < arg4 as u32
+                    && t.state == State::Waiting
+                    && t.wait_space == space
+                    && t.wait_addr == addr
+                {
                     t.wait_addr = addr2;
                     moved += 1;
                 }
@@ -520,7 +814,7 @@ pub fn sleep(clock: u64, flags: u64, time: u64) -> i64 {
     }
     match read_time(time) {
         Ok(t) => {
-            wait(0, 0, deadline(clock, t, flags & 1 != 0));
+            wait(ON_NOTHING, 0, 0, deadline(clock, t, flags & 1 != 0));
             0
         }
         Err(e) => e,

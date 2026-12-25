@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """K6-8 verdict: programs on Nucleus against the same files on Linux.
 
-The selftest image runs HELLO.ELF, FSPROBE.ELF and THREADS.ELF once, each mathd
+The selftest image runs HELLO.ELF, FSPROBE.ELF, THREADS.ELF and SPAWN.ELF once, each mathd
 test binary (*.TST) twice (one test thread, then four), and MATHD.ELF once per line of
 CLAIMS.TXT in ring 3, and prints their output between K6_RUN_BEGIN and
 K6_RUN_END (kernel/src/linuxselftest.rs). This runs the same files with the
 same arguments on this machine and compares every byte of output and every
-exit code. (`--skip python`: one ledger test starts python3, and Nucleus has
-no exec.) Linux is the oracle; nothing here knows what the output should be.
+exit code. (`--skip python`: one ledger test starts python3, which is not on
+the image.) Linux is the oracle; nothing here knows what the output should be.
 
 It also checks the verdicts against SymPy (expected.txt): a claim SymPy calls
 false must not come out Verified.
@@ -128,6 +128,8 @@ def main() -> int:
             return 1
     with tempfile.TemporaryDirectory() as scratch:
         linux["fsprobe"] = linux_run(k6 / "FSPROBE.ELF", ["fs-probe"], scratch)
+    with tempfile.TemporaryDirectory() as scratch:
+        linux["spawn"] = linux_run(k6 / "SPAWN.ELF", ["spawn-probe"], scratch)
     linux["threads"] = linux_run(k6 / "THREADS.ELF", ["thread-probe"])
     linux["hello"] = linux_run(k6 / "HELLO.ELF", ["hello-musl", "one", "two words"])
     problems: list[str] = []

@@ -18,10 +18,15 @@ fn module(name: &str) -> Option<&'static [u8]> {
     Some(unsafe { core::slice::from_raw_parts(m.address as *const u8, m.size as usize) })
 }
 
-fn run_one(label: &str, caps: CapSet, image: &[u8], argv: &[&str]) {
+fn run_one(label: &str, caps: CapSet, image: &'static [u8], argv: &[&str]) {
     sprintln!("K6_RUN_BEGIN {}", label);
     let pid = match linux::spawn_elf(argv[0], caps, image, argv) {
-        Ok(pid) => pid,
+        Ok(pid) => {
+            if let Some(p) = proc::get_process_mut(pid) {
+                p.image = image;
+            }
+            pid
+        }
         Err(e) => {
             sprintln!("K6_RUN_END {} not-started: {}", label, e);
             return;
@@ -70,8 +75,18 @@ fn run_code(code: &[u8]) -> ProcessExitReason {
 }
 
 fn run_code_with(caps: CapSet, code: &[u8]) -> ProcessExitReason {
-    match linux::spawn_elf("tiny", caps, &Tiny::new(code).0, &["tiny"]) {
+    static mut IMAGE: Tiny = Tiny([0; 256]);
+    // One program runs at a time, so nothing else reads the last image.
+    let image: &'static [u8] = unsafe {
+        let slot = &mut *core::ptr::addr_of_mut!(IMAGE);
+        *slot = Tiny::new(code);
+        &slot.0
+    };
+    match linux::spawn_elf("tiny", caps, image, &["tiny"]) {
         Ok(pid) => {
+            if let Some(p) = proc::get_process_mut(pid) {
+                p.image = image;
+            }
             let why = proc::run_user_process(pid);
             let _ = proc::reap_process(pid);
             why
@@ -339,6 +354,154 @@ fn run_hostile() -> (u64, u64) {
         "a fault in one thread ends the whole program",
     );
 
+    // Child processes (K6-11). mov eax, 58; syscall (vfork)
+    const VFORK: [u8; 7] = [0xB8, 58, 0, 0, 0, 0x0F, 0x05];
+    check(
+        rax_after(&VFORK) == errno(1),
+        "vfork without process:spawn is -EPERM",
+    );
+    // clone(CLONE_VM | CLONE_VFORK | SIGCHLD, 0)
+    let r = rax_after(&[
+        0xB8, 56, 0, 0, 0, 0xBF, 0x11, 0x41, 0, 0, 0x31, 0xF6, 0x0F, 5,
+    ]);
+    check(
+        r == errno(1),
+        "a child by clone without process:spawn is -EPERM",
+    );
+    // execve(path at 0x400000, 0, 0): the permission comes before the path
+    let exec = [
+        0xB8, 59, 0, 0, 0, 0xBF, 0, 0, 0x40, 0, 0x31, 0xF6, 0x31, 0xD2, 0x0F, 5,
+    ];
+    let r = run_code_with(rw, &with_exit(&exec).0);
+    check(r == errno(1), "execve without process:spawn is -EPERM");
+    let spawn = CapSet::from_manifest(&[("process:spawn", true)]).unwrap_or(CapSet::new());
+    let r = run_code_with(spawn, &with_exit(&exec).0);
+    check(r == errno(13), "execve without fs:read is -EACCES");
+
+    // vfork; the child tries open(0x400000, O_RDONLY) and exits with the
+    // result; wait4(-1, rsp - 64, 0, 0); exit(the byte above the signal)
+    let r = run_code_with(
+        spawn,
+        &[
+            0xB8, 58, 0, 0, 0, 0x0F, 5, 0x85, 0xC0, 0x75, 0x17, 0xB8, 2, 0, 0, 0, 0xBF, 0, 0, 0x40,
+            0, 0x31, 0xF6, 0x0F, 5, 0x89, 0xC7, 0xB8, 60, 0, 0, 0, 0x0F, 5, 0xBF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0x48, 0x8D, 0x74, 0x24, 0xC0, 0x31, 0xD2, 0x4D, 0x31, 0xD2, 0xB8, 61, 0, 0, 0,
+            0x0F, 5, 0x0F, 0xB6, 0x7C, 0x24, 0xC1, 0xB8, 60, 0, 0, 0, 0x0F, 5,
+        ],
+    );
+    check(r == errno(13), "a child has no permission its parent lacks");
+
+    // Every child starts the next until vfork fails; each then exits with 77
+    let r = run_code_with(
+        spawn,
+        &[
+            0xB8, 58, 0, 0, 0, 0x0F, 5, 0x85, 0xC0, 0x74, 0xF5, 0xBF, 77, 0, 0, 0, 0xB8, 60, 0, 0,
+            0, 0x0F, 5,
+        ],
+    );
+    check(
+        r == ProcessExitReason::Exited(77),
+        "endless children stop at the limit and the first program goes on",
+    );
+
+    // vfork; the child runs ud2; the parent exits with 5
+    let r = run_code_with(
+        spawn,
+        &[
+            0xB8, 58, 0, 0, 0, 0x0F, 5, 0x85, 0xC0, 0x75, 2, 0x0F, 0x0B, 0xBF, 5, 0, 0, 0, 0xB8,
+            60, 0, 0, 0, 0x0F, 5,
+        ],
+    );
+    check(
+        r == ProcessExitReason::Exited(5),
+        "a fault in a child before execve leaves its parent running",
+    );
+
+    // vfork; the child stores 7 on the stack both use, and the parent exits
+    // with what it finds there
+    let r = run_code_with(
+        spawn,
+        &[
+            0xb8, 0x3a, 0x0, 0x0, 0x0, 0xf, 0x5, 0x85, 0xc0, 0x75, 0x9, 0xc6, 0x44, 0x24, 0x9c,
+            0x7, 0x31, 0xff, 0xeb, 0x5, 0xf, 0xb6, 0x7c, 0x24, 0x9c, 0xb8, 0x3c, 0x0, 0x0, 0x0,
+            0xf, 0x5,
+        ],
+    );
+    check(
+        r == ProcessExitReason::Exited(7),
+        "vfork's parent waits and shares its memory with the child",
+    );
+
+    // First run: arch_prctl(SET_FS, 0x400078), rbx = r12 = 1, then
+    // execve("/proc/self/exe", [path, path], 0). With argc = 2: exit(1) if
+    // rbx or r12 is not zero, else read fs:[0], which faults at the FS base.
+    let both = CapSet::from_manifest(&[("fs:read", true), ("process:spawn", true)])
+        .unwrap_or(CapSet::new());
+    let r = run_code_with(
+        both,
+        &[
+            0x83, 0x3c, 0x24, 0x2, 0x74, 0x3b, 0xbf, 0x2, 0x10, 0x0, 0x0, 0xbe, 0x78, 0x0, 0x40,
+            0x0, 0xb8, 0x9e, 0x0, 0x0, 0x0, 0xf, 0x5, 0xbb, 0x1, 0x0, 0x0, 0x0, 0x41, 0xbc, 0x1,
+            0x0, 0x0, 0x0, 0x6a, 0x0, 0xb8, 0xd7, 0x0, 0x40, 0x0, 0x50, 0x50, 0x48, 0x89, 0xe6,
+            0x31, 0xd2, 0x48, 0x89, 0xc7, 0xb8, 0x3b, 0x0, 0x0, 0x0, 0xf, 0x5, 0xbf, 0x63, 0x0,
+            0x0, 0x0, 0xeb, 0x17, 0x4c, 0x9, 0xe3, 0xbf, 0x1, 0x0, 0x0, 0x0, 0x75, 0xd, 0x64, 0x8b,
+            0x4, 0x25, 0x0, 0x0, 0x0, 0x0, 0xbf, 0x62, 0x0, 0x0, 0x0, 0xb8, 0x3c, 0x0, 0x0, 0x0,
+            0xf, 0x5, 0x2f, 0x70, 0x72, 0x6f, 0x63, 0x2f, 0x73, 0x65, 0x6c, 0x66, 0x2f, 0x65, 0x78,
+            0x65, 0x0,
+        ],
+    );
+    check(
+        matches!(
+            r,
+            ProcessExitReason::Fault {
+                vector: 14,
+                cr2: 0,
+                ..
+            }
+        ),
+        "execve leaves nothing of the old program in rbx, r12 or the FS base",
+    );
+
+    // vfork in a vfork; the innermost child does kill(getpid() - 1, SIGKILL),
+    // its parent, and exits with the result; the others pass it on by wait4.
+    let r = run_code_with(
+        spawn,
+        &[
+            0xb8, 0x3a, 0x0, 0x0, 0x0, 0xf, 0x5, 0x85, 0xc0, 0x75, 0x2a, 0xb8, 0x3a, 0x0, 0x0, 0x0,
+            0xf, 0x5, 0x85, 0xc0, 0x75, 0x1f, 0xb8, 0x27, 0x0, 0x0, 0x0, 0xf, 0x5, 0x8d, 0x78,
+            0xff, 0xbe, 0x9, 0x0, 0x0, 0x0, 0xb8, 0x3e, 0x0, 0x0, 0x0, 0xf, 0x5, 0x89, 0xc7, 0xb8,
+            0x3c, 0x0, 0x0, 0x0, 0xf, 0x5, 0xbf, 0xff, 0xff, 0xff, 0xff, 0x48, 0x8d, 0x74, 0x24,
+            0xc0, 0x31, 0xd2, 0x45, 0x31, 0xd2, 0xb8, 0x3d, 0x0, 0x0, 0x0, 0xf, 0x5, 0xf, 0xb6,
+            0x7c, 0x24, 0xc1, 0xb8, 0x3c, 0x0, 0x0, 0x0, 0xf, 0x5,
+        ],
+    );
+    check(
+        r == errno(1),
+        "a child cannot kill a process whose memory it runs in",
+    );
+
+    // kill(target, SIGKILL): the kernel's own PID or group, everybody, nobody
+    let mut quiet = true;
+    for target in [0u32, u32::MAX, 0x7FFF_FFFF] {
+        // mov edi, target; mov esi, 9; mov eax, 62; syscall
+        let mut code = [
+            0xBF, 0, 0, 0, 0, 0xBE, 9, 0, 0, 0, 0xB8, 62, 0, 0, 0, 0x0F, 5,
+        ];
+        code[1..5].copy_from_slice(&target.to_le_bytes());
+        quiet &= run_code_with(spawn, &with_exit(&code).0) == errno(3);
+    }
+    check(quiet, "kill reaches no kernel process, group or unused PID");
+
+    // wait4(-1, 0, 0, 0) with no child
+    let r = rax_after(&[
+        0xB8, 61, 0, 0, 0, 0xBF, 0xFF, 0xFF, 0xFF, 0xFF, 0x31, 0xF6, 0x31, 0xD2, 0x4D, 0x31, 0xD2,
+        0x0F, 5,
+    ]);
+    check(
+        r == errno(10),
+        "waiting without a child is -ECHILD, not for ever",
+    );
+
     let ok = Tiny::new(&EXIT_RAX).0;
     let refused = |edit: &dyn Fn(&mut [u8; 256])| {
         let mut b = ok;
@@ -421,6 +584,15 @@ fn run_programs() {
             "linux gate:  the timer switched threads {} times",
             linuxthread::preempted()
         );
+    }
+    if let Some(spawn) = module("SPAWN.ELF") {
+        let caps = CapSet::from_manifest(&[
+            ("fs:read", true),
+            ("fs:write", true),
+            ("process:spawn", true),
+        ])
+        .unwrap_or(CapSet::new());
+        run_one("spawn", caps, spawn, &["spawn-probe"]);
     }
     // mathd's own test binaries, unmodified: every module named *.TST.
     let mut tests = 0u64;
