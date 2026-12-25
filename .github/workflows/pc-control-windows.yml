@@ -1,0 +1,41 @@
+# N7 and N7b on a real Windows desktop: the PC control pieces that the Linux
+# jobs cannot run (UI Automation clicks and typing, tasklist/taskkill, the
+# Windows system reader). See novacore/tests/windows_ui_check.py.
+
+name: pc-control-windows
+
+on:
+  push:
+    paths:
+      - "novacore/src/novacore/uiauto.py"
+      - "novacore/src/novacore/desktop.py"
+      - "novacore/src/novacore/pccontrol.py"
+      - "novacore/src/novacore/capabilities.py"
+      - "novacore/tests/test_uiauto.py"
+      - "novacore/tests/windows_ui_check.py"
+      - ".github/workflows/pc-control-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: novacore
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests (the same ones Linux runs)
+        env:
+          PYTHONPATH: src;tests
+        run: python -m unittest -v tests.test_uiauto tests.test_pccontrol.QuickCommandTests
+
+      - name: Drive a real window
+        env:
+          PYTHONPATH: src
+        run: python tests/windows_ui_check.py

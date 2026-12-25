@@ -76,10 +76,9 @@ pub(crate) enum Resource {
     /// What it actually gates today: GATES TOKEN ONLY (in-kernel FAT16/FAT32 readers exist;
     /// ring 3 user fd read syscalls are deferred to K6-0).
     FsRead,
-    /// Write to the filesystem. No kernel implementation exists yet, so
-    /// this currently denies for everyone — fail-closed by absence of the
-    /// operation, not by a stub that lies.
-    /// What it actually gates today: GATING NOTHING (kernel is strictly read-only).
+    /// Write to the filesystem.
+    /// What it actually gates today: a Linux program's private RAM files
+    /// (linuxfs.rs). No kernel code writes to a disk.
     FsWrite,
     /// Evaluate an expression (the `mathd` payload's manifest declares this,
     /// per `docs/manifest-format.md` and the C2 fixtures).

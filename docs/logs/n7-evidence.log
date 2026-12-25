@@ -1,0 +1,96 @@
+N7 evidence log: PC control after OpenUltron (branch n7/pc-control)
+Written 2026-12-15T04:44:15Z on Linux 6.18.44-fc-v1782, Python 3.13.18
+
+== 1. New tests (tests/test_pccontrol.py), verbose ==
+test_a_quick_command_runs_without_any_model (tests.test_pccontrol.AssistantQuickTests.test_a_quick_command_runs_without_any_model) ... ok
+test_closing_asks_first_and_no_cancels (tests.test_pccontrol.AssistantQuickTests.test_closing_asks_first_and_no_cancels) ... ok
+test_with_pc_control_off_the_words_are_chat (tests.test_pccontrol.AssistantQuickTests.test_with_pc_control_off_the_words_are_chat) ... ok
+test_closing_and_cleaning_always_wait_for_a_yes (tests.test_pccontrol.BridgeTests.test_closing_and_cleaning_always_wait_for_a_yes) ... ok
+test_linux_volume_argv (tests.test_pccontrol.BridgeTests.test_linux_volume_argv) ... ok
+test_off_unless_the_owner_turns_it_on (tests.test_pccontrol.BridgeTests.test_off_unless_the_owner_turns_it_on) ... ok
+test_system_info_and_volume (tests.test_pccontrol.BridgeTests.test_system_info_and_volume) ... ok
+test_the_close_line_says_how_many_are_running (tests.test_pccontrol.BridgeTests.test_the_close_line_says_how_many_are_running) ... ok
+test_web_open_opens_only_listed_sites (tests.test_pccontrol.BridgeTests.test_web_open_opens_only_listed_sites) ... ok
+test_only_the_listed_program_of_this_user_is_asked_to_quit (tests.test_pccontrol.CloseRealProcessTests.test_only_the_listed_program_of_this_user_is_asked_to_quit) ... ok
+test_mcp_may_not_close_apps_or_delete_files (tests.test_pccontrol.ConfigTests.test_mcp_may_not_close_apps_or_delete_files) ... ok
+test_sites_must_be_https_addresses (tests.test_pccontrol.ConfigTests.test_sites_must_be_https_addresses) ... ok
+test_the_linux_reader_on_a_hand_written_tree (tests.test_pccontrol.InfoTests.test_the_linux_reader_on_a_hand_written_tree) ... ok
+test_the_sentence_from_hand_written_numbers (tests.test_pccontrol.InfoTests.test_the_sentence_from_hand_written_numbers) ... ok
+test_this_computer_agrees_with_free_and_df (tests.test_pccontrol.InfoTests.test_this_computer_agrees_with_free_and_df) ... ok
+test_unknown_parts_are_said_to_be_unknown (tests.test_pccontrol.InfoTests.test_unknown_parts_are_said_to_be_unknown) ... ok
+test_nothing_comes_out_for_an_action_that_is_not_available (tests.test_pccontrol.QuickCommandTests.test_nothing_comes_out_for_an_action_that_is_not_available) ... ok
+test_the_hand_written_table (tests.test_pccontrol.QuickCommandTests.test_the_hand_written_table) ... ok
+test_a_file_swapped_for_a_link_after_the_scan_is_skipped (tests.test_pccontrol.TempCleanTests.test_a_file_swapped_for_a_link_after_the_scan_is_skipped) ... ok
+test_a_whole_drive_is_never_the_temp_folder (tests.test_pccontrol.TempCleanTests.test_a_whole_drive_is_never_the_temp_folder) ... ok
+test_only_the_owners_old_regular_files_inside_go (tests.test_pccontrol.TempCleanTests.test_only_the_owners_old_regular_files_inside_go) ... ok
+test_the_offer_shows_count_and_size_and_deletes_nothing (tests.test_pccontrol.TempCleanTests.test_the_offer_shows_count_and_size_and_deletes_nothing) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 0.345s
+
+OK
+
+== 2. Planted breaks (script docs/logs/n7-plants.py, each applied alone, then restored) ==
+CAUGHT  temp.clean no longer needs a yes: FAILED (failures=2)
+CAUGHT  apps.close no longer needs a yes: FAILED (failures=2)
+CAUGHT  scan counts links and pipes: FAILED (failures=3)
+CAUGHT  scan ignores the file owner: FAILED (failures=3)
+CAUGHT  clean does not check again before deleting: FAILED (failures=1)
+CAUGHT  clean re-check removed (regular file): FAILED (failures=1)
+CAUGHT  closing ignores the process owner: FAILED (failures=1)
+CAUGHT  closing kills with SIGKILL: FAILED (failures=1)
+CAUGHT  closing matches a name inside the program's name: FAILED (failures=1)
+CAUGHT  quick command ignores availability: FAILED (failures=4)
+CAUGHT  quick command allows over 100: FAILED (failures=1)
+CAUGHT  site wins over an app of the same name: FAILED (failures=1)
+CAUGHT  quick command skips the yes: FAILED (failures=1)
+CAUGHT  pc_control gate removed: FAILED (failures=1)
+CAUGHT  http sites allowed: FAILED (failures=1)
+CAUGHT  pactl gets a step, not a level: FAILED (failures=1)
+CAUGHT  whole drive allowed as temp folder: FAILED (failures=1)
+CAUGHT  MCP may delete files: FAILED (failures=1)
+ALL PLANTS CAUGHT
+
+== 3. Live run on this Linux computer: real LinuxPlatform, no model, confirm_all_actions = true ==
+(pactl and xdg-open are not installed here, so volume.set fails truthfully and web.open was declined)
+you> how is my pc doing
+nova> NOVA would tell you how this computer is doing (CPU, memory, disk, battery) (system.info). Type yes to do it, or no to cancel.
+you> yes
+nova> CPU: 4 cores, load 0.45 over the last minute. Memory: 0.4 GB of 16.9 GB in use (2%). Disk: 60.6 GB free of 270.6 GB. Battery: none found (a desktop, or not readable). Up for 0 h 15 min.
+you> set the volume to 40
+nova> NOVA would set the volume to 40% (volume.set). Type yes to do it, or no to cancel.
+you> yes
+nova> volume.set failed: pactl is not installed on this computer
+you> open youtube
+nova> NOVA would open the website "youtube" (https://www.youtube.com) (web.open). Type yes to do it, or no to cancel.
+you> no
+nova> Cancelled. Nothing was done.
+you> close sleeper
+nova> NOVA would close the application "sleeper" (1 running; unsaved work in it may be lost) (apps.close). Type yes to do it, or no to cancel.
+you> yes
+nova> Asked "sleeper" to quit (1 process).
+you> clean my temp files
+nova> NOVA would delete 2 of your files (4.2 MB) older than a day from /tmp/n7demo-egfbd651/tmp (temp.clean). Type yes to do it, or no to cancel.
+you> no
+nova> Cancelled. Nothing was done.
+you> clean my temp files
+nova> NOVA would delete 2 of your files (4.2 MB) older than a day from /tmp/n7demo-egfbd651/tmp (temp.clean). Type yes to do it, or no to cancel.
+you> yes
+nova> Deleted 2 old temp files, 4.2 MB freed.
+sleeper return code: -15
+left in temp: ['today.log']
+
+== 4. Oracles for system.info on this computer ==
+               total        used        free      shared  buff/cache   available
+Mem:     16868556800   378404864 16333729792    18460672   391000064 16490151936
+Swap:              0           0           0
+   1B-blocks       Avail
+270553174016 60591808512
+
+== 5. Full novacore suite ==
+FAIL: test_the_hand_written_test_set_meets_the_gate (test_intent.GateTests.test_the_hand_written_test_set_meets_the_gate)
+FAIL: test_environment_is_scrubbed (test_llm_privacy.LLMPrivacyTests.test_environment_is_scrubbed)
+Ran 452 tests in 27.287s
+FAILED (failures=2, skipped=4)
+Known before N7: GateTests fails on purpose (command model v5 failed test5, AGENTS.md rules 7 and 8);
+test_environment_is_scrubbed fails only because this shell's Python sets LC_CTYPE (passes in CI).

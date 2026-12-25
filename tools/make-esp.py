@@ -35,6 +35,7 @@ same rules from the spec (tools/verify-disk.py); it does not trust this file.
 
 from __future__ import annotations
 
+import re
 import struct
 import sys
 import zlib
@@ -307,6 +308,14 @@ def build_gpt_image(esp_fat: bytes) -> bytes:
     return bytes(img)
 
 
+def set_image_sectors(sectors: int) -> None:
+    """Resize the image; the three layout constants above move together."""
+    global IMAGE_SECTORS, BACKUP_ENTRIES_LBA, ESP_SECTORS
+    IMAGE_SECTORS = sectors
+    BACKUP_ENTRIES_LBA = IMAGE_SECTORS - 1 - 32
+    ESP_SECTORS = BACKUP_ENTRIES_LBA - PART_START_LBA
+
+
 def main() -> int:
     if len(sys.argv) < 4:
         print("usage: make-esp.py <kernel_dir> <limine_bin_dir> <out.hdd> [kernel_elf]")
@@ -330,13 +339,21 @@ def main() -> int:
     # it on the ESP (limine-selftest.conf does, limine.conf does not), and
     # then a missing file must be loud, not silently absent.
     corpus_path = kernel_dir / "src" / "fat32_corpus.img"
-    wants_corpus = "module_path" in conf.decode("utf-8", "replace")
+    wants_corpus = "fat32-corpus.img" in conf.decode("utf-8", "replace")
     corpus = corpus_path.read_bytes() if wants_corpus and corpus_path.exists() else None
     if corpus is None and wants_corpus:
         raise SystemExit(
             "make-esp: boot config references a module but "
             f"{corpus_path} is missing (run tools/gen-fat32-corpus.py)"
         )
+
+    # K6-8 programs: every module the config loads besides the corpus. They do
+    # not fit in 40 MiB next to it, so an image that carries them is 64 MiB.
+    # The production config loads no module and keeps its size.
+    modules = re.findall(r"^\s*module_path: boot\(1\):/(\S+)", conf.decode("utf-8", "replace"), re.M)
+    programs = [name for name in modules if name != "fat32-corpus.img"]
+    if programs:
+        set_image_sectors(131072)
 
     fat = Fat16(ESP_SECTORS)
 
@@ -382,6 +399,13 @@ def main() -> int:
     # (4 = LIMINE dir and 5 = NOVAESP label are taken; add_file asserts).
     if corpus is not None:
         fat.add_file(fat.root, 8, "fat32-corpus.img", corpus)
+
+    # Plain 8.3 names, so each takes one root slot (from 9) and no LFN entries.
+    for slot, name in enumerate(programs, start=9):
+        source = kernel_dir.parent / "build" / "k6" / name
+        if not source.exists():
+            raise SystemExit(f"make-esp: boot config loads {name} but {source} is missing (run scripts/build-k6-user.sh)")
+        fat.add_file(fat.root, slot, name, source.read_bytes())
 
     img = build_gpt_image(bytes(fat.image_bytes()))
     out.parent.mkdir(parents=True, exist_ok=True)

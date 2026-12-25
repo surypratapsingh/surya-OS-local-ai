@@ -1,0 +1,25 @@
+Boot-stack guard page was put in free memory (found and fixed 2026-12-24, while adding K6-8)
+
+SYMPTOM: with a larger boot image the selftest kernel died after "mem gate: phase 4":
+  NOVA_FAULT: vector 14 at rip=0xffffffff8002cfde
+    error code: 0x0
+    cr2:        0xffff80001d7ff000
+  (guard:  ... guard page 0xffff80001d7ff000 is now not-present)
+
+CAUSE: main.rs took the stack to be the two 2 MiB-aligned windows around rsp. Limine's stack is 4 MiB with no
+such alignment. A debug line printed the memory-map entry that holds the guard page (type 0 = usable):
+  DBG guard pa 0x1d7ff000 rsp 0xffff80001dbfc160 in memmap 0x100000+0x1d706000 type 0
+So the guard was unmapped over a frame the allocator owns, and the first allocation to reach it faulted.
+Whether that happens depends on the memory layout, so an ordinary boot could hit it too.
+
+WHY THE SELFTEST MISSED IT: phase 1 compared direct-map (virtual) window addresses with the map's physical
+ones, and with physical frames from the allocator. Those never match, so both checks could only pass.
+
+FIX: memselftest::capture_boot_stack places the guard inside the stack; install_boot_guard asserts that the
+page lies in a bootloader-reclaimable entry; phase 1 compares physical with physical.
+
+THE CORRECTED CHECKS AGAINST THE OLD CAPTURE CODE:
+  FAIL  boot-stack windows lie in no USABLE region (not handout-eligible) - a boot-stack 2 MiB window intersects a USABLE memmap entry
+  FAIL  64-frame probe never returns a frame inside the boot-stack windows - alloc_frame handed out a frame the boot stack occupies
+  boot guard: page 0x1d7ff000 is not bootloader stack memory
+With the fix the whole selftest passes: docs/logs/k6-8-linux-programs.log.

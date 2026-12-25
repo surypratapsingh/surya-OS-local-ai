@@ -906,6 +906,32 @@ pub fn map_user_page(
     Ok(())
 }
 
+/// Take the user bit away from one mapped page (PROT_NONE). The frame stays;
+/// `map_user_page` with the same frame gives access back.
+pub fn hide_user_page(pml4_phys: u64, vpage: u64) {
+    let hhdm = match crate::limine::hhdm_offset() {
+        Some(h) if vpage < 0x0000_8000_0000_0000 => h,
+        _ => return,
+    };
+    lock();
+    unsafe {
+        let mut table = pml4_phys & ADDR_MASK;
+        for shift in [39, 30, 21, 12] {
+            let at = hhdm + table + ((vpage >> shift) & 0x1FF) * 8;
+            let entry = pmm::read_va(at);
+            if entry & PTE_PRESENT == 0 || (shift != 12 && entry & PTE_HUGE != 0) {
+                break;
+            }
+            if shift == 12 {
+                pmm::write_va(at, entry & !PTE_USER);
+                core::arch::asm!("invlpg [{}]", in(reg) vpage, options(nostack, preserves_flags));
+            }
+            table = entry & ADDR_MASK;
+        }
+    }
+    unlock();
+}
+
 /// Unmap a single 4 KiB user page from a process page table, freeing the underlying physical frame.
 pub fn unmap_user_page(pml4_phys: u64, vpage: u64) -> Option<u64> {
     if vpage >= 0x0000_8000_0000_0000 || !vpage.is_multiple_of(PAGE_SIZE) {

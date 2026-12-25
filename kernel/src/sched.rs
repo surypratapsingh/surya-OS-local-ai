@@ -67,7 +67,8 @@ pub fn preemption_count() -> u64 {
 
 /// APIC Timer ISR callback for preemptive scheduling.
 pub unsafe fn preempt_timer_tick(saved_rsp: u64) -> u64 {
-    if !PREEMPTION_ACTIVE {
+    // Threads of a Linux program switch inside; this returns on the same stack.
+    if crate::linuxthread::tick() || !PREEMPTION_ACTIVE {
         return saved_rsp;
     }
 

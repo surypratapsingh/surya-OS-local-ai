@@ -105,7 +105,7 @@ run_case() {
   if [ "$expect_rc" -eq 33 ]; then
     AUDIO_ARGS=(-device intel-hda -device hda-output,audiodev=audio0 -audiodev "wav,id=audio0,path=$(to_win "$AUDIO_WAV")")
   fi
-  timeout 60 "$QEMU_BIN" -M q35 -m 512M "$@" "${USB_ARGS[@]}" "${AUDIO_ARGS[@]}" \
+  timeout "${NOVA_BOOT_TIMEOUT:-60}" "$QEMU_BIN" -M q35 -m 512M "$@" "${USB_ARGS[@]}" "${AUDIO_ARGS[@]}" \
     -drive "file=$img_arg,$media" \
     -serial "file:$(to_win "$LOG")" -display none -no-reboot \
     -device isa-debug-exit,iobase=0x501,iosize=0x02 >"$ERRLOG" 2>&1

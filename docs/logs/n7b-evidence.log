@@ -1,0 +1,37 @@
+N7b evidence: clicking and typing inside apps (branch n7/pc-control)
+Written 2026-12-16.
+
+## Local unit tests (Linux)
+PYTHONPATH=src:tests python3 -m unittest tests.test_uiauto -> Ran 25 tests, OK
+
+## Plants (docs/logs/n7b-plants.py): 11 of 11 caught
+broker per-call check removed, risky_click always false, control name put in argv, assistant check removed, image_name, lowercasing, availability, arg limit, apps requirement, env stripping, MCP exposure
+
+## Real Windows desktop: GitHub Actions windows-latest, run 49718692317 (commit febcfda), conclusion success
+PASS ui.* offered on Windows with pc_control  [['apps.close', 'apps.open', 'media.control', 'system.info', 'system.lock', 'temp.clean', 'time.now', 'timer.set', 'ui.click', 'ui.read', 'ui.type', 'volume.control', 'volume.set']]
+PASS ui.read sees the form  [DispatchResult(state='done', message='In "form" NOVA can see:\n- System (menu)\n- Move (menu)\n- Size (menu)\n- Minimize (menu)\n- Maximize (menu)\n- Close Alt+F4 (menu)\n- Minimize (button)\n- Maximize (button)\n- Close (button)\n- Say hi (button)\n- Delete all (button)\n- Your name (field)\n- PIN (field, password: NOVA will not type here)', event_id='run-65d83474c9b54ddeba77400792cbf344')]
+PASS ui.read lists Say hi (button)
+PASS ui.read lists Delete all (button)
+PASS ui.read lists Your name (field)
+PASS ui.read lists PIN (field, password: NOVA will not type here)
+PASS ui.click Say hi reports done  [Clicked "Say hi" in "form".]
+PASS the form's Say hi button really ran
+PASS ui.click Delete all waits for a yes  [ui.click with these arguments requires explicit owner confirmation.]
+PASS Delete all did not run without the yes
+PASS ui.click Delete all runs after the yes  [Clicked "Delete all" in "form".]
+PASS the form's Delete all button really ran
+PASS ui.type into Your name reports done  [Typed 35 characters into "Your name" in "form".]
+PASS the text box holds exactly the typed text  [Surya (Hulk) +1 {x} 50% ~ok^ [done]]
+PASS ui.type into the PIN box is refused  ["PIN" in "form" is a password box. NOVA never types passwords.]
+PASS nothing was typed into the PIN box
+PASS a missing control is a failure  [NOVA found nothing called "Launch rockets" to click in "form". It can see "System", "Move", "Size", "Minimize", "Maximize", "Close Alt+F4", "Minimize", "Maximize".]
+PASS ui.read after the form closed says no window  ["form" has no open window. Open it first.]
+PASS system.info reads memory and disk  [SystemInfo(cores=4, load_1min=None, memory_total=17174360064, memory_available=14432489472, disk_total=160939618304, disk_free=28266598400, battery_percent=None, battery_state=None, uptime_seconds=261.078)]
+PASS tasklist counts a started Notepad  [1]
+PASS apps.close reports done  [Asked "notepad" to quit (1 process).]
+PASS the empty Notepad really closed  [0]
+PASS ui.type into Notepad reports done  [Typed 45 characters into "Text Editor" in "notepad".]
+PASS Notepad holds exactly the typed text  [Hello from NOVA (typed, not pasted) 100% {ok}]
+PASS apps.close on unsaved Notepad reports done  [Asked "notepad" to quit (1 process).]
+PASS Notepad with unsaved text was not forced shut  [None]
+0 failed

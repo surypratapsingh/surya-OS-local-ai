@@ -99,3 +99,14 @@ bigger model to bring it, and otherwise keeps the whole machine for you.
 See [`docs/roadmap.md`](docs/roadmap.md) for the full ladder and
 [`docs/vision.md`](docs/vision.md), [`docs/architecture.md`](docs/architecture.md),
 [`docs/privacy.md`](docs/privacy.md) for the design story.
+
+## Credits
+
+- **PC control (work order N7)** takes its ideas from
+  [OpenUltron](https://github.com/codeWithNitish01/OpenUltron) by Nitish
+  (Apache License 2.0), which is itself built on Stanford's
+  [OpenJarvis](https://github.com/open-jarvis/OpenJarvis): a fast path of fixed
+  commands that needs no model, and system status, closing apps, opening
+  websites and cleaning temp files with a confirmation before risky steps.
+  NOVA's version is its own code (`novacore/src/novacore/pccontrol.py`); no
+  OpenUltron or OpenJarvis code is copied.

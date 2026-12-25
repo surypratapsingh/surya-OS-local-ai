@@ -1,0 +1,504 @@
+//! K6-8 gate, guest half: run the static musl programs the selftest image
+//! carries and print what they write, between markers.
+//!
+//! `run_programs` judges nothing. The verdict is tools/check-k6-run.py: it runs the
+//! SAME program files on Linux with the same arguments and compares output and
+//! exit code. (A kernel-side "expected" string would only repeat our own idea
+//! of the right answer.)
+//!
+//! `run_hostile` does judge: tiny hand-assembled programs that misbehave, and
+//! broken images. Each expects a refusal and a kernel that carries on.
+
+use crate::cap::CapSet;
+use crate::proc::{self, ProcessExitReason};
+use crate::{limine, linux, linuxthread, pmm};
+
+fn module(name: &str) -> Option<&'static [u8]> {
+    let m = limine::first_module_matching(name)?;
+    Some(unsafe { core::slice::from_raw_parts(m.address as *const u8, m.size as usize) })
+}
+
+fn run_one(label: &str, caps: CapSet, image: &[u8], argv: &[&str]) {
+    sprintln!("K6_RUN_BEGIN {}", label);
+    let pid = match linux::spawn_elf(argv[0], caps, image, argv) {
+        Ok(pid) => pid,
+        Err(e) => {
+            sprintln!("K6_RUN_END {} not-started: {}", label, e);
+            return;
+        }
+    };
+    match proc::run_user_process(pid) {
+        ProcessExitReason::Exited(code) => sprintln!("K6_RUN_END {} exit={}", label, code),
+        other => sprintln!("K6_RUN_END {} killed: {:?}", label, other),
+    }
+    let _ = proc::reap_process(pid);
+}
+
+/// A one-segment ET_EXEC image at 0x400000 holding `code` (gABI chapters 4
+/// and 5: 64-byte header, one 56-byte program header, then the code).
+struct Tiny([u8; 256]);
+
+const TINY_CODE: usize = 120;
+
+impl Tiny {
+    fn new(code: &[u8]) -> Self {
+        let mut b = [0u8; 256];
+        b[..7].copy_from_slice(&[0x7F, b'E', b'L', b'F', 2, 1, 1]);
+        b[16] = 2; // ET_EXEC
+        b[18] = 62; // EM_X86_64
+        b[20] = 1; // EV_CURRENT
+        b[24..32].copy_from_slice(&(0x40_0000 + TINY_CODE as u64).to_le_bytes());
+        b[32] = 64; // e_phoff
+        b[54] = 56; // e_phentsize
+        b[56] = 1; // e_phnum
+        b[64] = 1; // PT_LOAD
+        b[68] = 5; // PF_R | PF_X
+        b[80..88].copy_from_slice(&0x40_0000u64.to_le_bytes()); // p_vaddr
+        b[96..104].copy_from_slice(&256u64.to_le_bytes()); // p_filesz
+        b[104..112].copy_from_slice(&4096u64.to_le_bytes()); // p_memsz
+        b[112..120].copy_from_slice(&4096u64.to_le_bytes()); // p_align
+        b[TINY_CODE..TINY_CODE + code.len()].copy_from_slice(code);
+        Tiny(b)
+    }
+}
+
+/// exit(rax): mov edi, eax; mov eax, 60; syscall
+const EXIT_RAX: [u8; 9] = [0x89, 0xC7, 0xB8, 60, 0, 0, 0, 0x0F, 0x05];
+
+fn run_code(code: &[u8]) -> ProcessExitReason {
+    run_code_with(CapSet::new(), code)
+}
+
+fn run_code_with(caps: CapSet, code: &[u8]) -> ProcessExitReason {
+    match linux::spawn_elf("tiny", caps, &Tiny::new(code).0, &["tiny"]) {
+        Ok(pid) => {
+            let why = proc::run_user_process(pid);
+            let _ = proc::reap_process(pid);
+            why
+        }
+        Err(e) => {
+            sprintln!("  info  tiny program refused: {}", e);
+            ProcessExitReason::None
+        }
+    }
+}
+
+/// `code` followed by EXIT_RAX.
+struct WithExit([u8; 128]);
+
+fn with_exit(code: &[u8]) -> WithExit {
+    let mut b = [0u8; 128];
+    b[..code.len()].copy_from_slice(code);
+    b[code.len()..code.len() + 9].copy_from_slice(&EXIT_RAX);
+    WithExit(b)
+}
+
+/// Run `code`, then exit with the low 8 bits of what it left in rax.
+fn rax_after(code: &[u8]) -> ProcessExitReason {
+    run_code(&with_exit(code).0)
+}
+
+/// The exit reason for a call that returned `-errno`.
+fn errno(n: i64) -> ProcessExitReason {
+    ProcessExitReason::Exited((-n) as u64 & 0xFF)
+}
+
+fn run_hostile() -> (u64, u64) {
+    let (mut passed, mut failed) = (0, 0);
+    let mut check = |ok: bool, what: &str| {
+        sprintln!("  {}  k6-8: {}", if ok { "ok  " } else { "FAIL" }, what);
+        if ok {
+            passed += 1;
+        } else {
+            failed += 1;
+        }
+    };
+    let free_before = pmm::frames_free();
+
+    // mov eax, 2; mov edi, 5; int 0x80 (native exit(5) if it were served)
+    let r = rax_after(&[0xB8, 2, 0, 0, 0, 0xBF, 5, 0, 0, 0, 0xCD, 0x80]);
+    check(r == errno(38), "int 0x80 from a Linux program is -ENOSYS");
+
+    // mov eax, 57; syscall (Linux fork, not provided)
+    let r = rax_after(&[0xB8, 57, 0, 0, 0, 0x0F, 0x05]);
+    check(r == errno(38), "a call that is not provided is -ENOSYS");
+
+    // mov eax, 60; mov edi, 7; syscall; mov rdi, rax; mov eax, 2; int 0x80
+    let native = [
+        0xB8, 60, 0, 0, 0, 0xBF, 7, 0, 0, 0, 0x0F, 0x05, 0x48, 0x89, 0xC7, 0xB8, 2, 0, 0, 0, 0xCD,
+        0x80,
+    ];
+    let r = proc::spawn_user("native", CapSet::new(), &native).map(|pid| {
+        let why = proc::run_user_process(pid);
+        let _ = proc::reap_process(pid);
+        why
+    });
+    check(
+        r == Ok(ProcessExitReason::Exited(-38i64 as u64)),
+        "syscall from a native process is -ENOSYS",
+    );
+
+    // xor esp, esp; mov eax, 60; mov edi, 9; syscall
+    let r = run_code(&[0x31, 0xE4, 0xB8, 60, 0, 0, 0, 0xBF, 9, 0, 0, 0, 0x0F, 0x05]);
+    check(
+        r == ProcessExitReason::Exited(9),
+        "syscall with a null user stack uses the kernel stack",
+    );
+
+    // mov eax, 11; mov edi, 0x10000; mov rsi, 0x7FFFFFFE0000; syscall
+    let r = rax_after(&[
+        0xB8, 11, 0, 0, 0, 0xBF, 0, 0, 1, 0, 0x48, 0xBE, 0, 0, 0xFE, 0xFF, 0xFF, 0x7F, 0, 0, 0x0F,
+        0x05,
+    ]);
+    check(
+        r == errno(22),
+        "munmap of the whole address space is refused",
+    );
+
+    // mov eax, 158; mov edi, 0x1002; mov rsi, 1 << 63; syscall
+    let r = rax_after(&[
+        0xB8, 158, 0, 0, 0, 0xBF, 2, 0x10, 0, 0, 0x48, 0xBE, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x0F, 0x05,
+    ]);
+    check(
+        r == errno(1),
+        "a non-canonical FS base is refused, not loaded",
+    );
+
+    // mov eax, 318; mov rdi, 0xFFFF800000000000; mov esi, 8; mov edx, 4; syscall
+    let r = rax_after(&[
+        0xB8, 62, 1, 0, 0, 0x48, 0xBF, 0, 0, 0, 0, 0, 0x80, 0xFF, 0xFF, 0xBE, 8, 0, 0, 0, 0xBA, 4,
+        0, 0, 0, 0x0F, 0x05,
+    ]);
+    check(r == errno(14), "getrandom into kernel memory is -EFAULT");
+
+    // mov byte ptr [0x400000], 1
+    let r = run_code(&[0xC6, 0x04, 0x25, 0, 0, 0x40, 0, 1]);
+    check(
+        matches!(
+            r,
+            ProcessExitReason::Fault {
+                vector: 14,
+                code: 7,
+                cr2: 0x40_0000,
+                ..
+            }
+        ),
+        "a write to the program's read-only text kills it",
+    );
+
+    // push 0x7F80; ldmxcsr [rsp]; mov eax, 0 (round toward zero, then leave)
+    let r = rax_after(&[
+        0x68, 0x80, 0x7F, 0, 0, 0x0F, 0xAE, 0x14, 0x24, 0xB8, 0, 0, 0, 0,
+    ]);
+    // push 0; stmxcsr [rsp]; mov eax, [rsp]; shr eax, 8
+    let s = rax_after(&[
+        0x6A, 0, 0x0F, 0xAE, 0x1C, 0x24, 0x8B, 0x04, 0x24, 0xC1, 0xE8, 8,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(0) && s == ProcessExitReason::Exited(0x1F),
+        "a rounding mode set by one program does not reach the next",
+    );
+
+    // mov eax, 2; mov edi, 0x400000; xor esi, esi; syscall (open, no fs:read)
+    let r = rax_after(&[
+        0xB8, 2, 0, 0, 0, 0xBF, 0, 0, 0x40, 0, 0x31, 0xF6, 0x0F, 0x05,
+    ]);
+    check(
+        r == errno(13),
+        "open without the fs:read capability is -EACCES",
+    );
+
+    // Same call for writing: esi = O_WRONLY | O_CREAT
+    let caps = CapSet::from_manifest(&[("fs:read", true)]).unwrap_or(CapSet::new());
+    let mut code = [0u8; 23];
+    code[..14].copy_from_slice(&[0xB8, 2, 0, 0, 0, 0xBF, 0, 0, 0x40, 0, 0xBE, 0x41, 0, 0]);
+    code[14..17].copy_from_slice(&[0, 0x0F, 0x05]);
+    code[17..].copy_from_slice(&[0x90; 6]);
+    let r = run_code_with(caps, &with_exit(&code).0);
+    check(
+        r == errno(13),
+        "creating a file without fs:write is -EACCES",
+    );
+
+    // stat("corpus/domain_claims.jsonl"), exit with the low byte of st_size;
+    // Limine's size for that module is the reference:
+    // mov eax, 4; mov edi, path; lea rsi, [rsp-256]; syscall; mov eax, [rsp-208]
+    if let Some(data) = module("/DOMAIN.TXT") {
+        let head = [
+            0xB8, 4, 0, 0, 0, 0xBF, 0x9C, 0, 0x40, 0, 0x48, 0x8D, 0xB4, 0x24, 0, 0xFF, 0xFF, 0xFF,
+            0x0F, 0x05, 0x8B, 0x84, 0x24, 0x30, 0xFF, 0xFF, 0xFF,
+        ];
+        let path = b"corpus/domain_claims.jsonl";
+        let mut code = [0u8; 63]; // the path's NUL is the last byte
+        code[..27].copy_from_slice(&head);
+        code[27..36].copy_from_slice(&EXIT_RAX);
+        code[36..62].copy_from_slice(path);
+        let caps = CapSet::from_manifest(&[("fs:read", true)]).unwrap_or(CapSet::new());
+        let r = run_code_with(caps, &code);
+        check(
+            r == ProcessExitReason::Exited(data.len() as u64 & 0xFF),
+            "stat reports the file's size",
+        );
+    }
+
+    // fd = open("/a", O_WRONLY | O_CREAT); write(fd, "/a", 2); exit(rax)
+    let rw =
+        CapSet::from_manifest(&[("fs:read", true), ("fs:write", true)]).unwrap_or(CapSet::new());
+    let make = [
+        0xB8, 2, 0, 0, 0, 0xBF, 0xA5, 0, 0x40, 0, 0xBE, 0x41, 0, 0, 0, 0x0F, 0x05, 0x89, 0xC7,
+        0xBE, 0xA5, 0, 0x40, 0, 0xBA, 2, 0, 0, 0, 0xB8, 1, 0, 0, 0, 0x0F, 0x05,
+    ];
+    let mut code = with_exit(&make).0;
+    code[45..47].copy_from_slice(b"/a");
+    let r = run_code_with(rw, &code);
+    // The next process: stat("/a", rsp - 256)
+    let look = [
+        0xB8, 4, 0, 0, 0, 0xBF, 0x95, 0, 0x40, 0, 0x48, 0x8D, 0xB4, 0x24, 0, 0xFF, 0xFF, 0xFF,
+        0x0F, 0x05,
+    ];
+    let mut code = with_exit(&look).0;
+    code[29..31].copy_from_slice(b"/a");
+    let s = run_code_with(rw, &code);
+    check(
+        r == ProcessExitReason::Exited(2) && s == errno(2),
+        "a file left behind is gone with its process",
+    );
+
+    // Fill 992 KiB of stack with ones, then exit:
+    // std; lea rdi, [rsp-8]; mov ecx, 0x1F000; mov rax, -1; rep stosq
+    let r = rax_after(&[
+        0xFD, 0x48, 0x8D, 0x7C, 0x24, 0xF8, 0xB9, 0, 0xF0, 1, 0, 0x48, 0xC7, 0xC0, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xF3, 0x48, 0xAB,
+    ]);
+    // The next program gets those frames. Scan its page past the file bytes:
+    // mov edi, 0x400100; mov ecx, 0xF00; xor eax, eax; repe scasb; setne al
+    let s = rax_after(&[
+        0xBF, 0, 1, 0x40, 0, 0xB9, 0, 0x0F, 0, 0, 0x31, 0xC0, 0xF3, 0xAE, 0x0F, 0x95, 0xC0,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(0xFF) && s == ProcessExitReason::Exited(0),
+        "memory past the file bytes is zero, not the last program's data",
+    );
+
+    // Threads (linuxthread.rs). THREAD below is CLONE_VM | FS | FILES |
+    // SIGHAND | THREAD | SYSVSEM. The exit codes of "last" and the kill of
+    // "fault" are what Linux 6.18 gives for the same bytes.
+    // clone(SIGCHLD): a new process
+    let r = rax_after(&[0xb8, 0x38, 0, 0, 0, 0xbf, 0x11, 0, 0, 0, 0x31, 0xf6, 0xf, 5]);
+    check(r == errno(11), "fork by clone is -EAGAIN");
+
+    // clone(THREAD | SETTLS, stack, 0, 0, tls = 1 << 63)
+    let r = rax_after(&[
+        0xb8, 0x38, 0, 0, 0, 0xbf, 0, 0xf, 0xd, 0, 0xbe, 0, 0, 0x50, 0, 0x49, 0xb8, 0, 0, 0, 0, 0,
+        0, 0, 0x80, 0xf, 5,
+    ]);
+    check(
+        r == errno(1),
+        "a thread with a non-canonical FS base is refused",
+    );
+
+    // Start threads that spin until clone fails; exit_group(how many)
+    let r = run_code(&[
+        0x31, 0xdb, 0xb8, 0x38, 0, 0, 0, 0xbf, 0, 0xf, 5, 0, 0x48, 0x8d, 0xb4, 0x24, 0, 0xff, 0xff,
+        0xff, 0xf, 5, 0x85, 0xc0, 0x74, 6, 0x78, 6, 0xff, 0xc3, 0xeb, 0xe2, 0xeb, 0xfe, 0x89, 0xdf,
+        0xb8, 0xe7, 0, 0, 0, 0xf, 5,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(linuxthread::MAX_THREADS as u64 - 1),
+        "threads stop at the limit and the first one still runs",
+    );
+
+    // futex(0x400000, WAIT | PRIVATE, its value, no time limit)
+    let r = run_code(&[
+        0xb8, 0xca, 0, 0, 0, 0xbf, 0, 0, 0x40, 0, 0xbe, 0x80, 0, 0, 0, 0xba, 0x7f, 0x45, 0x4c,
+        0x46, 0x45, 0x31, 0xd2, 0xf, 5,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(137),
+        "a program whose every thread waits for ever is ended",
+    );
+
+    // The first thread does exit(5), the second later exit(9)
+    let r = run_code(&[
+        0xb8, 0x38, 0, 0, 0, 0xbf, 0, 0xf, 5, 0, 0x48, 0x8d, 0xb4, 0x24, 0, 0xff, 0xff, 0xff, 0xf,
+        5, 0x85, 0xc0, 0x74, 0xc, 0xbf, 5, 0, 0, 0, 0xb8, 0x3c, 0, 0, 0, 0xf, 5, 0xb9, 0, 0, 0, 1,
+        0xe2, 0xfe, 0xbf, 9, 0, 0, 0, 0xb8, 0x3c, 0, 0, 0, 0xf, 5,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(9),
+        "the last thread to exit ends the program with its code",
+    );
+
+    // The second thread runs ud2 while the first spins
+    let r = run_code(&[
+        0xb8, 0x38, 0, 0, 0, 0xbf, 0, 0xf, 5, 0, 0x48, 0x8d, 0xb4, 0x24, 0, 0xff, 0xff, 0xff, 0xf,
+        5, 0x85, 0xc0, 0x74, 2, 0xeb, 0xfe, 0xf, 0xb,
+    ]);
+    check(
+        matches!(r, ProcessExitReason::Fault { vector: 6, .. }),
+        "a fault in one thread ends the whole program",
+    );
+
+    let ok = Tiny::new(&EXIT_RAX).0;
+    let refused = |edit: &dyn Fn(&mut [u8; 256])| {
+        let mut b = ok;
+        edit(&mut b);
+        linux::spawn_elf("bad", CapSet::new(), &b, &["bad"]).is_err()
+    };
+    let kernel_half = 0xFFFF_FFFF_8000_0000u64.to_le_bytes();
+    check(
+        refused(&|b| {
+            b[80..88].copy_from_slice(&kernel_half);
+            b[24..32].copy_from_slice(&kernel_half);
+        }),
+        "an image for the kernel half is refused",
+    );
+    check(
+        refused(&|b| b[104..112].copy_from_slice(&u64::MAX.to_le_bytes())),
+        "a segment that wraps the address space is refused",
+    );
+    check(
+        refused(&|b| b[68] = 6),
+        "an entry point in a segment without PF_X is refused",
+    );
+    check(
+        refused(&|b| b[16] = 3),
+        "a position-independent image is refused",
+    );
+    check(
+        linux::spawn_elf("short", CapSet::new(), &ok[..63], &["short"]).is_err(),
+        "a truncated image is refused",
+    );
+    // Refused only after the address space was built (argv must fit one page).
+    let long = [b'a'; 5000];
+    let long = core::str::from_utf8(&long).unwrap_or("");
+    check(
+        linux::spawn_elf("args", CapSet::new(), &ok, &[long]).is_err(),
+        "arguments that do not fit are refused",
+    );
+    check(
+        pmm::frames_free() == free_before,
+        "every frame came back after the refusals and kills",
+    );
+    (passed, failed)
+}
+
+pub fn run() -> (u64, u64) {
+    sprintln!("linux gate:  static Linux programs in ring 3 (K6-8)");
+    let (passed, failed) = run_hostile();
+    sprintln!("linux gate:  {} checks passed, {} failed", passed, failed);
+    run_programs();
+    (passed, failed)
+}
+
+fn run_programs() {
+    let (hello, mathd, claims) = match (
+        module("HELLO.ELF"),
+        module("MATHD.ELF"),
+        module("CLAIMS.TXT"),
+    ) {
+        (Some(h), Some(m), Some(c)) => (h, m, c),
+        _ => {
+            sprintln!("K6_RUN_SKIPPED: this image carries no Linux programs");
+            return;
+        }
+    };
+    let free_before = pmm::frames_free();
+    run_one(
+        "hello",
+        CapSet::new(),
+        hello,
+        &["hello-musl", "one", "two words"],
+    );
+    if let Some(fsprobe) = module("FSPROBE.ELF") {
+        let caps = CapSet::from_manifest(&[("fs:read", true), ("fs:write", true)])
+            .unwrap_or(CapSet::new());
+        run_one("fsprobe", caps, fsprobe, &["fs-probe"]);
+    }
+    if let Some(threads) = module("THREADS.ELF") {
+        run_one("threads", CapSet::new(), threads, &["thread-probe"]);
+        sprintln!(
+            "linux gate:  the timer switched threads {} times",
+            linuxthread::preempted()
+        );
+    }
+    // mathd's own test binaries, unmodified: every module named *.TST.
+    let mut tests = 0u64;
+    for i in 0..limine::module_count() {
+        let m = match limine::module_info(i) {
+            Some(m) => m,
+            None => continue,
+        };
+        let path = core::str::from_utf8(&m.path[..m.path_len]).unwrap_or("");
+        let name = path.rsplit('/').next().unwrap_or("");
+        if !name.ends_with(".TST") {
+            continue;
+        }
+        tests += 1;
+        let image = unsafe { core::slice::from_raw_parts(m.address as *const u8, m.size as usize) };
+        let caps = CapSet::from_manifest(&[("fs:read", true), ("fs:write", true)])
+            .unwrap_or(CapSet::new());
+        run_one(
+            name,
+            caps,
+            image,
+            &[name, "--test-threads=1", "--skip", "python"],
+        );
+        let mut label = Label::new();
+        let _ = core::fmt::Write::write_fmt(&mut label, format_args!("{}@4", name));
+        run_one(
+            label.as_str(),
+            caps,
+            image,
+            &[name, "--test-threads=4", "--skip", "python"],
+        );
+    }
+    let mut n = 0u64;
+    for line in claims.split(|&b| b == b'\n') {
+        let claim = match core::str::from_utf8(line) {
+            Ok(s) if !s.is_empty() => s,
+            _ => continue,
+        };
+        n += 1;
+        // The label is the line number; core::fmt needs no allocation.
+        let mut buf = Label::new();
+        let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}", n));
+        run_one(
+            buf.as_str(),
+            CapSet::new(),
+            mathd,
+            &["mathd-cli", "--claim", claim],
+        );
+    }
+    sprintln!(
+        "K6_RUN_DONE tests={} claims={} frames_free_before={} frames_free_after={}",
+        tests,
+        n,
+        free_before,
+        pmm::frames_free()
+    );
+}
+
+struct Label {
+    b: [u8; 20],
+    n: usize,
+}
+
+impl Label {
+    fn new() -> Self {
+        Label { b: [0; 20], n: 0 }
+    }
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.b[..self.n]).unwrap_or("?")
+    }
+}
+
+impl core::fmt::Write for Label {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        for &c in s.as_bytes() {
+            *self.b.get_mut(self.n).ok_or(core::fmt::Error)? = c;
+            self.n += 1;
+        }
+        Ok(())
+    }
+}

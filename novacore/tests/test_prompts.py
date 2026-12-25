@@ -37,6 +37,40 @@ VOCABULARY = frozenset(
         "system.status",
         "screen.say",
         "audio.speak",
+        # N1 desktop actions (decisions.md 2026-10-31; the 2026-10-12 rule:
+        # catalogue, prompt and this list change together).
+        "apps.open",
+        "files.find",
+        "files.open",
+        "media.control",
+        "volume.control",
+        "system.lock",
+        "time.now",
+        "timer.set",
+        "memory.save",
+        # N5 skills (same three-place rule).
+        "music.play",
+        "docs.create",
+        # N7 PC control.
+        "system.info",
+        "volume.set",
+        "web.open",
+        "apps.close",
+        "temp.clean",
+        # N7b clicking and typing.
+        "ui.read",
+        "ui.click",
+        "ui.type",
+        # N8 NOVA OS's own apps.
+        "nova_os.open",
+        "nova_os.info",
+        "nova_os.note_add",
+        "nova_os.note_delete",
+        "nova_os.notes_clear",
+        "nova_os.calc",
+        "nova_os.set",
+        "nova_os.timer",
+        "nova_os.stop",
     }
 )
 

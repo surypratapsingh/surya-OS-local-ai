@@ -16,6 +16,7 @@
 #[macro_use]
 mod serial;
 mod apic;
+mod apps;
 mod cap;
 mod capselftest;
 mod console;
@@ -34,6 +35,10 @@ mod heap;
 mod idt;
 mod keyboard;
 mod limine;
+mod linux;
+mod linuxfs;
+mod linuxselftest;
+mod linuxthread;
 mod memselftest;
 mod paging;
 mod panic;
@@ -125,12 +130,9 @@ extern "sysv64" fn kmain(_boot_info: *const u64) -> ! {
     // own page tables built while Limine's are still live. Both run before
     // the exception selftest so the memory selftest can exercise the whole
     // stack in the same boot.
-    // Limine gave us a 4 MiB stack; record both 2 MiB windows it spans so
-    // the selftest can prove the allocator never hands them out.
-    unsafe {
-        memselftest::BOOT_STACK_HI = memselftest::read_rsp() & !((2 << 20) - 1);
-        memselftest::BOOT_STACK_LO = memselftest::BOOT_STACK_HI - (2 << 20);
-    }
+    // Limine gave us a 4 MiB stack; record the two 2 MiB windows that cover
+    // it so the selftest can prove the allocator never hands them out.
+    memselftest::capture_boot_stack(memselftest::read_rsp());
     pmm::init();
     paging::init();
 
@@ -188,6 +190,8 @@ extern "sysv64" fn kmain(_boot_info: *const u64) -> ! {
 
     // Initialize Local APIC and mask legacy 8259 PIC (K4-T).
     apic::init();
+    // K6-8: the `syscall` instruction, for Linux programs.
+    linux::init();
 
     if autotest {
         // K3 FAT32 gate: mounts the corpus module and checks entries,
@@ -256,6 +260,18 @@ extern "sysv64" fn kmain(_boot_info: *const u64) -> ! {
                 "NOVA_SELFTEST_FAILED: {} of {} elf-gate checks failed",
                 failed,
                 passed + failed
+            );
+            qemu_exit::failure();
+        }
+
+        // K6-8 gate: real static Linux programs in ring 3. The host side is
+        // tools/check-k6-run.py (check stage 8b).
+        let (lpassed, lfailed) = linuxselftest::run();
+        if lfailed != 0 {
+            sprintln!(
+                "NOVA_SELFTEST_FAILED: {} of {} linux-gate checks failed",
+                lfailed,
+                lpassed + lfailed
             );
             qemu_exit::failure();
         }

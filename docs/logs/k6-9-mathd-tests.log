@@ -1,0 +1,263 @@
+K6-9, part: 11 of mathd's 12 test binaries on Nucleus, equal to the same files on Linux (2026-12-24)
+Follows docs/logs/k6-8-linux-programs.log (same commands, same host, SeaBIOS only; OVMF was not run here).
+New: read-only files behind the fs:read capability (open, read, close, fstat, stat, lseek, fcntl).
+
+CORRECTION to the K6-8 log: it says the unit tests of lib read files. They do not; they only had not been tried.
+
+RESULT, full claim set (K6_CLAIMS_STEP=1, NOVA_BOOT_TIMEOUT=200):
+--- SeaBIOS/selftest: exit=33 serial tail:
+PASS: 440.0 Hz tone verified by Goertzel filter
+PASS (SeaBIOS/selftest)
+serial-SeaBIOS-selftest.log: 11 of 11 mathd test binaries pass on Nucleus, 96 tests
+serial-SeaBIOS-selftest.log: 1309 of 1309 runs identical to Linux; 551 of 551 true claims Verified, 0 of 746 false claims Verified
+PASS: K6-8
+
+SERIAL LOG of the gate, up to the first claim:
+linux gate:  static Linux programs in ring 3 (K6-8)
+proc: PID 6 (tiny) exited with code 218
+  ok    k6-8: int 0x80 from a Linux program is -ENOSYS
+linux: PID 6 (tiny) syscall 57 -> -ENOSYS
+proc: PID 6 (tiny) exited with code 218
+  ok    k6-8: a call that is not provided is -ENOSYS
+proc: PID 6 (native) exited with code 18446744073709551578
+  ok    k6-8: syscall from a native process is -ENOSYS
+proc: PID 6 (tiny) exited with code 9
+  ok    k6-8: syscall with a null user stack uses the kernel stack
+proc: PID 6 (tiny) exited with code 234
+  ok    k6-8: munmap of the whole address space is refused
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: a non-canonical FS base is refused, not loaded
+proc: PID 6 (tiny) exited with code 242
+  ok    k6-8: getrandom into kernel memory is -EFAULT
+proc: PID 6 (tiny) killed by fault: vector=14 code=0x7 rip=0x400078 cr2=0x400000 cs=0x3b
+  ok    k6-8: a write to the program's read-only text kills it
+proc: PID 6 (tiny) exited with code 0
+proc: PID 6 (tiny) exited with code 31
+  ok    k6-8: a rounding mode set by one program does not reach the next
+proc: PID 6 (tiny) exited with code 243
+  ok    k6-8: open without the fs:read capability is -EACCES
+proc: PID 6 (tiny) exited with code 166
+  ok    k6-8: stat reports the file's size
+proc: PID 6 (tiny) exited with code 255
+proc: PID 6 (tiny) exited with code 0
+  ok    k6-8: memory past the file bytes is zero, not the last program's data
+  ok    k6-8: an image for the kernel half is refused
+  ok    k6-8: a segment that wraps the address space is refused
+  ok    k6-8: an entry point in a segment without PF_X is refused
+  ok    k6-8: a position-independent image is refused
+  ok    k6-8: a truncated image is refused
+  ok    k6-8: arguments that do not fit are refused
+  ok    k6-8: every frame came back after the refusals and kills
+linux gate:  19 checks passed, 0 failed
+K6_RUN_BEGIN hello
+hello from nucleus linux abi
+argv[0]: hello-musl
+argv[1]: one
+argv[2]: two words
+proc: PID 6 (hello-musl) exited with code 0
+K6_RUN_END hello exit=0
+K6_RUN_BEGIN CANON.TST
+
+running 3 tests
+test agreement_equivalent_by_construction_hash_identically ... ok
+test hashes_are_deterministic_across_runs ... ok
+test separation_structurally_different_exprs_collide_rarely ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+
+proc: PID 6 (CANON.TST) exited with code 0
+K6_RUN_END CANON.TST exit=0
+K6_RUN_BEGIN CARDS.TST
+
+running 9 tests
+test test_100k_card_cache_hit_lookup_under_1ms ... ok
+test test_all_verdict_variants_exhaustive_rejection ... ok
+test test_card_store_get_returns_most_recent_card_in_bucket ... ok
+test test_card_store_promotion_threshold_zero_clamped_to_one ... ok
+test test_differing_shapes_do_not_promote ... ok
+test test_method_card_candidate_promotion_and_never_autopromotes ... ok
+test test_structural_hash_cache_keying_canonical_equivalence ... ok
+test test_unverified_verdict_cannot_construct_card ... ok
+test test_verified_verdict_constructs_card_with_exact_evidence ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.45s
+
+proc: PID 6 (CARDS.TST) exited with code 0
+K6_RUN_END CARDS.TST exit=0
+K6_RUN_BEGIN MUTANTS.TST
+
+running 5 tests
+test test_m04_constant_finite_evaluation_hand_verdicts ... ok
+test test_m09_kill_max_relative_error_accumulation ... ok
+test test_m35_kill_integer_serialization_tag ... ok
+test test_m36_kill_decimal_serialization_tag ... ok
+test test_m37_m38_fnv1a_published_vectors_and_basis ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+proc: PID 6 (MUTANTS.TST) exited with code 0
+K6_RUN_END MUTANTS.TST exit=0
+K6_RUN_BEGIN ROUNDTR.TST
+
+running 1 test
+test round_trip_over_generated_expressions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+
+proc: PID 6 (ROUNDTR.TST) exited with code 0
+K6_RUN_END ROUNDTR.TST exit=0
+K6_RUN_BEGIN MAINBIN.TST
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+proc: PID 6 (MAINBIN.TST) exited with code 0
+K6_RUN_END MAINBIN.TST exit=0
+K6_RUN_BEGIN LIBUNIT.TST
+
+running 57 tests
+test canonicalizer::tests::canonical_form_is_idempotent ... ok
+test canonicalizer::tests::canonical_form_round_trips_through_print_parse ... ok
+test canonicalizer::tests::hash_is_stable_and_equivalence_sensitive ... ok
+test canonicalizer::tests::r10_commutative_operands_sort ... ok
+test canonicalizer::tests::r1_unary_plus_disappears ... ok
+test canonicalizer::tests::r2_negation_folds_into_integers ... ok
+test canonicalizer::tests::r3_double_negation_cancels ... ok
+test canonicalizer::tests::r4_negation_distributes_over_sums ... ok
+test canonicalizer::tests::r5_integer_overflow_stays_unfolded ... ok
+test canonicalizer::tests::r5_sums_flatten_and_fold ... ok
+test canonicalizer::tests::r6_product_overflow_stays_unfolded ... ok
+test canonicalizer::tests::r6_products_flatten_fold_cancel ... ok
+test canonicalizer::tests::r6_sign_algebra_in_products ... ok
+test canonicalizer::tests::r6_zero_and_zero_denominator ... ok
+test canonicalizer::tests::r7_trivial_factors_vanish ... ok
+test canonicalizer::tests::r8_reciprocal_forms_meet ... ok
+test canonicalizer::tests::r9_integer_powers_fold ... ok
+test canonicalizer::tests::r9_power_overflow_stays_unfolded ... ok
+test canonicalizer::tests::total_order_is_total_and_consistent ... ok
+test differentiator::tests::test_arithmetic_rules ... ok
+test differentiator::tests::test_chain_rule ... ok
+test differentiator::tests::test_constants_and_variables ... ok
+test differentiator::tests::test_power_rules ... ok
+test differentiator::tests::test_transcendental_and_special ... ok
+test differentiator::tests::test_trigonometric ... ok
+test differentiator::tests::test_unrelated_variable ... ok
+test evaluator::tests::division_by_zero_is_an_error ... ok
+test evaluator::tests::domain_errors_are_errors_not_nan ... ok
+test evaluator::tests::every_function_matches_f64 ... ok
+test evaluator::tests::literals_constants_variables ... ok
+test evaluator::tests::no_operand_combination_panics_or_leaks_nan ... ok
+test evaluator::tests::non_finite_bindings_are_domain_errors ... ok
+test evaluator::tests::operator_precedence_evaluates ... ok
+test evaluator::tests::overflow_is_an_error_not_infinity ... ok
+test evaluator::tests::power_corners_match_the_oracle ... ok
+test evaluator::tests::undefined_variables_are_named ... ok
+test ledger::tests::test_escaping_roundtrip ... ok
+test ledger::tests::test_ledger_append_and_chain_verification_in_memory ... ok
+test ledger::tests::test_sha256_known_vectors ... ok
+test parser::tests::add_binds_looser_than_mul ... ok
+test parser::tests::add_sub_mul_div_are_left_associative ... ok
+test parser::tests::all_supported_functions_parse ... ok
+test parser::tests::constants ... ok
+test parser::tests::deep_nesting_is_an_error_not_a_crash ... ok
+test parser::tests::error_positions_are_character_offsets ... ok
+test parser::tests::functions_nest ... ok
+test parser::tests::integers_and_decimals ... ok
+test parser::tests::malformed_corpus_produces_specific_errors ... ok
+test parser::tests::parse_error_display ... ok
+test parser::tests::pow_allows_unary_exponent ... ok
+test parser::tests::pow_is_right_associative ... ok
+test parser::tests::print_forms_are_canonical_and_unambiguous ... ok
+test parser::tests::unary_minus_binds_looser_than_pow ... ok
+test parser::tests::unary_operands_in_mul ... ok
+test parser::tests::unicode_operators ... ok
+test parser::tests::valid_corpus_round_trips ... ok
+test parser::tests::variables ... ok
+
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+proc: PID 6 (LIBUNIT.TST) exited with code 0
+K6_RUN_END LIBUNIT.TST exit=0
+K6_RUN_BEGIN CLIUNIT.TST
+
+running 3 tests
+test claim_tests::every_corpus_claim_round_trips_through_single_claim_parsing ... ok
+test claim_tests::malformed_claims_are_errors_and_identities_pass_through ... ok
+test claim_tests::wrong_answers_written_as_claims_do_not_verify ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+proc: PID 6 (CLIUNIT.TST) exited with code 0
+K6_RUN_END CLIUNIT.TST exit=0
+K6_RUN_BEGIN CORPUS.TST
+
+running 2 tests
+test domain_claims_strict_rule_rejects_16_and_verifies_the_control ... ok
+test sympy_ground_truth_corpus_is_accepted_and_mutants_rejected ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
+
+proc: PID 6 (CORPUS.TST) exited with code 0
+K6_RUN_END CORPUS.TST exit=0
+K6_RUN_BEGIN DIFFER.TST
+
+running 5 tests
+test central_finite_differences_property_test ... ok
+test close_rejects_sign_flip_on_tiny_values ... ok
+test fixture_header_counts_match_data ... ok
+test sabotage_sign_flip_detected ... ok
+test sympy_fixtures_agree ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.37s
+
+proc: PID 6 (DIFFER.TST) exited with code 0
+K6_RUN_END DIFFER.TST exit=0
+K6_RUN_BEGIN EVALUAT.TST
+
+running 3 tests
+test evaluator_agrees_with_sympy_fixtures ... ok
+test fixture_header_counts_match_the_data ... ok
+test json_reader_behaves ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.47s
+
+proc: PID 6 (EVALUAT.TST) exited with code 0
+K6_RUN_END EVALUAT.TST exit=0
+K6_RUN_BEGIN VERIFIE.TST
+
+running 8 tests
+test test_verifier_accepts_all_corpus_claims ... ok
+test test_verifier_failed_domain_is_not_verified ... ok
+test test_verifier_mutation_testing_rejects_mutants ... ok
+test test_verifier_pins_evidence_points_tested ... ok
+test test_verifier_pins_numerical_tolerance ... ok
+test test_verifier_rejects_negative_domain_false_claims ... ok
+test test_verifier_rejects_negative_parameter_domain_false_claims ... ok
+test test_verifier_unverifiable_and_counterexample_reporting ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+
+proc: PID 6 (VERIFIE.TST) exited with code 0
+K6_RUN_END VERIFIE.TST exit=0
+K6_RUN_BEGIN 1
+Verdict: Verified
+Evidence:
+  points_tested: 16
+  max_relative_error: 0.0000000000
+proc: PID 6 (mathd-cli) exited with code 0
+K6_RUN_END 1 exit=0
+...
+K6_RUN_DONE tests=11 claims=1297 frames_free_before=115228 frames_free_after=115228
+
+PLANTED FAULTS (one at a time, in a copy of the tree):
+no-cap CAUGHT ['  FAIL  k6-8: open without the fs:read capability is -EACCES']
+read-stuck CAUGHT ["thread 'main' (6) panicked at src/bin/mathd-cli.rs:1436:27:", "thread 'main' (6) panicked at tests/corpus.rs:271:58:"]
+short-size SURVIVED st.log: 11 of 11 mathd test binaries pass on Nucleus, 96 tests
+wrong-file CAUGHT ["thread 'main' (6) panicked at tests/corpus.rs:722:5:", "thread 'main' (6) panicked at tests/corpus.rs:538:14:"]
+short-size CAUGHT ["  FAIL  k6-8: stat reports the file's size"]
+short-size survived at first (Rust uses the size only as a hint); the check "stat reports the file's size" was
+added for it, and the last line is the second try.
+
+NOT DONE, so K6 is not done: the `ledger` test binary (6 tests). It writes files and starts python; Nucleus
+gives a Linux program neither. Threads: still one per process.

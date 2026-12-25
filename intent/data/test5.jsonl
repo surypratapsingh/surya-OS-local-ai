@@ -1,0 +1,153 @@
+{"text": "open telegram on my computer", "route": "action", "capability": "apps.open", "args": {"app": "telegram"}}
+{"text": "please start notepad", "route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+{"text": "launch spotify right now", "route": "action", "capability": "apps.open", "args": {"app": "spotify"}}
+{"text": "hey nova open firefox", "route": "action", "capability": "apps.open", "args": {"app": "firefox"}}
+{"text": "could you launch the steam app", "route": "action", "capability": "apps.open", "args": {"app": "steam"}}
+{"text": "i need excel open please", "route": "action", "capability": "apps.open", "args": {"app": "excel"}}
+{"text": "start obs so i can record", "route": "action", "capability": "apps.open", "args": {"app": "obs"}}
+{"text": "bring up the settings", "route": "action", "capability": "apps.open", "args": {"app": "settings"}}
+{"text": "open chrome for me please", "route": "action", "capability": "apps.open", "args": {"app": "chrome"}}
+{"text": "start up vlc", "route": "action", "capability": "apps.open", "args": {"app": "vlc"}}
+{"text": "open the semester 4 marksheet", "route": "action", "capability": "files.open", "args": {"query": "semester 4 marksheet"}}
+{"text": "open my gate exam admit card", "route": "action", "capability": "files.open", "args": {"query": "gate exam admit card"}}
+{"text": "open the cricket team photo", "route": "action", "capability": "files.open", "args": {"query": "cricket team photo"}}
+{"text": "open the scholarship form pdf", "route": "action", "capability": "files.open", "args": {"query": "scholarship form pdf"}}
+{"text": "can you open the house tax receipt", "route": "action", "capability": "files.open", "args": {"query": "house tax receipt"}}
+{"text": "open notes for database systems", "route": "action", "capability": "files.open", "args": {"query": "notes for database systems"}}
+{"text": "show me the flight booking confirmation", "route": "action", "capability": "files.open", "args": {"query": "flight booking confirmation"}}
+{"text": "pull up my medical certificate", "route": "action", "capability": "files.open", "args": {"query": "medical certificate"}}
+{"text": "open the old family recipe book", "route": "action", "capability": "files.open", "args": {"query": "old family recipe book"}}
+{"text": "open the excel sheet of monthly expenses", "route": "action", "capability": "files.open", "args": {"query": "excel sheet of monthly expenses"}}
+{"text": "open my linear algebra assignment", "route": "action", "capability": "files.open", "args": {"query": "linear algebra assignment"}}
+{"text": "find the photo of my bike papers", "route": "action", "capability": "files.find", "args": {"query": "photo of my bike papers"}}
+{"text": "look for the gas connection receipt", "route": "action", "capability": "files.find", "args": {"query": "gas connection receipt"}}
+{"text": "where did i put the hackathon slides", "route": "action", "capability": "files.find", "args": {"query": "hackathon slides"}}
+{"text": "search my files for the internship certificate", "route": "action", "capability": "files.find", "args": {"query": "internship certificate"}}
+{"text": "find any file about cloud computing", "route": "action", "capability": "files.find", "args": {"query": "cloud computing"}}
+{"text": "where is the voter id scan", "route": "action", "capability": "files.find", "args": {"query": "voter id scan"}}
+{"text": "locate my class 10 report card", "route": "action", "capability": "files.find", "args": {"query": "class 10 report card"}}
+{"text": "search for the youtube thumbnail drafts", "route": "action", "capability": "files.find", "args": {"query": "youtube thumbnail drafts"}}
+{"text": "find the screenshots from yesterday", "route": "action", "capability": "files.find", "args": {"query": "screenshots from yesterday"}}
+{"text": "can you find my notes on probability", "route": "action", "capability": "files.find", "args": {"query": "notes on probability"}}
+{"text": "pause this song", "route": "action", "capability": "media.control", "args": {"action": "play_pause"}}
+{"text": "pause the podcast for a bit", "route": "action", "capability": "media.control", "args": {"action": "play_pause"}}
+{"text": "resume the movie", "route": "action", "capability": "media.control", "args": {"action": "play_pause"}}
+{"text": "play the next song please", "route": "action", "capability": "media.control", "args": {"action": "next"}}
+{"text": "skip to the next video", "route": "action", "capability": "media.control", "args": {"action": "next"}}
+{"text": "play the track before this", "route": "action", "capability": "media.control", "args": {"action": "previous"}}
+{"text": "back to the song before this one", "route": "action", "capability": "media.control", "args": {"action": "previous"}}
+{"text": "carry on playing the music", "route": "action", "capability": "media.control", "args": {"action": "play_pause"}}
+{"text": "turn up the sound a little", "route": "action", "capability": "volume.control", "args": {"action": "up"}}
+{"text": "make the music louder", "route": "action", "capability": "volume.control", "args": {"action": "up"}}
+{"text": "turn the volume down please", "route": "action", "capability": "volume.control", "args": {"action": "down"}}
+{"text": "lower the music a bit", "route": "action", "capability": "volume.control", "args": {"action": "down"}}
+{"text": "mute the volume completely", "route": "action", "capability": "volume.control", "args": {"action": "mute"}}
+{"text": "mute all sound on the pc", "route": "action", "capability": "volume.control", "args": {"action": "mute"}}
+{"text": "raise the sound level", "route": "action", "capability": "volume.control", "args": {"action": "up"}}
+{"text": "make it softer please", "route": "action", "capability": "volume.control", "args": {"action": "down"}}
+{"text": "lock my system", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "lock the screen, i'm going out", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "please lock my workstation", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "lock up my laptop", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "what's the time right now nova", "route": "action", "capability": "time.now", "args": {}}
+{"text": "tell me what time it is", "route": "action", "capability": "time.now", "args": {}}
+{"text": "what date is it today nova", "route": "action", "capability": "time.now", "args": {}}
+{"text": "which day of the week is it", "route": "action", "capability": "time.now", "args": {}}
+{"text": "can you check the time for me", "route": "action", "capability": "time.now", "args": {}}
+{"text": "set a timer for 8 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 8, "label": ""}}
+{"text": "start a 20 minute timer", "route": "action", "capability": "timer.set", "args": {"minutes": 20, "label": ""}}
+{"text": "timer for 90 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 90, "label": ""}}
+{"text": "remind me in 30 minutes to check the dal", "route": "action", "capability": "timer.set", "args": {"minutes": 30, "label": "check the dal"}}
+{"text": "remind me to take my tablets in 15 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 15, "label": "take my tablets"}}
+{"text": "set a 25 minute timer for the pomodoro", "route": "action", "capability": "timer.set", "args": {"minutes": 25, "label": "the pomodoro"}}
+{"text": "in 5 minutes remind me to turn off the heater", "route": "action", "capability": "timer.set", "args": {"minutes": 5, "label": "turn off the heater"}}
+{"text": "set a timer for one hour", "route": "action", "capability": "timer.set", "args": {"minutes": 60, "label": ""}}
+{"text": "ping me in 40 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 40, "label": ""}}
+{"text": "remind me to join the class in 10 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 10, "label": "join the class"}}
+{"text": "remember that the electrician number is in my diary", "route": "action", "capability": "memory.save", "args": {"text": "the electrician number is in my diary"}}
+{"text": "remember my bank branch is near the bus stand", "route": "action", "capability": "memory.save", "args": {"text": "my bank branch is near the bus stand"}}
+{"text": "note that Aman borrowed my calculator", "route": "action", "capability": "memory.save", "args": {"text": "Aman borrowed my calculator"}}
+{"text": "save a note: pay the hostel mess bill", "route": "action", "capability": "memory.save", "args": {"text": "pay the hostel mess bill"}}
+{"text": "make a note that the quiz is at 2 pm", "route": "action", "capability": "memory.save", "args": {"text": "the quiz is at 2 pm"}}
+{"text": "remember that I kept the keys on the shelf", "route": "action", "capability": "memory.save", "args": {"text": "I kept the keys on the shelf"}}
+{"text": "note down that the cylinder comes on Friday", "route": "action", "capability": "memory.save", "args": {"text": "the cylinder comes on Friday"}}
+{"text": "write down that the bike needs an oil change", "route": "action", "capability": "memory.save", "args": {"text": "the bike needs an oil change"}}
+{"text": "play tere bina", "route": "action", "capability": "music.play", "args": {"query": "tere bina"}}
+{"text": "play some ghazals", "route": "action", "capability": "music.play", "args": {"query": "ghazals"}}
+{"text": "play stairway to heaven", "route": "action", "capability": "music.play", "args": {"query": "stairway to heaven"}}
+{"text": "put on some jazz", "route": "action", "capability": "music.play", "args": {"query": "jazz"}}
+{"text": "play the song kun faya kun", "route": "action", "capability": "music.play", "args": {"query": "kun faya kun"}}
+{"text": "play imagine by john lennon", "route": "action", "capability": "music.play", "args": {"query": "imagine by john lennon"}}
+{"text": "i want to listen to punjabi music", "route": "action", "capability": "music.play", "args": {"query": "punjabi"}}
+{"text": "play some calm study music", "route": "action", "capability": "music.play", "args": {"query": "calm study"}}
+{"text": "play waterfall sounds", "route": "action", "capability": "music.play", "args": {"query": "waterfall sounds"}}
+{"text": "play a song by kishore kumar", "route": "action", "capability": "music.play", "args": {"query": "song by kishore kumar"}}
+{"text": "play lo fi music for sleeping", "route": "action", "capability": "music.play", "args": {"query": "lo fi music for sleeping"}}
+{"text": "play don't stop me now", "route": "action", "capability": "music.play", "args": {"query": "don't stop me now"}}
+{"text": "make a pdf called fee structure", "route": "action", "capability": "docs.create", "args": {"title": "fee structure", "format": "pdf", "text": ""}}
+{"text": "create a pdf named club poster text", "route": "action", "capability": "docs.create", "args": {"title": "club poster text", "format": "pdf", "text": ""}}
+{"text": "create a word document called leave application", "route": "action", "capability": "docs.create", "args": {"title": "leave application", "format": "docx", "text": ""}}
+{"text": "make a word file named seminar report", "route": "action", "capability": "docs.create", "args": {"title": "seminar report", "format": "docx", "text": ""}}
+{"text": "make a new document called hackathon plan", "route": "action", "capability": "docs.create", "args": {"title": "hackathon plan", "format": "docx", "text": ""}}
+{"text": "create a text file called passwords hint", "route": "action", "capability": "docs.create", "args": {"title": "passwords hint", "format": "txt", "text": ""}}
+{"text": "make a text file named daily log", "route": "action", "capability": "docs.create", "args": {"title": "daily log", "format": "txt", "text": ""}}
+{"text": "create a note called grocery saying rice dal and oil", "route": "action", "capability": "docs.create", "args": {"title": "grocery", "format": "txt", "text": "rice dal and oil"}}
+{"text": "make a text file called goals with the text finish the dsa course", "route": "action", "capability": "docs.create", "args": {"title": "goals", "format": "txt", "text": "finish the dsa course"}}
+{"text": "create a pdf called project timeline", "route": "action", "capability": "docs.create", "args": {"title": "project timeline", "format": "pdf", "text": ""}}
+{"text": "start a word document named lab record", "route": "action", "capability": "docs.create", "args": {"title": "lab record", "format": "docx", "text": ""}}
+{"text": "make a document called trip to manali", "route": "action", "capability": "docs.create", "args": {"title": "trip to manali", "format": "docx", "text": ""}}
+{"text": "good afternoon nova", "route": "chat"}
+{"text": "how has your evening been", "route": "chat"}
+{"text": "what is the capital of peru", "route": "chat"}
+{"text": "explain what an integral is", "route": "chat"}
+{"text": "I played cricket with my cousins", "route": "chat"}
+{"text": "my friend opened a bakery", "route": "chat"}
+{"text": "help me understand pointers in c", "route": "chat"}
+{"text": "what does lock mean in a database", "route": "chat"}
+{"text": "I lost my phone charger", "route": "chat"}
+{"text": "share an interesting fact about space", "route": "chat"}
+{"text": "my alarm clock stopped working", "route": "chat"}
+{"text": "who composed tere bina", "route": "chat"}
+{"text": "what is the difference between pdf and docx", "route": "chat"}
+{"text": "I need to find a new hobby", "route": "chat"}
+{"text": "how do I find the median of a list", "route": "chat"}
+{"text": "why does the moon change shape", "route": "chat"}
+{"text": "I feel sleepy today", "route": "chat"}
+{"text": "that was very useful", "route": "chat"}
+{"text": "what should I eat for breakfast", "route": "chat"}
+{"text": "how many hours are in a year", "route": "chat"}
+{"text": "my brother plays the guitar", "route": "chat"}
+{"text": "which is better c or c plus plus", "route": "chat"}
+{"text": "summarise the mughal empire", "route": "chat"}
+{"text": "open source licences are confusing", "route": "chat"}
+{"text": "how do you calculate the area of a circle", "route": "chat"}
+{"text": "I remember my first day at school", "route": "chat"}
+{"text": "my desktop is so cluttered", "route": "chat"}
+{"text": "what time does the post office close", "route": "chat"}
+{"text": "will it be cold tomorrow", "route": "chat"}
+{"text": "give me a study tip", "route": "chat"}
+{"text": "what comes next after wednesday", "route": "chat"}
+{"text": "how do I make my voice louder on stage", "route": "chat"}
+{"text": "search algorithms are interesting", "route": "chat"}
+{"text": "my screen keeps flickering", "route": "chat"}
+{"text": "let's talk about football", "route": "chat"}
+{"text": "what do you like to do", "route": "chat"}
+{"text": "write a haiku about winter", "route": "chat"}
+{"text": "I made a new linkedin profile", "route": "chat"}
+{"text": "is milk good for bones", "route": "chat"}
+{"text": "what is 45 times 12", "route": "chat"}
+{"text": "open blender", "route": "chat"}
+{"text": "launch discord please", "route": "chat"}
+{"text": "play ludo with me", "route": "chat"}
+{"text": "should I learn go or rust", "route": "chat"}
+{"text": "how long is a test match", "route": "chat"}
+{"text": "my pictures folder is full", "route": "chat"}
+{"text": "I saved a lot of time today", "route": "chat"}
+{"text": "what is deep learning", "route": "chat"}
+{"text": "translate good night into marathi", "route": "chat"}
+{"text": "can you keep this between us", "route": "chat"}
+{"text": "I am off to college now", "route": "chat"}
+{"text": "good night, see you tomorrow", "route": "chat"}
+{"text": "sure thing", "route": "chat"}
+{"text": "no that's fine", "route": "chat"}
+{"text": "hmm", "route": "chat"}

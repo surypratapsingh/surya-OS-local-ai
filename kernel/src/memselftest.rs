@@ -119,19 +119,23 @@ pub fn phase1() {
     // The boot-stack windows must not be handout-eligible. Oracle: the
     // Limine memory map itself - the stack lives in a bootloader-reclaimable
     // region and pmm chains only USABLE ones, so membership would mean a bug.
-    let (lo, hi) = unsafe { (BOOT_STACK_LO, BOOT_STACK_HI) };
+    // The windows are direct-map addresses; the map and the allocator speak
+    // physical, so convert first (comparing the two directly never matches).
+    let hhdm = limine::hhdm_offset().unwrap_or(0);
+    let (lo, hi) = unsafe { (BOOT_STACK_LO - hhdm, BOOT_STACK_HI - hhdm) };
     let mut in_usable = false;
     limine::for_each_memmap_entry(|e| {
         if e.ty == limine::MEMMAP_USABLE {
             for w in [lo, hi] {
-                if w != 0 && w >= e.base && w < e.base + e.length {
+                // The page below `lo` becomes the guard, so it counts too.
+                if w + 0x1000 > e.base && w - 0x1000 < e.base + e.length {
                     in_usable = true;
                 }
             }
         }
     });
     check(
-        (lo == 0 && hi == 0) || !in_usable,
+        !in_usable,
         "boot-stack windows lie in no USABLE region (not handout-eligible)",
         "a boot-stack 2 MiB window intersects a USABLE memmap entry",
     );
@@ -506,6 +510,21 @@ unsafe fn hv_from(phys: u64) -> u64 {
 // K3b: boot-stack guard page + the deliberate-overflow probe.
 // ---------------------------------------------------------------------------
 
+/// Record the boot stack from `kmain`'s stack pointer. Limine gives a stack
+/// of the requested 4 MiB with no promised alignment, and does not say where
+/// it starts; all that is known is that the real top is a little above `rsp`
+/// (kmain's own frame, about 40 KiB in the selftest build). Taking the bottom
+/// as 3.5 MiB below `rsp` keeps it inside the stack for any frame under
+/// 512 KiB. (Rounding `rsp` to 2 MiB, as this used to, put the guard page in
+/// free memory; whether that crashed depended on the size of the boot image.)
+pub fn capture_boot_stack(rsp: u64) {
+    let top = (rsp & !0xFFF) + 0x1000;
+    unsafe {
+        BOOT_STACK_LO = top - (7 << 19);
+        BOOT_STACK_HI = top - (2 << 20);
+    }
+}
+
 /// Lowest page of the boot stack's mapped region that the probe reaches.
 /// Walks DOWN from `start` while each page translates contiguously below
 /// the one above (same 4 KiB shift); stops early at the first not-present
@@ -539,9 +558,9 @@ fn stack_floor(start: u64) -> u64 {
 /// `paging::activate` and `heap::init` (the guard edit needs the CPU off
 /// Limine's original CR3 view before we start re-pointing tables).
 ///
-/// The guard goes directly below the lower 2 MiB window of the requested
-/// 4 MiB stack - a well-defined boundary: any descent below the requested
-/// stack region now faults. The owning tables may be inherited from Limine
+/// The guard goes directly below `BOOT_STACK_LO`, which lies inside the
+/// requested 4 MiB stack (see `capture_boot_stack`): any descent below that
+/// faults. The owning tables may be inherited from Limine
 /// (the stack was mapped by the bootloader); `paging::set_page_not_present`
 /// copies then edits them, so Limine's tables are never written.
 /// Installation failure is a boot failure, not a selftest check: this
@@ -554,6 +573,23 @@ pub fn install_boot_guard() {
     );
     let floor = stack_floor(lo);
     let guard = lo - 0x1000;
+    // The guard must be stack. On a page the frame allocator owns it would
+    // fault the first allocation that reaches it, in an ordinary boot.
+    let guard_pa = paging::translate(guard).expect("boot guard: page below the stack not mapped");
+    let mut in_stack_region = false;
+    crate::limine::for_each_memmap_entry(|e| {
+        if e.ty == crate::limine::MEMMAP_BOOTLOADER_RECLAIMABLE
+            && guard_pa >= e.base
+            && guard_pa + 0x1000 <= e.base + e.length
+        {
+            in_stack_region = true;
+        }
+    });
+    assert!(
+        in_stack_region,
+        "boot guard: page {:#x} is not bootloader stack memory",
+        guard_pa
+    );
     if !paging::set_page_not_present(guard) {
         panic!(
             "boot guard: guard page {:#x} is already not-present (stack window capture wrong?)",

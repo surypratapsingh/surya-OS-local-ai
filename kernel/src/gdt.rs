@@ -245,6 +245,7 @@ pub fn set_tss_rsp0(rsp0: u64) {
     unsafe {
         (*ptr::addr_of_mut!(TSS)).rsp0 = rsp0;
     }
+    crate::linux::set_kernel_stack(rsp0);
 }
 
 /// Get TSS.rsp0, the stack pointer loaded by the CPU on transitions to Ring 0.
