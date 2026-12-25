@@ -15,15 +15,19 @@ max_output_chars = 8000
 # desktop action from the [desktop] table below; the broker checks it and runs
 # it. Leave this table out and every message is plain chat.
 #
-# Default: NOVA's own command model, trained in this repository
-# (intent/README.md). Nothing to download; it runs in plain Python. Change the
-# three paths to your Python and your copy of the repository. -I (isolated
-# mode) is needed: NovaCore starts the runner with a reduced environment.
-[router]
-command = ["C:/Python313/python.exe", "-I", "C:/nova/novacore/src/novacore/intent.py", "--model", "C:/nova/intent/model/nova-intent.bin", "{schema_file}"]
-use_stdin = true
-timeout_seconds = 30
-max_output_chars = 2000
+# OFF by default. EXPERIMENTAL: NOVA's own command model, trained in this
+# repository (intent/README.md), has not met its gate: on 55 unseen chat lines
+# it took 2 for commands, and 0 are allowed (docs/logs/n4g-evidence.log). To try
+# it, remove the "# " from the next five lines and keep
+# confirm_all_actions = true below. Nothing to download; it runs in plain
+# Python. Change the three paths to your Python and your copy of the repository.
+# -I (isolated mode) is needed: NovaCore starts the runner with a reduced
+# environment.
+# [router]
+# command = ["C:/Python313/python.exe", "-I", "C:/nova/novacore/src/novacore/intent.py", "--model", "C:/nova/intent/model/nova-intent.bin", "{schema_file}"]
+# use_stdin = true
+# timeout_seconds = 30
+# max_output_chars = 2000
 
 # Alternative: a downloaded model through llama.cpp. UNVERIFIED: these flags
 # were read from llama.cpp's source (common/arg.cpp, 2026-10-30 tree), not run.

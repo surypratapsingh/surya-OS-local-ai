@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import unittest
 
 from novacore import intent
@@ -29,6 +30,7 @@ from novacore.capabilities import ChoiceArg, IntArg, TextArg
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "intent" / "model" / "nova-intent.bin"
+EXAMPLE = ROOT / "novacore" / "config.example.toml"
 FIXTURE = ROOT / "intent" / "model" / "fixture.json"
 # N4g: the test is test6 (committed in 23a49d6, held by the lead, scored once after the freeze).
 # N4f: the test was test5 (committed in e32c8b0 and 1cf155b before any change). N4e: the test was test4 (app names from test2-config, committed in 64f5be3
@@ -314,21 +316,48 @@ class RouterRunnerTests(unittest.TestCase):
         self.assertEqual('{"route": "chat"}', intent.run_router(MODEL, self.base / "missing.json", "Owner: open spotify"))
 
 
-class GateTests(unittest.TestCase):
-    """docs/work-orders.md N4c gate, unchanged, on the new set test6 (N4g; test5 was N4f): 0 actions
-    on chat lines, at most 2 wrong actions, at least 85% of action lines (84 of 98)
-    exactly right. Earlier results: docs/logs/n4-evidence.log, n4b-, n4c-, n4e-, n4f-, n4g-evidence.log."""
+def meets_the_gate(result: dict) -> bool:
+    """docs/work-orders.md N4c gate, unchanged: 0 actions on chat lines, at most 2
+    wrong actions, at least 85% of the action lines (84 of 98) exactly right."""
+    return result["false_actions"] == 0 and result["wrong_actions"] <= 2 and result["right_actions"] >= 84
 
-    def test_the_hand_written_test_set_meets_the_gate(self) -> None:
+
+def on_by_default(example: str) -> bool:
+    """Whether a copy of config.example.toml runs NOVA's own model as the router."""
+    return "nova-intent.bin" in json.dumps(tomllib.loads(example).get("router", {}))
+
+
+class GateTests(unittest.TestCase):
+    """Owner's decision, 2026-12-25 (decisions.md): the model may ship while it
+    fails the gate, but only switched off. It may be on by default only if it
+    meets the gate on the unseen set (test6; earlier results: docs/logs/n4-evidence.log,
+    n4b-, n4c-, n4e-, n4f-, n4g-evidence.log)."""
+
+    def test_the_model_is_on_by_default_only_if_it_meets_the_gate(self) -> None:
         rows = [json.loads(line) for line in TEST_SET.read_text(encoding="utf-8").splitlines() if line.strip()]
         apps = json.loads(TEST_CONFIG.read_text(encoding="utf-8"))["apps"]
         result = intent.evaluate(model(), rows, apps)
         failures = result.pop("failures")
         report = json.dumps(result) + "\n" + "\n".join(f"{k}: {t!r} -> {g}" for k, t, g in failures)
         self.assertEqual((153, 98, 55), (result["lines"], result["action_lines"], result["chat_lines"]))
-        self.assertEqual(0, result["false_actions"], report)
-        self.assertLessEqual(result["wrong_actions"], 2, report)
-        self.assertGreaterEqual(result["right_actions"], 84, report)
+        met, on = meets_the_gate(result), on_by_default(EXAMPLE.read_text(encoding="utf-8"))
+        print(f"\n[intent] GATE {'MET' if met else 'NOT MET'}, model {'ON' if on else 'OFF'} by default: {json.dumps(result)}")
+        self.assertTrue(met or not on, "the model is on by default but does not meet the gate\n" + report)
+
+    def test_each_limit_of_the_gate_counts(self) -> None:
+        good = {"right_actions": 84, "wrong_actions": 2, "false_actions": 0}
+        self.assertTrue(meets_the_gate(good))
+        for change in ({"right_actions": 83}, {"wrong_actions": 3}, {"false_actions": 1}):
+            self.assertFalse(meets_the_gate(good | change), change)
+
+    def test_a_switched_on_example_is_noticed(self) -> None:
+        # The owner switches the model on by removing "# " from these lines.
+        text = EXAMPLE.read_text(encoding="utf-8")
+        if on_by_default(text):
+            return  # on already, and noticed
+        start = text.index("# [router]\n")
+        block = "".join(text[start:].splitlines(keepends=True)[:5])
+        self.assertTrue(on_by_default(text.replace(block, block.replace("# ", ""))))
 
 
 if __name__ == "__main__":

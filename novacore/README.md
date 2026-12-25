@@ -13,7 +13,8 @@ and a narrow future path to capabilities and signed update review.
 - A `STUB` hardware event outbox with no physical adapter.
 - An update-proposal writer; proposals are never applied.
 - (N1) Commands by chat: an optional `[router]` model call proposes one listed
-  desktop action, such as opening an application or a file from your folders,
+  desktop action (off by default; NOVA's own model has not met its gate),
+  such as opening an application or a file from your folders,
   media and volume keys, locking the screen, the time, a timer, or saving a
   note. Actions run only through the capability broker, by the rules in
   [SCOPE.md](SCOPE.md), after your typed `yes` where confirmation applies.

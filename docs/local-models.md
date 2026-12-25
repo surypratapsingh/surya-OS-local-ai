@@ -22,10 +22,13 @@ NovaCore calls a local model for two different jobs (`novacore/SCOPE.md`):
   without asking.
 
 NOVA's own command model (`intent/`, 0.4 million parameters, no download) is
-the router today. On the N3 set it answered 105 of 120 lines right in 0.07 s
+the only router measured so far. It is off by default in `config.example.toml`
+(owner's decision, 2026-12-25) until it meets the gate; without a router, only
+taught sentences and, with `pc_control = true`, the built-in quick commands act. On the N3 set it answered 105 of 120 lines right in 0.07 s
 per line on the machine that wrote this, but 9 of its answers were actions
-that would run without asking (`docs/logs/n3-evidence.log`). It does not meet
-the gate, so keep `confirm_all_actions = true` until a router does. Lessons
+that would run without asking (`docs/logs/n3-evidence.log`). Version 6 on its unseen set: 85 of 98 commands right, 2 wrong, and
+2 of 55 chat lines taken for commands (`docs/logs/n4g-evidence.log`). If you
+switch it on, keep `confirm_all_actions = true` until a router meets the gate. Lessons
 (N4d) fix it for the exact words you teach.
 
 ## What fits in 16 GB (estimates)
