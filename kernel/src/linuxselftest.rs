@@ -118,6 +118,24 @@ fn errno(n: i64) -> ProcessExitReason {
     ProcessExitReason::Exited((-n) as u64 & 0xFF)
 }
 
+/// One system call with four arguments, then exit(rax): movabs rdi, rsi, rdx
+/// and r10; mov eax, nr; syscall.
+fn one_call(caps: CapSet, nr: u32, args: [u64; 4]) -> ProcessExitReason {
+    let mut code = [0u8; 47];
+    for (i, (op, arg)) in [[0x48, 0xBF], [0x48, 0xBE], [0x48, 0xBA], [0x49, 0xBA]]
+        .iter()
+        .zip(args)
+        .enumerate()
+    {
+        code[i * 10..i * 10 + 2].copy_from_slice(op);
+        code[i * 10 + 2..i * 10 + 10].copy_from_slice(&arg.to_le_bytes());
+    }
+    code[40] = 0xB8;
+    code[41..45].copy_from_slice(&nr.to_le_bytes());
+    code[45..].copy_from_slice(&[0x0F, 0x05]);
+    run_code_with(caps, &with_exit(&code).0)
+}
+
 fn run_hostile() -> (u64, u64) {
     let (mut passed, mut failed) = (0, 0);
     let mut check = |ok: bool, what: &str| {
@@ -354,6 +372,116 @@ fn run_hostile() -> (u64, u64) {
         "a fault in one thread ends the whole program",
     );
 
+    // mremap(0x500000, 0x1000, 0x2000, 0), where nothing is mapped
+    let r = rax_after(&[
+        0xb8, 0x19, 0x0, 0x0, 0x0, 0xbf, 0x0, 0x0, 0x50, 0x0, 0xbe, 0x0, 0x10, 0x0, 0x0, 0xba, 0x0,
+        0x20, 0x0, 0x0, 0x45, 0x31, 0xd2, 0xf, 0x5,
+    ]);
+    check(
+        r == errno(14),
+        "mremap of an address that is not mapped is -EFAULT",
+    );
+    // p = mmap of two pages; mremap(p, 0x2000, 0x1000, 0) == p or exit(1);
+    // write to p + 0xFFF, then to p + 0x1000
+    let r = run_code(&[
+        0x31, 0xff, 0xbe, 0x0, 0x20, 0x0, 0x0, 0xba, 0x3, 0x0, 0x0, 0x0, 0x41, 0xba, 0x22, 0x0,
+        0x0, 0x0, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0xb8, 0x9, 0x0, 0x0,
+        0x0, 0xf, 0x5, 0x48, 0x89, 0xc3, 0x48, 0x89, 0xc7, 0xbe, 0x0, 0x20, 0x0, 0x0, 0xba, 0x0,
+        0x10, 0x0, 0x0, 0x45, 0x31, 0xd2, 0xb8, 0x19, 0x0, 0x0, 0x0, 0xf, 0x5, 0x48, 0x39, 0xd8,
+        0x75, 0xe, 0xc6, 0x83, 0xff, 0xf, 0x0, 0x0, 0x1, 0xc6, 0x83, 0x0, 0x10, 0x0, 0x0, 0x1,
+        0xbf, 0x1, 0x0, 0x0, 0x0, 0xb8, 0x3c, 0x0, 0x0, 0x0, 0xf, 0x5,
+    ]);
+    check(
+        matches!(r, ProcessExitReason::Fault { vector: 14, cr2, .. } if cr2 & 0xFFF == 0),
+        "mremap to a smaller size takes the rest away",
+    );
+
+    // The calls Python needs (K6-12). KERNEL is an address no program may
+    // name; 0x400000 holds the program's ELF header, a path that is not there.
+    // tests/linux_errno_ref.py asks Linux for the same calls.
+    const KERNEL: u64 = 0xFFFF_8000_0000_0000;
+    const HERE: u64 = -100i64 as u64; // AT_FDCWD
+    let none = CapSet::new();
+    for (what, caps, nr, args, want) in [
+        (
+            "writev, list in the kernel",
+            none,
+            20,
+            [1, KERNEL, 1, 0],
+            14,
+        ),
+        (
+            "writev, more than 1024 parts",
+            none,
+            20,
+            [1, 0, 1025, 0],
+            22,
+        ),
+        (
+            "mremap of the kernel",
+            none,
+            25,
+            [KERNEL, 4096, 4096, 0],
+            14,
+        ),
+        ("mremap to size 0", none, 25, [0x50_0000, 4096, 0, 0], 22),
+        (
+            "prlimit, answer into the kernel",
+            none,
+            302,
+            [0, 3, 0, KERNEL],
+            14,
+        ),
+        ("prlimit of limit 16", none, 302, [0, 16, 0, 0], 22),
+        (
+            "prlimit of another process",
+            none,
+            302,
+            [999_999, 3, 0, 0],
+            3,
+        ),
+        (
+            "utimensat, path in the kernel",
+            rw,
+            280,
+            [HERE, KERNEL, 0, 0],
+            14,
+        ),
+        (
+            "utimensat of a closed descriptor",
+            rw,
+            280,
+            [9999, 0, 0, 0],
+            9,
+        ),
+        (
+            "chmod, path in the kernel",
+            rw,
+            90,
+            [KERNEL, 0o600, 0, 0],
+            14,
+        ),
+        (
+            "readlink, path in the kernel",
+            rw,
+            89,
+            [KERNEL, 0, 8, 0],
+            14,
+        ),
+        // These three are rules of Nucleus, not of Linux.
+        ("chmod without fs:write", none, 90, [0x40_0000, 0, 0, 0], 13),
+        (
+            "utimensat without fs:write",
+            none,
+            280,
+            [HERE, 0x40_0000, 0, 0],
+            13,
+        ),
+        ("setting a limit", none, 302, [0, 3, 0x40_0000, 0], 1),
+    ] {
+        check(one_call(caps, nr, args) == errno(want), what);
+    }
+
     // Child processes (K6-11). mov eax, 58; syscall (vfork)
     const VFORK: [u8; 7] = [0xB8, 58, 0, 0, 0, 0x0F, 0x05];
     check(
@@ -550,8 +678,48 @@ pub fn run() -> (u64, u64) {
     sprintln!("linux gate:  static Linux programs in ring 3 (K6-8)");
     let (passed, failed) = run_hostile();
     sprintln!("linux gate:  {} checks passed, {} failed", passed, failed);
-    run_programs();
+    if module("PYTHON.ELF").is_some() {
+        run_python();
+    } else {
+        run_programs();
+    }
     (passed, failed)
+}
+
+/// The Python image (kernel/limine-python.conf); tools/check-k6-python.py has
+/// the same runs and compares them with Linux.
+fn run_python() {
+    let caps = CapSet::from_manifest(&[
+        ("fs:read", true),
+        ("fs:write", true),
+        ("process:spawn", true),
+    ])
+    .unwrap_or(CapSet::new());
+    let free_before = pmm::frames_free();
+    let python = "/usr/bin/python3";
+    for (label, name, argv) in [
+        ("python-probe", "PYTHON.ELF", &[python, "/probe.py"][..]),
+        (
+            "python-error",
+            "PYTHON.ELF",
+            &[python, "-c", "import nothing"],
+        ),
+        // The one test of mathd that starts Python, which starts mathd-cli.
+        (
+            "ledger-python",
+            "LEDGER.TST",
+            &["/ledger.test", "--test-threads=1", "python"],
+        ),
+    ] {
+        if let Some(image) = module(name) {
+            run_one(label, caps, image, argv);
+        }
+    }
+    sprintln!(
+        "K6_PYTHON_DONE frames_free_before={} frames_free_after={}",
+        free_before,
+        pmm::frames_free()
+    );
 }
 
 fn run_programs() {
