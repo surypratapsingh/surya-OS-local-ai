@@ -136,6 +136,28 @@ fn one_call(caps: CapSet, nr: u32, args: [u64; 4]) -> ProcessExitReason {
     run_code_with(caps, &with_exit(&code).0)
 }
 
+/// fd = open("/dev/null", O_WRONLY); r = system call `nr`(fd, at, n);
+/// exit(r >> shift). `list` lies at NULL_LIST.
+fn on_null(caps: CapSet, nr: u8, at: u64, n: u64, shift: u8, list: [u64; 4]) -> ProcessExitReason {
+    let mut b = [0u8; 103];
+    b[..23].copy_from_slice(&[
+        0xB8, 2, 0, 0, 0, 0xBF, 0xB5, 0, 0x40, 0, 0xBE, 1, 0, 0, 0, 0x31, 0xD2, 0x0F, 5, 0x89,
+        0xC7, 0x48, 0xBE,
+    ]);
+    b[23..31].copy_from_slice(&at.to_le_bytes());
+    b[31..33].copy_from_slice(&[0x48, 0xBA]);
+    b[33..41].copy_from_slice(&n.to_le_bytes());
+    b[41..52].copy_from_slice(&[0xB8, nr, 0, 0, 0, 0x0F, 5, 0x48, 0xC1, 0xF8, shift]);
+    b[52..61].copy_from_slice(&EXIT_RAX);
+    b[61..71].copy_from_slice(b"/dev/null\0");
+    for (slot, v) in b[71..].chunks_exact_mut(8).zip(list) {
+        slot.copy_from_slice(&v.to_le_bytes());
+    }
+    run_code_with(caps, &b)
+}
+
+const NULL_LIST: u64 = 0x40_0000 + TINY_CODE as u64 + 71;
+
 fn run_hostile() -> (u64, u64) {
     let (mut passed, mut failed) = (0, 0);
     let mut check = |ok: bool, what: &str| {
@@ -401,6 +423,8 @@ fn run_hostile() -> (u64, u64) {
     // tests/linux_errno_ref.py asks Linux for the same calls.
     const KERNEL: u64 = 0xFFFF_8000_0000_0000;
     const HERE: u64 = -100i64 as u64; // AT_FDCWD
+    const EMPTY: u64 = 0x40_0007; // a zero byte in the ELF header: ""
+    const OUT: u64 = 0x7FFF_FFFE_0000; // in the stack
     let none = CapSet::new();
     for (what, caps, nr, args, want) in [
         (
@@ -468,7 +492,63 @@ fn run_hostile() -> (u64, u64) {
             [KERNEL, 0, 8, 0],
             14,
         ),
-        // These three are rules of Nucleus, not of Linux.
+        (
+            "mremap with an unknown flag",
+            none,
+            25,
+            [0x50_0000, 4096, 4096, 0x80],
+            22,
+        ),
+        (
+            "mremap FIXED without MAYMOVE",
+            none,
+            25,
+            [0x50_0000, 4096, 4096, 2],
+            22,
+        ),
+        (
+            "newfstatat with an unknown flag",
+            rw,
+            262,
+            [HERE, EMPTY, OUT, 0x4000_0000],
+            22,
+        ),
+        (
+            "newfstatat of a closed descriptor itself",
+            rw,
+            262,
+            [9999, EMPTY, OUT, 0x1000],
+            9,
+        ),
+        (
+            "newfstatat of a descriptor itself",
+            none,
+            262,
+            [1, EMPTY, OUT, 0x1000],
+            0,
+        ),
+        (
+            "newfstatat of the working directory itself",
+            rw,
+            262,
+            [HERE, EMPTY, OUT, 0x1000],
+            0,
+        ),
+        (
+            "newfstatat of no path, without the flag",
+            rw,
+            262,
+            [HERE, EMPTY, OUT, 0],
+            2,
+        ),
+        // These four are rules of Nucleus, not of Linux.
+        (
+            "mremap to a fixed address",
+            none,
+            25,
+            [0x50_0000, 8192, 4096, 3],
+            22,
+        ),
         ("chmod without fs:write", none, 90, [0x40_0000, 0, 0, 0], 13),
         (
             "utimensat without fs:write",
@@ -481,6 +561,87 @@ fn run_hostile() -> (u64, u64) {
     ] {
         check(one_call(caps, nr, args) == errno(want), what);
     }
+    // Lengths whose sum or cast overflows, on /dev/null, which never looks at
+    // the bytes. 0x7F is the top of 0x7FFFF000, the most one call moves.
+    const LONGEST: u64 = i64::MAX as u64;
+    const BASE: u64 = 0x40_0000;
+    for (what, nr, at, n, shift, list, want) in [
+        (
+            "writev, two parts of the greatest length",
+            20,
+            NULL_LIST,
+            2,
+            0,
+            [BASE, LONGEST, BASE, LONGEST],
+            errno(14),
+        ),
+        (
+            "writev, second part of length -1",
+            20,
+            NULL_LIST,
+            2,
+            0,
+            [BASE, 5, BASE, u64::MAX],
+            errno(22),
+        ),
+        (
+            "writev, more than 0x7FFFF000 bytes in all",
+            20,
+            NULL_LIST,
+            2,
+            24,
+            [BASE, 0x7FFF_F000, BASE, 0x100_0000],
+            ProcessExitReason::Exited(0x7F),
+        ),
+        (
+            "write of length -5",
+            1,
+            BASE,
+            -5i64 as u64,
+            0,
+            [0; 4],
+            errno(14),
+        ),
+        (
+            "write of more than 0x7FFFF000 bytes",
+            1,
+            BASE,
+            1 << 40,
+            24,
+            [0; 4],
+            ProcessExitReason::Exited(0x7F),
+        ),
+    ] {
+        check(on_null(rw, nr, at, n, shift, list) == want, what);
+    }
+    // fd = open("/a", O_RDWR | O_CREAT, 0600); lseek(fd, 1 << 20, SEEK_SET);
+    // write(fd, "/a", 0); lseek(fd, 1 << 19, SEEK_SET); read(fd, rsp - 64, 1)
+    let r = run_code_with(
+        rw,
+        &[
+            0xb8, 2, 0, 0, 0, 0xbf, 0xd9, 0, 0x40, 0, 0xbe, 0x42, 0, 0, 0, 0xba, 0x80, 1, 0, 0,
+            0xf, 5, 0x89, 0xc3, 0x89, 0xdf, 0xbe, 0, 0, 0x10, 0, 0x31, 0xd2, 0xb8, 8, 0, 0, 0, 0xf,
+            5, 0x89, 0xdf, 0xbe, 0xd9, 0, 0x40, 0, 0x31, 0xd2, 0xb8, 1, 0, 0, 0, 0xf, 5, 0x89,
+            0xdf, 0xbe, 0, 0, 8, 0, 0x31, 0xd2, 0xb8, 8, 0, 0, 0, 0xf, 5, 0x89, 0xdf, 0x48, 0x8d,
+            0x74, 0x24, 0xc0, 0xba, 1, 0, 0, 0, 0x31, 0xc0, 0xf, 5, 0x89, 0xc7, 0xb8, 0x3c, 0, 0,
+            0, 0xf, 5, 0x2f, 0x61, 0,
+        ],
+    );
+    check(
+        r == ProcessExitReason::Exited(0),
+        "an empty write far past the end does not make the file longer",
+    );
+    // pipe(fds); write(fds[1], 0x400000, 5); readv(fds[0], parts of 5 and 1, 2)
+    let r = rax_after(&[
+        0x48, 0x8d, 0x7c, 0x24, 0xf0, 0xb8, 0x16, 0, 0, 0, 0xf, 5, 0x8b, 0x7c, 0x24, 0xf4, 0x8b,
+        0x5c, 0x24, 0xf0, 0xbe, 0, 0, 0x40, 0, 0xba, 5, 0, 0, 0, 0xb8, 1, 0, 0, 0, 0xf, 5, 0x6a, 1,
+        0x54, 0x6a, 5, 0x54, 0x48, 0x89, 0xe6, 0x89, 0xdf, 0xba, 2, 0, 0, 0, 0xb8, 0x13, 0, 0, 0,
+        0xf, 5,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(5),
+        "readv does not wait for a second part once it has the first",
+    );
 
     // Child processes (K6-11). mov eax, 58; syscall (vfork)
     const VFORK: [u8; 7] = [0xB8, 58, 0, 0, 0, 0x0F, 0x05];

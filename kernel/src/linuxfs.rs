@@ -30,6 +30,8 @@ const MAX_OPEN: usize = 64;
 const PATH_MAX: usize = 256;
 const NODES: usize = 64;
 const NODE_PAGES: usize = 128;
+/// The most one read or write moves, as on Linux (read(2), NOTES).
+pub const MAX_RW: u64 = 0x7FFF_F000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -203,6 +205,10 @@ static mut FDS: [[Option<Descriptor>; MAX_FILES]; proc::MAX_PROCS] =
     [[None; MAX_FILES]; proc::MAX_PROCS];
 static mut UMASKS: [u32; proc::MAX_PROCS] = [0o022; proc::MAX_PROCS];
 static mut CWDS: [Path; proc::MAX_PROCS] = [Path::EMPTY; proc::MAX_PROCS];
+/// Last change of the entries of a directory that is no RAM node
+/// (`Target::ModuleDir`). One time for all of them: a change in /tmp shows in
+/// / too, which is more than on Linux and never less.
+static mut MODULE_DIRS_MTIME: (u64, u64) = (0, 0);
 static mut PIPE: [Pipe; PIPES] = [const {
     Pipe {
         frames: [0; PIPE_PAGES],
@@ -265,6 +271,9 @@ pub fn end() {
     }
     for node in ram().iter_mut() {
         node.remove();
+    }
+    unsafe {
+        MODULE_DIRS_MTIME = (0, 0);
     }
 }
 
@@ -471,6 +480,15 @@ fn path_at(dirfd: u64, ptr: u64) -> Result<Path, i64> {
     Ok(path)
 }
 
+/// An entry was made, removed or renamed at `path`: its directory changed.
+fn entry_changed(path: &Path) {
+    let now = proc::realtime_now();
+    match find(path.parent()) {
+        Some(Target::Ram(i)) => ram()[i].mtime = now,
+        _ => unsafe { MODULE_DIRS_MTIME = now },
+    }
+}
+
 fn create(path: &Path, kind: Kind, mode: u64) -> Result<usize, i64> {
     match find(path.parent()) {
         Some(t) if is_dir(t) => {}
@@ -485,6 +503,7 @@ fn create(path: &Path, kind: Kind, mode: u64) -> Result<usize, i64> {
     nodes[i].path = *path;
     nodes[i].mtime = proc::realtime_now();
     nodes[i].mode = mode as u32 & 0o7777 & !*mask(proc::current_pid());
+    entry_changed(path);
     Ok(i)
 }
 
@@ -862,6 +881,16 @@ fn module_mode(data: &[u8]) -> u32 {
     S_IFREG | if is_program(data) { 0o555 } else { 0o444 }
 }
 
+/// `count` as Linux takes it: the whole buffer must lie in the lower half, and
+/// one call moves at most MAX_RW bytes.
+pub fn user_count(buf: u64, count: u64) -> Result<usize, i64> {
+    let end = buf.checked_add(count).ok_or(EFAULT)?;
+    if end > crate::uaccess::USER_TOP {
+        return Err(EFAULT);
+    }
+    Ok(count.min(MAX_RW) as usize)
+}
+
 pub fn read(fd: u64, buf: u64, count: u64) -> i64 {
     ret(read_inner(fd, buf, count))
 }
@@ -871,7 +900,7 @@ fn read_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
     if !f.read {
         return Err(EBADF);
     }
-    let count = count as usize;
+    let count = user_count(buf, count)?;
     let n = match f.what {
         What::Console | What::Null => 0, // no input: end of file
         What::Pipe(i) => return read_pipe(fd, i, buf, count),
@@ -939,22 +968,28 @@ pub fn write(fd: u64, buf: u64, count: u64) -> i64 {
 
 fn write_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
     let f = file(fd)?;
+    if !f.write {
+        return Err(EBADF);
+    }
+    let count = user_count(buf, count)?;
     let i = match f.what {
-        _ if !f.write => return Err(EBADF),
         What::Ram(i) => i,
         What::Null => return Ok(count as i64),
-        What::Console => return Ok(proc::sys_write(1, buf, count)),
-        What::Pipe(i) => return write_pipe(fd, i, buf, count as usize),
+        What::Console => return Ok(proc::sys_write(1, buf, count as u64)),
+        What::Pipe(i) => return write_pipe(fd, i, buf, count),
         _ => return Err(EBADF),
     };
+    if count == 0 {
+        return Ok(0); // also past the end: the file does not grow
+    }
     let node = &mut ram()[i];
     if f.append {
         f.pos = node.size;
     }
     let n = (NODE_PAGES * PAGE as usize)
         .saturating_sub(f.pos)
-        .min(count as usize);
-    if n == 0 && count > 0 {
+        .min(count);
+    if n == 0 {
         return Err(EFBIG);
     }
     each_page(f.pos, n, |page, off, done, len| {
@@ -1075,21 +1110,39 @@ fn stat_ram(i: usize, out: u64) -> i64 {
     put_stat_links(out, links, i as u64 + 1, mode, node.size as u64, node.mtime)
 }
 
-/// stat, lstat and newfstatat: the same, as there are no links.
-pub fn stat(dirfd: u64, path: u64, out: u64) -> i64 {
+/// stat, lstat and newfstatat: the same, as there are no links. With
+/// AT_EMPTY_PATH, "" means `dirfd` itself.
+pub fn stat(dirfd: u64, path: u64, out: u64, flags: u64) -> i64 {
+    const AT_EMPTY_PATH: u64 = 0x1000;
+    // AT_SYMLINK_NOFOLLOW, AT_NO_AUTOMOUNT and AT_STATX_SYNC_TYPE are about
+    // things that do not exist here.
+    const KNOWN: u64 = AT_EMPTY_PATH | 0x100 | 0x800 | 0x6000;
+    if flags & !KNOWN != 0 {
+        return EINVAL;
+    }
+    let mut first = [1u8];
+    if flags & AT_EMPTY_PATH != 0 && proc::copy_from_user(path, &mut first).is_err() {
+        return EFAULT;
+    }
+    let empty = first[0] == 0;
+    if empty && dirfd as i32 != AT_FDCWD {
+        return fstat(dirfd, out);
+    }
     let boot = (proc::boot_time(), 0);
+    let dirs = unsafe { MODULE_DIRS_MTIME }.max(boot);
     if let Err(e) = need(Resource::FsRead) {
         return e;
     }
     let path = match path_at(dirfd, path) {
         Ok(p) => p,
+        Err(_) if empty => *cwd(proc::current_pid()),
         Err(e) => return e,
     };
     match find(path.bytes()) {
         Some(Target::Ram(i)) => stat_ram(i, out),
         Some(Target::Module(d)) => put_stat(out, 100, module_mode(d), d.len() as u64, boot),
         Some(Target::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
-        Some(Target::ModuleDir) => put_stat(out, 101, S_IFDIR | 0o755, 0, boot),
+        Some(Target::ModuleDir) => put_stat(out, 101, S_IFDIR | 0o755, 0, dirs),
         None => missing(&path),
     }
 }
@@ -1218,6 +1271,7 @@ pub fn unlinkat(dirfd: u64, path: u64, flags: u64) -> i64 {
         } else {
             ram()[i].unlink(is_open(i));
         }
+        entry_changed(&path);
         Ok(0)
     })())
 }
@@ -1243,6 +1297,8 @@ pub fn rename(from: u64, to: u64) -> i64 {
             },
         }
         ram()[i].path = to;
+        entry_changed(&from);
+        entry_changed(&to);
         Ok(0)
     })())
 }

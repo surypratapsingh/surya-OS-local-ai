@@ -134,8 +134,28 @@ def files() -> None:
     print(os.writev(into, [b"ab", b"", b"cde"]))
     parts = [bytearray(1), bytearray(3), bytearray(9)]
     print(os.readv(out, parts), parts)
+    os.write(into, b"exact")
+    parts = [bytearray(5), bytearray(1)]
+    print(os.readv(out, parts), parts)
     os.close(out)
     os.close(into)
+    print("directory times", abs(home.parent.stat().st_mtime - time.time()) < 5)
+    one, two = home / "one", home / "two"
+    one.mkdir()
+    two.mkdir()
+    for what, action in (
+        ("create", lambda: (one / "f").touch()),
+        ("write", lambda: (one / "f").write_text("same entry")),
+        ("mkdir", lambda: (one / "d").mkdir()),
+        ("rename", lambda: (one / "f").rename(one / "g")),
+        ("rename away", lambda: (one / "g").rename(two / "g")),
+        ("rmdir", lambda: (one / "d").rmdir()),
+        ("unlink", lambda: (two / "g").unlink()),
+    ):
+        for d in (one, two):
+            os.utime(d, (1, 1))
+        action()
+        print(what, [d.stat().st_mtime != 1 for d in (one, two)])
     shutil.rmtree(home)
     print("left", home.exists())
 
