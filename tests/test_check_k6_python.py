@@ -19,19 +19,31 @@ spec = importlib.util.spec_from_file_location("check_k6_python", TOOL)
 tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
-LOG = "".join(f"K6_RUN_BEGIN {label}\r\nout {label}\r\nK6_RUN_END {label} exit=0\r\n" for label in tool.RUNS)
-LOG += "K6_PYTHON_DONE frames_free_before=5 frames_free_after=5\r\n"
+LINUX = {
+    "python-probe": ("== language\n1\n== threads\n2\n== the end\n", "exit=0"),
+    "python-error": ("Traceback\nModuleNotFoundError: No module named 'nothing'\n", "exit=1"),
+    "ledger-python": ("\nrunning 1 test\ntest result: ok. 1 passed; 0 failed; finished in T\n", "exit=0"),
+}
 
 
-def linux(_root, _home, argv):
-    return next((f"out {label}\n", "exit=0") for label, a in tool.RUNS.items() if a == argv)
+def guest(runs):
+    text = "linux gate:  72 checks passed, 0 failed\n"
+    for label, (output, code) in runs.items():
+        kernel = f"proc: PID 6 (x) exited with code {code[5:]}\n"
+        text += f"K6_RUN_BEGIN {label}\n{output}{kernel}K6_RUN_END {label} {code}\n"
+    text += "K6_PYTHON_DONE frames_free_before=5 frames_free_after=5\n"
+    return text.replace("\n", "\r\n")
+
+
+LOG = guest(LINUX)
 
 
 class CompareTests(unittest.TestCase):
-    def verdict(self, log, python=True, uid=0):
+    def verdict(self, log, python=True, uid=0, linux=LINUX):
         with tempfile.TemporaryDirectory() as d:
             if python:
                 (Path(d) / "PYTHON.ELF").touch()
+            by_argv = {tuple(argv): linux[label] for label, argv in tool.RUNS.items()}
             serial = Path(d) / "serial.log"
             serial.write_bytes(log.encode())
             out = io.StringIO()
@@ -41,7 +53,7 @@ class CompareTests(unittest.TestCase):
                 mock.patch.object(sys, "platform", "linux"),
                 mock.patch.object(tool.os, "geteuid", lambda: uid, create=True),
                 mock.patch.object(tool, "make_root", lambda *_: "/"),
-                mock.patch.object(tool, "linux_run", linux),
+                mock.patch.object(tool, "linux_run", lambda _root, _home, argv: by_argv[tuple(argv)]),
             ):
                 return tool.main(), out.getvalue()
 
@@ -52,18 +64,42 @@ class CompareTests(unittest.TestCase):
 
     def test_every_difference_fails(self):
         changes = {
-            "output": ("out python-probe", "0ut python-probe"),
-            "exit code": ("END python-error exit=0", "END python-error exit=1"),
-            "killed": ("END python-error exit=0", "END python-error killed: Fault"),
+            "output": ("threads\r\n2", "threads\r\n3"),
+            "exit code": ("END python-error exit=1", "END python-error exit=0"),
+            "killed": ("END python-error exit=1", "END python-error killed: Fault"),
             "missing run": ("K6_RUN_END ledger-python exit=0\r\n", ""),
             "unknown run": ("K6_PYTHON_DONE", "K6_RUN_BEGIN 9\r\nK6_RUN_END 9 exit=0\r\nK6_PYTHON_DONE"),
             "unfinished": ("K6_PYTHON_DONE", "K6_PYTHON_DON"),
             "leak": ("free_after=5", "free_after=4"),
+            "A failed gate check": ("72 checks passed, 0 failed", "71 checks passed, 1 failed"),
+            "A no gate line": ("linux gate:  72 checks passed, 0 failed\r\n", ""),
+            "B text without a newline before END": ("K6_RUN_END python-probe", "GARBAGEK6_RUN_END python-probe"),
+            "C a program's line like the kernel's": (
+                "== threads\r\n",
+                "== threads\r\nproc: PID 9 (x) exited with code 139\r\n",
+            ),
         }
         for name, (old, new) in changes.items():
             with self.subTest(name):
                 self.assertEqual(LOG.count(old), 1)
                 self.assertEqual(self.verdict(LOG.replace(old, new))[0], 1)
+
+    def test_the_same_failure_on_both_sides_fails(self):
+        plants = {
+            "D Python does not start": ("python-probe", ("Fatal Python error: init_fs_encoding\n", "exit=1")),
+            "D the probe stops half way": ("python-probe", ("== language\n1\n", "exit=0")),
+            "D another import error": ("python-error", ("Fatal Python error: init_fs_encoding\n", "exit=1")),
+            "E the filter matches no test": (
+                "ledger-python",
+                ("\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; finished in T\n", "exit=0"),
+            ),
+        }
+        for name, (label, result) in plants.items():
+            with self.subTest(name):
+                both = LINUX | {label: result}
+                code, out = self.verdict(guest(both), linux=both)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"run {label} does not do its work", out)
 
     def test_what_cannot_be_compared_is_a_skip(self):
         for case in ({"python": False}, {"uid": 1000}):
