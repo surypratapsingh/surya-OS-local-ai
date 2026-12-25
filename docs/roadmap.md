@@ -195,9 +195,11 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   **First slices (K6-8, K6-9):** unmodified static Linux programs run in ring 3: `mathd-cli` and
   all 12 of `mathd`'s test binaries, 101 of 102 tests, output and exit codes equal to the same files
   on Linux (`docs/logs/k6-8-linux-programs.log`, `docs/logs/k6-9-all-mathd-binaries.log`). The one
-  left starts python, and Nucleus has no exec. **K6-10:** programs may have threads (16 at most, one
+  left starts python, which does not run on Nucleus yet. **K6-10:** programs may have threads (16 at most, one
   CPU); a thread test program and the same 12 binaries on four test threads match Linux
-  (`docs/logs/k6-10-threads.log`). exec, llama.cpp and NovaCore are not started.
+  (`docs/logs/k6-10-threads.log`). **K6-11:** a program with the new `process:spawn` capability can
+  start other programs from the boot image and talk to them through pipes; a test program matches
+  Linux line by line (`docs/logs/k6-11-spawn.log`). Python, llama.cpp and NovaCore are not started.
   K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)

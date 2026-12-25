@@ -35,7 +35,7 @@ pub fn rdtsc() -> u64 {
     ((high as u64) << 32) | (low as u64)
 }
 
-pub const MAX_PROCS: usize = 8;
+pub const MAX_PROCS: usize = 16;
 pub const USER_STACK_SIZE: usize = 16 * 1024; // 16 KiB user stack
 pub const KERNEL_STACK_SIZE: usize = 16 * 1024; // 16 KiB per-process kernel stack
 
@@ -123,6 +123,8 @@ pub enum ProcessExitReason {
         cr2: u64,
         cs: u64,
     },
+    /// Ended by this signal number (Linux programs only).
+    Killed(u64),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -199,8 +201,15 @@ pub struct Process {
     pub linux: bool,
     /// Lowest program break (`linux` processes only).
     pub heap_base: u64,
-    /// Files a `linux` process has open; index 0 is descriptor 3.
-    pub linux_files: [Option<crate::linuxfs::File>; crate::linuxfs::MAX_FILES],
+    /// PID that started this one with clone; 0 for all others. While it is
+    /// set, an ended process keeps its slot until that parent has waited.
+    pub parent: usize,
+    /// `cr3` is the parent's: between clone and execve, as with vfork(2).
+    pub borrowed: bool,
+    /// SIGPIPE does not end it. Inherited, and kept by execve.
+    pub sigpipe_ignored: bool,
+    /// The program file, for execve("/proc/self/exe").
+    pub image: &'static [u8],
 }
 
 impl Process {
@@ -229,7 +238,10 @@ impl Process {
             clear_child_tid: 0,
             linux: false,
             heap_base: USER_HEAP_BASE,
-            linux_files: [None; crate::linuxfs::MAX_FILES],
+            parent: 0,
+            borrowed: false,
+            sigpipe_ignored: false,
+            image: &[],
         }
     }
 
@@ -265,6 +277,14 @@ static mut PROCESS_TABLE: [Process; MAX_PROCS] = [
     Process::new(5),
     Process::new(6),
     Process::new(7),
+    Process::new(8),
+    Process::new(9),
+    Process::new(10),
+    Process::new(11),
+    Process::new(12),
+    Process::new(13),
+    Process::new(14),
+    Process::new(15),
 ];
 
 static mut CURRENT_PID: usize = PID_KERNEL;
@@ -390,6 +410,9 @@ pub unsafe fn cleanup_process(pid: usize) {
         return;
     }
     let proc = &mut PROCESS_TABLE[pid];
+    if proc.borrowed {
+        proc.cr3 = 0;
+    }
     if proc.cr3 != 0 && proc.cr3 != paging::kernel_pml4() {
         paging::destroy_user_space(proc.cr3);
         proc.cr3 = 0;
@@ -400,9 +423,6 @@ pub unsafe fn cleanup_process(pid: usize) {
     }
     proc.ustack_frame = 0;
     proc.fds = [None; MAX_FDS];
-    if proc.linux {
-        crate::linuxfs::clear(pid);
-    }
     *proc = Process::new(pid);
 }
 
@@ -432,7 +452,8 @@ unsafe fn alloc_process_slot() -> Result<usize, &'static str> {
     }
     // Pass 2: reuse an Exited slot
     for i in 1..MAX_PROCS {
-        if (*table_ptr.add(i)).state == ProcessState::Exited {
+        let p = &*table_ptr.add(i);
+        if p.state == ProcessState::Exited && p.parent == 0 {
             cleanup_process(i);
             return Ok(i);
         }
@@ -519,6 +540,9 @@ pub fn spawn_user(name: &str, caps: CapSet, code: &[u8]) -> Result<usize, &'stat
     }
 }
 
+/// Most argv strings, and most envp strings, a program can start with.
+pub const MAX_ARGS: usize = 64;
+
 /// Setup Linux ABI initial stack frame (argc, argv, envp, auxv, and random bytes).
 /// The stack page is mapped at USER_STACK_PAGE (0x007F_F000) to USER_STACK_TOP (0x0080_0000).
 /// Guarantees that the returned user_rsp is 16-byte aligned (rsp % 16 == 0), pointing to argc.
@@ -553,7 +577,7 @@ pub fn setup_linux_stack_at(
     }
 
     let mut cur_offset = 4096 - 16;
-    let mut env_vaddrs = [0u64; 16];
+    let mut env_vaddrs = [0u64; MAX_ARGS];
     if envp.len() > env_vaddrs.len() {
         return Err("too many env variables");
     }
@@ -571,7 +595,7 @@ pub fn setup_linux_stack_at(
         env_vaddrs[i] = page_vaddr + cur_offset as u64;
     }
 
-    let mut argv_vaddrs = [0u64; 16];
+    let mut argv_vaddrs = [0u64; MAX_ARGS];
     if argv.len() > argv_vaddrs.len() {
         return Err("too many argv arguments");
     }
@@ -763,6 +787,31 @@ pub fn alloc_linux_process(name: &str, caps: CapSet) -> Result<usize, &'static s
     }
 }
 
+/// A slot for a child of a Linux process, sharing its address space until
+/// execve. The child runs on a thread's kernel stack (linuxthread.rs).
+pub fn alloc_linux_child() -> Result<usize, &'static str> {
+    unsafe {
+        let pid = alloc_process_slot()?;
+        let parent = &PROCESS_TABLE[CURRENT_PID];
+        let child = &mut PROCESS_TABLE[pid];
+        *child = Process::new(pid);
+        child.state = ProcessState::Blocked;
+        child.name = parent.name;
+        child.caps = parent.caps;
+        child.linux = true;
+        child.parent = parent.pid;
+        child.borrowed = true;
+        child.sigpipe_ignored = parent.sigpipe_ignored;
+        child.image = parent.image;
+        child.cr3 = parent.cr3;
+        child.heap_base = parent.heap_base;
+        child.brk = parent.brk;
+        child.mmap_cur = parent.mmap_cur;
+        child.fs_base = parent.fs_base;
+        Ok(pid)
+    }
+}
+
 /// The IRETQ frame and zeroed registers a first timer switch pops
 /// (same layout as `spawn_user`).
 pub fn write_initial_frame(kstack_top: u64, rip: u64, rsp: u64) {
@@ -951,6 +1000,16 @@ pub unsafe fn handle_user_fault(vec: u64, code: u64, rip: u64, cr2: u64, cs: u64
     let pid = CURRENT_PID;
     if pid < MAX_PROCS {
         let proc = &mut PROCESS_TABLE[pid];
+        if proc.parent != 0 {
+            // A child: its parent learns of it from wait4, the program goes on.
+            crate::linuxthread::end_process(ProcessExitReason::Fault {
+                vector: vec,
+                code,
+                rip,
+                cr2,
+                cs,
+            });
+        }
         proc.state = ProcessState::Exited;
         proc.last_fault_cs = cs;
         proc.exit_reason = ProcessExitReason::Fault {
@@ -1917,6 +1976,17 @@ pub extern "C" fn syscall_dispatch(
                 cur.name_str()
             );
             ERR_NOSYS
+        }
+    }
+}
+
+/// Use this page table; nothing to do if it is in use already.
+pub fn load_cr3(cr3: u64) {
+    unsafe {
+        let now: u64;
+        core::arch::asm!("mov {}, cr3", out(reg) now, options(nomem, nostack, preserves_flags));
+        if now != cr3 {
+            core::arch::asm!("mov cr3, {}", in(reg) cr3, options(nostack, preserves_flags));
         }
     }
 }

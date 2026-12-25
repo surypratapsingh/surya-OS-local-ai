@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 1
     grantable = vocab
-    if len(grantable) != 7:
+    if len(grantable) != 8:
         print(f"gen-cap-manifest: unexpected vocabulary from cap.rs: {grantable}",
               file=sys.stderr)
         return 1

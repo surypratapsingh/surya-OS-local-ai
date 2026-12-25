@@ -1,0 +1,265 @@
+K6-11: a Linux program on Nucleus starts other programs (2026-12-25)
+New: vfork-style clone, execve, wait4, kill, pipes, dup, close-on-exec, poll that waits, a working directory
+per process (kernel/src/linuxthread.rs, linux.rs, linuxfs.rs); the capability process:spawn (kernel/src/cap.rs);
+kernel/user/spawn-probe, which prints what it sees through Rust's std::process and musl. Linux's output for
+the same file is the reference (tools/check-k6-run.py).
+
+RULES: starting a program needs process:spawn; a child has its parent's capabilities, never more. Only programs
+on the boot image can be run; a file a program wrote is -EACCES.
+
+NOT DONE: a fork that copies memory (-EAGAIN), signal handlers, process groups, scripts with #!, arguments and
+environment above one page together. 16 processes and 16 threads at most, all programs of a run together, one CPU.
+NOT RUN HERE: OVMF (stage 8b in CI runs both firmwares) and real hardware. Python does not run yet.
+A first draft let the inner child of two nested vforks kill the process whose memory it was using; found by
+reading, fixed, and now checked (plant kill-own-memory).
+
+RESULT:
+$ bash scripts/build-k6-user.sh; NOVA_TEST=1 bash scripts/build-disk.sh; bash kernel/scripts/test-boot.sh
+--- SeaBIOS/selftest: exit=33 serial tail:
+PASS (SeaBIOS/selftest)
+$ python3 tools/check-k6-run.py build/k6 build/serial-SeaBIOS-selftest.log
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 101 tests, one test thread
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 101 tests, four test threads
+serial-SeaBIOS-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+
+PLANTED FAULTS, one at a time: 33 of 33 caught. futex-any-space, exec-keeps-threads, exec-old-tls,
+exec-regs-kept and no-vfork-wait got through the first version of the tests; tests were added for them.
+vfork-no-cap           CAUGHT  ['  FAIL  k6-8: vfork without process:spawn is -EPERM', '  FAIL  k6-8: a child by clone without process:spawn is -EPERM']
+child-more-caps        CAUGHT  ['  FAIL  k6-8: a child has no permission its parent lacks', "thread 'main' (7) panicked at src/main.rs:127:66:"]
+cloexec-all            CAUGHT  ["thread 'main' (6) panicked at src/main.rs:154:56:", 'FAIL: serial-SeaBIOS-selftest.log: run spawn differs']
+futex-any-space        CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+exit-status-raw        CAUGHT  ['  FAIL  k6-8: a child has no permission its parent lacks', "thread 'main' (9) panicked at src/main.rs:101:45:"]
+exec-space-leak        CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: memory leaked: frames_free_before=118267 frames_free_after=117318', 'FAIL: K6-8: 1 problems']
+exec-keeps-threads     CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+pipe-page-wrap         CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+sigpipe-always         CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+child-fault-ends-all   CAUGHT  ['  FAIL  k6-8: a fault in a child before execve leaves its parent running', '  FAIL  k6-8: every frame came back after the refusals and kills']
+exec-old-tls           CAUGHT  ['  FAIL  k6-8: execve leaves nothing of the old program in rbx, r12 or the FS base']
+exec-no-cap            CAUGHT  ['  FAIL  k6-8: execve without process:spawn is -EPERM']
+run-written-files      CAUGHT  ["thread 'main' (7) panicked at src/main.rs:174:32:", "thread 'main' (7) panicked at src/main.rs:174:32:"]
+share-no-ref           CAUGHT  ['NOVA_PANIC: panicked at src/linuxfs.rs:277:5:']
+no-cr3-switch          CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+zombie-leak            CAUGHT  ["thread 'main' (6) panicked at src/main.rs:167:67:", 'FAIL: serial-SeaBIOS-selftest.log: run spawn differs']
+frees-parent           CAUGHT  ['  FAIL  k6-8: a child has no permission its parent lacks', 'NOVA_FAULT: vector 14 at rip=0x0']
+pipe-no-eof            CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+pipe-leak              CAUGHT  ["thread 'main' (6) panicked at src/main.rs:186:81:", 'FAIL: serial-SeaBIOS-selftest.log: run spawn differs']
+kill-ignored           CAUGHT  boot hangs, test-boot.sh times out and fails
+env-lost               CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+exec-regs-kept         CAUGHT  ['  FAIL  k6-8: execve leaves nothing of the old program in rbx, r12 or the FS base']
+exec-no-read-cap       CAUGHT  ['  FAIL  k6-8: execve without fs:read is -EACCES']
+cloexec-ignored        CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+cwd-not-inherited      CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+no-pid-switch          CAUGHT  ['  FAIL  k6-8: a fault in a child before execve leaves its parent running']
+child-space-leak       CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: memory leaked: frames_free_before=118267 frames_free_after=93070', 'FAIL: K6-8: 1 problems']
+no-vfork-wait          CAUGHT  ["  FAIL  k6-8: vfork's parent waits and shares its memory with the child"]
+pipe-no-wake           CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+sigpipe-never          CAUGHT  ['FAIL: serial-SeaBIOS-selftest.log: run spawn differs', 'FAIL: K6-8: 1 problems']
+end-leaves-children    CAUGHT  ['  FAIL  k6-8: waiting without a child is -ECHILD, not for ever']
+dup2-keeps-cloexec     CAUGHT  ["thread 'main' (6) panicked at src/main.rs:154:56:", 'FAIL: serial-SeaBIOS-selftest.log: run spawn differs']
+kill-own-memory        CAUGHT  ['  FAIL  k6-8: a child cannot kill a process whose memory it runs in']
+
+SERIAL LOG, hostile programs:
+linux gate:  static Linux programs in ring 3 (K6-8)
+proc: PID 6 (tiny) exited with code 218
+  ok    k6-8: int 0x80 from a Linux program is -ENOSYS
+linux: PID 6 (tiny) syscall 57 -> -ENOSYS
+proc: PID 6 (tiny) exited with code 218
+  ok    k6-8: a call that is not provided is -ENOSYS
+proc: PID 6 (native) exited with code 18446744073709551578
+  ok    k6-8: syscall from a native process is -ENOSYS
+proc: PID 6 (tiny) exited with code 9
+  ok    k6-8: syscall with a null user stack uses the kernel stack
+proc: PID 6 (tiny) exited with code 234
+  ok    k6-8: munmap of the whole address space is refused
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: a non-canonical FS base is refused, not loaded
+proc: PID 6 (tiny) exited with code 242
+  ok    k6-8: getrandom into kernel memory is -EFAULT
+proc: PID 6 (tiny) killed by fault: vector=14 code=0x7 rip=0x400078 cr2=0x400000 cs=0x3b
+  ok    k6-8: a write to the program's read-only text kills it
+proc: PID 6 (tiny) exited with code 0
+proc: PID 6 (tiny) exited with code 31
+  ok    k6-8: a rounding mode set by one program does not reach the next
+proc: PID 6 (tiny) exited with code 243
+  ok    k6-8: open without the fs:read capability is -EACCES
+proc: PID 6 (tiny) exited with code 243
+  ok    k6-8: creating a file without fs:write is -EACCES
+proc: PID 6 (tiny) exited with code 166
+  ok    k6-8: stat reports the file's size
+proc: PID 6 (tiny) exited with code 2
+proc: PID 6 (tiny) exited with code 254
+  ok    k6-8: a file left behind is gone with its process
+proc: PID 6 (tiny) exited with code 255
+proc: PID 6 (tiny) exited with code 0
+  ok    k6-8: memory past the file bytes is zero, not the last program's data
+proc: PID 6 (tiny) exited with code 245
+  ok    k6-8: fork by clone is -EAGAIN
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: a thread with a non-canonical FS base is refused
+proc: PID 6 (tiny) exited with code 15
+  ok    k6-8: threads stop at the limit and the first one still runs
+linux: every thread waits for ever; ending the program
+proc: PID 6 (tiny) exited with code 137
+  ok    k6-8: a program whose every thread waits for ever is ended
+proc: PID 6 (tiny) exited with code 9
+  ok    k6-8: the last thread to exit ends the program with its code
+proc: PID 6 (tiny) killed by fault: vector=6 code=0x0 rip=0x400092 cr2=0x400000 cs=0x3b
+  ok    k6-8: a fault in one thread ends the whole program
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: vfork without process:spawn is -EPERM
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: a child by clone without process:spawn is -EPERM
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: execve without process:spawn is -EPERM
+proc: PID 6 (tiny) exited with code 243
+  ok    k6-8: execve without fs:read is -EACCES
+proc: PID 6 (tiny) exited with code 243
+  ok    k6-8: a child has no permission its parent lacks
+proc: PID 6 (tiny) exited with code 77
+  ok    k6-8: endless children stop at the limit and the first program goes on
+proc: PID 6 (tiny) exited with code 5
+  ok    k6-8: a fault in a child before execve leaves its parent running
+proc: PID 6 (tiny) exited with code 7
+  ok    k6-8: vfork's parent waits and shares its memory with the child
+proc: PID 6 (exe) killed by fault: vector=14 code=0x4 rip=0x4000c3 cr2=0x0 cs=0x3b
+  ok    k6-8: execve leaves nothing of the old program in rbx, r12 or the FS base
+proc: PID 6 (tiny) exited with code 255
+  ok    k6-8: a child cannot kill a process whose memory it runs in
+proc: PID 6 (tiny) exited with code 253
+proc: PID 6 (tiny) exited with code 253
+proc: PID 6 (tiny) exited with code 253
+  ok    k6-8: kill reaches no kernel process, group or unused PID
+proc: PID 6 (tiny) exited with code 246
+  ok    k6-8: waiting without a child is -ECHILD, not for ever
+  ok    k6-8: an image for the kernel half is refused
+  ok    k6-8: a segment that wraps the address space is refused
+  ok    k6-8: an entry point in a segment without PF_X is refused
+  ok    k6-8: a position-independent image is refused
+  ok    k6-8: a truncated image is refused
+  ok    k6-8: arguments that do not fit are refused
+  ok    k6-8: every frame came back after the refusals and kills
+linux gate:  39 checks passed, 0 failed
+
+SERIAL LOG, spawn-probe:
+K6_RUN_BEGIN spawn
+== arguments, environment, directory, exit code
+code Some(3) signal None Ok("child args [\"two words\", \"\", \"π=3\"]\nchild cwd Ok(\"/\")\nchild env [(\"EMPTY\", \"\"), (\"NAME\", \"value\")]\nchild stdin Ok(11) \"hello\\nchild\"\n")
+Ok("child stderr\n")
+== inherited output, in order
+before 0
+child 0
+code Some(0) signal None
+before 1
+child 1
+code Some(0) signal None
+before 2
+child 2
+code Some(0) signal None
+== nothing for input, output thrown away
+code Some(3) signal None
+== exit codes
+0: code Some(0) signal None
+1: code Some(1) signal None
+255: code Some(255) signal None
+256: code Some(0) signal None
+-1: code Some(255) signal None
+== programs that do not start
+/none: Err(NotFound)
+none: Err(NotFound)
+./data: Err(PermissionDenied)
+./dir: Err(PermissionDenied)
+./data/below: Err(NotADirectory)
+/proc/self/exe/below: Err(NotADirectory)
+Err(NotFound)
+Err(NotADirectory)
+no children left: Some(10)
+== ended by a signal
+abort: code None signal Some(6)
+null: code None signal Some(11)
+ud2: code None signal Some(4)
+wait: not ended true
+exists 0
+code None signal Some(9)
+gone Some(3)
+spin: not ended true
+exists 0
+code None signal Some(9)
+gone Some(3)
+terminate 0
+code None signal Some(15)
+== a pipe nobody reads
+100000 x
+error: code Some(4) signal None Ok("flood stopped: BrokenPipe\n")
+100000 x
+die: code None signal Some(13) Ok("")
+== much data through two pipes
+code Some(0) signal None equal true Ok("copied Ok(700001)\n")
+== child to child
+Ok("200000 bytes, sum 25498272\n")
+code Some(0) signal None
+== nested
+depth 4
+depth 3
+depth 2
+depth 1
+depth 0
+code Some(4) signal None
+== six at the same time
+5000 bytes, sum 25000
+4000 bytes, sum 16000
+3000 bytes, sum 9000
+2000 bytes, sum 4000
+1000 bytes, sum 1000
+0 bytes, sum 0
+== started by four threads
+[0, 1, 2, 3, 4]
+[10, 11, 12, 13, 14]
+[20, 21, 22, 23, 24]
+[30, 31, 32, 33, 34]
+== any child
+[1280, 1536, 1792] then Some(10)
+== a grandchild that outlives its parent
+code Some(0) signal None
+parent of the orphan ends
+from the orphan
+== the same address in two programs
+code Some(0) signal None
+woke 0
+[119, 97, 105, 116, 105, 110, 103, 10] Ok("woken Some(110)\n")
+== exec in place
+code Some(0) signal None
+same pid true, name Some("new name")
+== descriptors
+pipe2 0 bad flags Some(22)
+empty Some(11)
+wrong end Some(9) Some(9)
+seek Some(29)
+flags 2048 0
+full at 65536: Some(11)
+poll full: read end 1:0x1 write end 0:0x0
+poll empty: read end 0:0x0 write end 1:0x4
+dup2 20 0 Some(9)
+dup3 Some(22) 21
+cloexec 0 1 Some(9)
+dupfd 24 25
+cloexec 0 1
+one writer left Some(11) 0:0x0
+none left 0 1:0x10
+close 0 Some(9)
+poll closed 1:0x20
+lowest first 0
+== files shared with a child
+code Some(0) signal None
+inherited 6
+not inherited Some(9)
+Ok("parent-child-parent") Ok("written by the child")
+== working directory
+Ok("dir")
+Ok("just text")
+Err(NotFound)
+true
+Some(1) true
+== the end, with a child still running
+proc: PID 6 (spawn-probe) exited with code 0
+K6_RUN_END spawn exit=0

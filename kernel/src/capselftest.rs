@@ -53,7 +53,7 @@ fn check(ok: bool, name: &str, detail: &str) {
 /// The wire names, hand-copied from `docs/manifest-format.md` (grammar and
 /// C2 examples). Order matches the Resource discriminants; asserted against
 /// `to_name` below so a rename cannot silently change the signed wire form.
-const HAND_NAMES: [&str; 8] = [
+const HAND_NAMES: [&str; 9] = [
     "device:camera",
     "device:microphone",
     "device:audio",
@@ -61,12 +61,13 @@ const HAND_NAMES: [&str; 8] = [
     "fs:write",
     "compute:expression",
     "compute:verify",
+    "process:spawn",
     RESERVED_NAME,
 ];
 
-/// The seven grantable resources, in discriminant order (index 7 is the
+/// The eight grantable resources, in discriminant order (index 8 is the
 /// reserved one and is deliberately absent from every manifest below).
-const GRANTABLE: usize = 7;
+const GRANTABLE: usize = 8;
 
 fn probe_resource(i: usize) -> Resource {
     match Resource::from_index(i) {
