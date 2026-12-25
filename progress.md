@@ -1,6 +1,23 @@
 # Progress Log
 Newest entry first. Each entry: Done / In progress / Next / Blockers.
 
+## 2026-12-25 - Status lists brought up to date with main (4a08b3c): K6-8 to K6-11, N4g switched off (claude-haiku-status, branch friend/nova-status-2026-12-25)
+- Done (what landed on main since 2026-12-18, as each commit or log states it):
+  - PR #33 (merge 157ea2c): "Nova AI (N1 to N8b) and Linux programs on Nucleus (K6-8 to K6-10)".
+  - K6-8 (6a346f9): static Linux programs run in ring 3; `mathd-cli` and 5 of mathd's 12 test binaries. Seven still needed files (`docs/logs/k6-8-linux-programs.log`).
+  - K6-9 (be82e97, f3e11f8): private RAM files behind `fs:write`, and read-only boot-module files behind `fs:read`. `docs/logs/k6-9-all-mathd-binaries.log`: "12 of 12 mathd test binaries pass on Nucleus, 101 tests"; "1311 of 1311 runs identical to Linux". Its NOT RUN line: 1 test (`test_python_independent_ledger_oracle`) starts python3, which Nucleus cannot run yet, so "K6 stays open".
+  - K6-10 (116f4f3): threads for Linux programs, up to 16 on one CPU. `docs/logs/k6-10-threads.log`: "12 of 12 mathd test binaries pass on Nucleus, 101 tests, four test threads"; "190 of 190 runs identical to Linux".
+  - N4g, command model v6 (28c565f, 03f1933, f98cfcb, 1bdadc7): frozen on 2026-12-24 and scored once on test6 by the lead (`docs/logs/n4g-evidence.log`, section 8): 85 right, 11 missed, 2 wrong, 2 false actions. The gate allows 0 false actions, so the gate is NOT MET (6fc86cf). The gate is unchanged. Test6 is development data from now on (`n4g-evidence.log` line 296).
+  - Command model shipped switched off (111a112, owner's decision 2026-12-25): `[router]` is commented out in `novacore/config.example.toml`, and `novacore/tests/test_intent.py` now fails if the model is on by default without meeting the gate.
+  - PR #35 (merge 4a08b3c): K6-11 (5803ab2). A Linux program with the new `process:spawn` capability can start programs from the boot image, with pipes, `execve`, `wait4`, `kill`, `dup` and close-on-exec. `docs/logs/k6-11-spawn.log`: "191 of 191 runs identical to Linux"; "33 of 33 caught" for planted faults; "linux gate: 39 checks passed, 0 failed". The log says OVMF and real hardware were NOT RUN here, and Python does not run yet.
+  - Also on main in this window: 38c11a5 (boot-stack guard moved inside the stack), 3afc880 (N7b: a partial name never presses a risky control), 2e68b38 and 0ea4c06 (review fixes and a Windows review log).
+- Not done:
+  - K6-12 (CPython on Nucleus) is in PR 36, not on main. It is not counted here.
+  - K6's own gate, the full suite, is open (`docs/roadmap.md`, K6 entry). Python is not on Nucleus.
+  - N4g gate stays red (2 false actions on test6). PR #29 stays blocked on it.
+- Next: an unseen test set for the command model is needed before another gate run; test6 is spent. K6-12 needs its review in PR 36.
+- Blockers: none recorded in the logs.
+
 ## 2026-12-18 (later) - #29 blocked on N4g; unseen test6; e3914d3 reviewed; truth tests in CI (claude, lead, branch main-vn8uvy)
 - Done: #29 review FAIL (`docs/reviews/pr29-claude-2026-12-18.log`): the intent gate fails, as 5a74bf3 records. Lead wrote `intent/data/test6.jsonl` (153 lines, in no existing data) and `docs/work-order-n4g.md`; merged as #31. e3914d3 domain rows: PASS against an independent stdlib oracle (`mathd/corpus/domain_oracle.py`), 17 of 17 agree, plants D1 and D2 caught, D2a survives because the code it disables cannot be reached (`docs/reviews/e3914d3-domain-claims-claude-2026-12-18.log`). `scripts/check.sh` now runs the 12 `tools/truth` tests and 5 tests for `tools/check_intent_test_set.py` (a crash bug found and fixed). #24's log landed with the home path removed; #24 closed.
 - Not done: command model v6 (N4g) is for a builder that has not seen test6. #29 stays open until then.
