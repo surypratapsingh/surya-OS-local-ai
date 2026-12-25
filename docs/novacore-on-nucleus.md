@@ -11,7 +11,7 @@ Tool: `tools/strace-vs-nucleus.py` (test: `tests/test_strace_vs_nucleus.py`).
   (`python3 -m unittest discover -s tests`: OK, 18 skipped, plain and under strace).
 - Import adds one call over an empty interpreter (`epoll_create1`, from `import subprocess` -> `selectors`).
   The request adds `mkdir`, `rename`, `write`. Neither run needs a call outside what Nucleus dispatches
-  except the ones below. The tests add 22 more (F).
+  except the ones below. The tests add the rest of the list in F.
 
 ## Gaps, in the order they bite
 1. **Listing a directory of boot files is `-EACCES`** (`linuxfs.rs` openat, "Listing one would have to mix
