@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""What Linux answers to the K6-12 misuse calls in kernel/src/linuxselftest.rs.
+
+Run on x86-64 Linux; it prints `name errno` lines and judges nothing. The
+expected numbers in the kernel's list were read from this output, saved in
+docs/logs/k6-12-python.log. The last three rows of the kernel's list are
+Nucleus rules and not here.
+"""
+
+import ctypes
+import os
+
+KERNEL = 0xFFFF_8000_0000_0000
+HERE = -100  # AT_FDCWD
+CALLS = [
+    ("writev, list in the kernel", 20, (1, KERNEL, 1, 0)),
+    ("writev, more than 1024 parts", 20, (1, 0, 1025, 0)),
+    ("mremap of the kernel", 25, (KERNEL, 4096, 4096, 0)),
+    ("mremap to size 0", 25, (0x50_0000, 4096, 0, 0)),
+    ("prlimit, answer into the kernel", 302, (0, 3, 0, KERNEL)),
+    ("prlimit of limit 16", 302, (0, 16, 0, 0)),
+    ("prlimit of another process", 302, (999_999, 3, 0, 0)),
+    ("utimensat, path in the kernel", 280, (HERE, KERNEL, 0, 0)),
+    ("utimensat of a closed descriptor", 280, (9999, 0, 0, 0)),
+    ("chmod, path in the kernel", 90, (KERNEL, 0o600, 0, 0)),
+    ("readlink, path in the kernel", 89, (KERNEL, 0, 8, 0)),
+]
+
+if __name__ == "__main__":
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    for name, nr, args in CALLS:
+        got = libc.syscall(ctypes.c_long(nr), *(ctypes.c_ulong(a & (2**64 - 1)) for a in args))
+        print(name, "->", f"{ctypes.get_errno()} {os.strerror(ctypes.get_errno())}" if got < 0 else "no error")
