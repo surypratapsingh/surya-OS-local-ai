@@ -1,0 +1,326 @@
+PR #36 review: K6-12, unmodified CPython runs on Nucleus (claude, 2026-12-25)
+Reviewed head a0d7367 (one commit on 4a08b3c). Code read: the new parts of kernel/src/linux.rs, linuxfs.rs, proc.rs
+and linuxselftest.rs, what they call in paging.rs, uaccess.rs and linuxthread.rs, and both checkers.
+
+VERDICT: FAIL. F1 lets a ring 3 program halt the machine. The fix is a few lines; F2 is in the same function.
+Everything else is a follow-up.
+
+THE KERNEL WAS NOT BUILT OR RUN BY ME: no Rust or cargo here. F1 to F4 come from reading the code; the Linux side of
+each was measured (section 1). CPython was not built, and scripts/test-k6-python.sh, scripts/check.sh and the author's
+planted kernel faults were not repeated. What docs/logs/k6-12-python.log says about Nucleus is the author's, not mine.
+
+FINDINGS, most severe first
+
+F1 HIGH (blocks). writev to /dev/null panics the kernel. linux.rs:391 `total += done`.
+   linuxfs.rs:945 returns `count as i64` for /dev/null without looking at the buffer, sys_vectored puts no limit on a
+   length, and kernel/Cargo.toml:20 has overflow-checks = true. Two parts of length 0x7FFFFFFFFFFFFFFF: the first makes
+   total i64::MAX, the second overflows it; panic.rs then halts the machine. Needs only fs:write (to open /dev/null for
+   writing). Linux: EFAULT, nothing written. Also: one part of length 2^64-14 comes back as "-14", an error that did
+   not happen (the plain write call had that before this commit).
+   Fix, in sys_vectored: a length above i64::MAX is -EINVAL; use len.min(0x7FFF_F000 - total) as Linux does
+   (writev(2), read(2) NOTES) and stop when it is 0 or done < the length asked for. Add the call to run_hostile.
+
+F2 MEDIUM. readv on a pipe waits although it already has data. linux.rs:379-396.
+   Each part is a separate fs::read. If the pipe holds exactly the first part, the second read finds it empty with a
+   writer open and waits (linuxfs.rs read_pipe). Linux returns the 5 bytes (section 1). A request-and-answer pair of
+   programs then deadlocks; if no other thread can run, linuxthread.rs give_up ends the program.
+   The probe cannot see it: its last part (9 bytes) is larger than what is left, so the read is short and the loop ends.
+   Fix: for readv, once total > 0, stop if fs::ready(fd, POLLIN) is 0. Add os.readv(out, [bytearray(5), bytearray(1)])
+   with 5 bytes in the pipe to the probe.
+
+F3 MEDIUM. A directory's time never changes when files are made, removed or renamed in it. linuxfs.rs:474 (create),
+   1189 (unlinkat), rename. Only files get a new mtime. Python's import system caches a directory's list by that time,
+   so a module written after a first look at its directory is not found: ModuleNotFoundError where Linux imports it
+   (shown on Linux by putting the old time back, section 2). Fix: set the parent node's mtime in those three places.
+
+F4 MEDIUM. Flags are dropped, so a call can do something else than was asked and say it worked.
+   linux.rs:264 mremap ignores its flags: a shrink with MREMAP_MAYMOVE|MREMAP_FIXED returns the old address, Linux moves
+   it to the new one. linux.rs:225 newfstatat ignores AT_EMPTY_PATH: (fd, "", AT_EMPTY_PATH) is -ENOENT, on Linux it is
+   fstat(fd). Unknown flags are -EINVAL on Linux in both. Fix: pass a4; mremap: -EINVAL for anything but 0 or
+   MREMAP_MAYMOVE; newfstatat: "" with AT_EMPTY_PATH goes to fs::fstat.
+
+F5 MEDIUM (checker). check-k6-python.py says PASS for five wrong logs (section 3, A to E).
+   A it does not read "linux gate: ... N failed". test-k6-python.sh does stop on the QEMU exit code, so this only
+     matters when the checker is run on a saved log.
+   B text without a final newline before K6_RUN_END is thrown away (check-k6-run.py:53, search instead of a full match).
+     Shared with the K6-8 checker, older than this PR.
+   C a program's line that looks like "proc: PID 9 (x) exited with code 139" is dropped (check-k6-run.py:62). Older too.
+   D if Python fails to start in the same way on both sides, the runs are "identical". E the same if the ledger filter
+     "python" matches no test ("0 passed"). check-k6-run.py guards against this with TESTS_OK; this checker does not.
+   Fix: require on the Linux side exit=0 and "== the end" for the probe and TESTS_OK with 1 passed for the ledger; fail
+   on "[1-9]\d* failed" in the gate line; put any text before K6_RUN_END into the output.
+
+F6 LOW. Error numbers and limits that differ from Linux (all measured in section 1):
+   - readv/writev with no parts, or only empty ones, never look at the descriptor: 0, Linux -EBADF.
+   - A bad list entry or length is found only after earlier parts were written: partial count; Linux writes nothing.
+   - writev to a pipe is not one unit up to PIPE_BUF (pipe(7)): each part waits for room by itself, so two writers can
+     mix. By reading only.
+   - readlink never looks at the size (0 is -EINVAL first on Linux); it matters only for a path that is not there.
+   - fchmod of a pipe: -EROFS, Linux 0. utimensat(AT_FDCWD, NULL): -EBADF, Linux -EFAULT.
+   - prlimit of limit 16 with a new value: -EPERM, Linux -EINVAL. mkdir keeps the set-uid and set-gid bits, Linux drops them.
+F7 LOW. Gate tests are missing for readlink and newfstatat without fs:read and fchmod without fs:write. The gates are in
+   the code (by reading), but removing one would not be caught by the 14 rows.
+F8 NIT. proc.rs:1815: the doc line "clock_gettime - retrieve ..." now sits on boot_time. docs/logs/k6-12-python.log:108
+   lost the two spaces the probe prints after "abort -6", so that block is not byte for byte what was printed.
+
+READ AND FOUND RIGHT (by reading only)
+- User pointers: the iovec list, prlimit's answer, utimensat's times, struct stat and all paths go through
+  copy_from_user/copy_to_user, which refuse addresses from USER_TOP up and pages without U/S. No raw dereference.
+  list + i*16 is checked; the count is capped at 1024 before use. The list is read again for each part, not once as on
+  Linux; every read is checked, so this is a difference and not a hole.
+- Gates: chmod, fchmod, utimensat, mkdir, unlink, rename need fs:write; readlink and newfstatat need fs:read; readv and
+  writev use a descriptor whose open was gated. umask and getrlimit touch only the caller's own process.
+- Paths: names are looked up in a table in RAM or in the boot module list; ".." is resolved as text and stops at the
+  root. No path reaches a disk. end() clears files, descriptors and umasks between programs.
+- Removed open files: the name goes at once, the data at the last close (drop_descriptor lowers refs before is_open
+  looks). dup, children, exit, rename over an open file and end() all use that path. Nameless files are not found by
+  find, getdents64 or the ENOTEMPTY test.
+- mremap shrink: unmaps [addr+new, addr+old) rounded up to pages, inside user_range; unmap_user_page clears the entry,
+  frees the frame and runs invlpg. Enough with one CPU, which is what this kernel has.
+- Threads: system calls run with interrupts off and switch only in wait, so the file tables have no data race. Pipe
+  calls look the descriptor up again after each wait.
+
+1. LINUX AS REFERENCE (system headers and calls; ref.c is at the end)
+$ uname -sr; gcc -w -o ref ref.c && ./ref
+Linux 7.0.0-44-generic
+readv=19 writev=20 mremap=25 chmod=90 fchmod=91 umask=95 readlink=89 getrlimit=97 prlimit64=302 newfstatat=262 utimensat=280 sendfile=40 epoll_create1=291 setxattr=188 fremovexattr=199 getuid=102 getgid=104 geteuid=107 getegid=108
+EPERM=1 ENOENT=2 ESRCH=3 EBADF=9 EACCES=13 EFAULT=14 EEXIST=17 ENOTDIR=20 EINVAL=22 ENOTTY=25 ENOSPC=28 ESPIPE=29 ENOTEMPTY=39 EOPNOTSUPP=95
+RLIMIT_STACK=3 RLIMIT_NOFILE=7 RLIM_NLIMITS=16 IOV_MAX=1024 UTIME_NOW=0x3fffffff UTIME_OMIT=0x3ffffffe AT_FDCWD=-100
+sizeof stat 144 iovec 16 rlimit 16
+stat.st_ino offset 8 size 8
+stat.st_nlink offset 16 size 8
+stat.st_mode offset 24 size 4
+stat.st_uid offset 28 size 4
+stat.st_gid offset 32 size 4
+stat.st_size offset 48 size 8
+stat.st_blksize offset 56 size 8
+stat.st_blocks offset 64 size 8
+stat.st_atim offset 72 size 16
+stat.st_mtim offset 88 size 16
+stat.st_ctim offset 104 size 16
+iovec.iov_base offset 0 size 8
+iovec.iov_len offset 8 size 8
+rlimit.rlim_cur offset 0 size 8
+rlimit.rlim_max offset 8 size 8
+readv pipe holds 5, parts 5+1 (writer open)                -> 5
+writev /dev/null, two parts of SSIZE_MAX                   -> -1 EFAULT
+writev /dev/null, second length -1                         -> -1 EINVAL
+readv fd 999, no parts                                     -> -1 EBADF
+writev fd 999, one empty part                              -> -1 EBADF
+writev file, second list entry unmapped                    -> -1 EFAULT
+   file size after it: 0
+newfstatat(fd, "", AT_EMPTY_PATH)                          -> 0
+newfstatat flags 0x40000000                                -> -1 EINVAL
+fchmod of a pipe                                           -> 0
+utimensat(AT_FDCWD, NULL)                                  -> -1 EFAULT
+readlink of a file, size 0                                 -> -1 EINVAL
+prlimit limit 16 with a new value                          -> -1 EINVAL
+mkdir 06777 gives 40777
+directory mtime moved by creating a file in it: yes
+directory mtime moved by removing a file in it: yes
+shrinking mremap with MREMAP_FIXED returns: the new address
+mremap shrink, unknown flag 0x80                           -> -1 EINVAL
+st_nlink of a removed open file: 0
+Compared by eye with linux.rs and linuxfs.rs: the call numbers, error numbers, limits, UTIME values, and the offsets in
+put_stat_links, sys_vectored and sys_prlimit all agree.
+
+$ python3 tests/linux_errno_ref.py
+writev, list in the kernel -> 14 Bad address
+writev, more than 1024 parts -> 22 Invalid argument
+mremap of the kernel -> 14 Bad address
+mremap to size 0 -> 22 Invalid argument
+prlimit, answer into the kernel -> 14 Bad address
+prlimit of limit 16 -> 22 Invalid argument
+prlimit of another process -> 3 No such process
+utimensat, path in the kernel -> 14 Bad address
+utimensat of a closed descriptor -> 9 Bad file descriptor
+chmod, path in the kernel -> 14 Bad address
+readlink, path in the kernel -> 14 Bad address
+Same as the author's log and as the 11 Linux rows of the kernel's table. The commit adds 16 checks, not 14: the 14 rows and two
+separate mremap checks (the parent's linuxselftest.rs has no mremap check).
+
+2. DIRECTORY TIME AND PYTHON IMPORTS, ON LINUX (F3; imp.py is at the end)
+$ python3 imp.py; python3 imp.py freeze
+before the file is made: ModuleNotFoundError
+after, directory mtime as Linux sets it : imported
+before the file is made: ModuleNotFoundError
+after, directory mtime unchanged (as linuxfs.rs) : ModuleNotFoundError
+
+3. THE CHECKERS
+$ python3 tests/test_check_k6_python.py
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.043s
+
+OK
+$ python3 tests/test_check_k6_run.py
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.007s
+
+OK
+
+Planted in a scratch log (plant.py, at the end): the probe output is the one in docs/logs/k6-12-python.log, the other two
+runs are made up, and the Linux side is a stand-in, because the real one needs root and CPython. Lines cut at 230.
+$ python3 plant.py .
+no fault: (0, 'PASS: K6-12')
+umask ignored: (1, '  Nucleus: ["0o22 0o77 [\'0o100640\', \'0o100666\', \'0o40700\', \'0o40755\']", \'[True, True, True]\', \'[1500000000.0, 1500000000.0]\']')
+nlink of removed file 1: (1, '  Nucleus: ["False b\'still here\' 100000 1", "b\'xxx\' new", \'150 temporary files\']')
+pipe readv loses a byte: (1, '  Nucleus: ["5 [bytearray(b\'a\'), bytearray(b\'bc\'), bytearray(b\'e\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\')]", \'left False\', \'== programs\']')
+frame leak: (1, 'FAIL: memory leaked: K6_PYTHON_DONE frames_free_before=5 frames_free_after=4')
+ENOSYS line inside a run: (1, "  Nucleus: ['linux: PID 6 (python) syscall 77 -> -ENOSYS', '40 1948292 1', 'False True']")
+probe exit code: (1, "  Nucleus: ['exit=1']")
+run missing: (1, 'FAIL: run ledger-python missing on Nucleus')
+-- wrong logs that should not pass
+A kernel gate line says 1 failed: (0, 'PASS: K6-12')
+B extra text without newline before RUN_END: (0, 'PASS: K6-12')
+C extra program line that looks like the kernel's: (0, 'PASS: K6-12')
+D Python fails to start on both sides: (0, 'PASS: K6-12')
+E ledger filter matches no test on both sides: (0, 'PASS: K6-12')
+
+4. THE PROBE ON THIS LINUX (another Python, 3.13.5, not the static build; no chroot, TMPDIR set)
+$ python3 kernel/user/py-probe/probe.py > host.txt; diff host.txt <the probe output in docs/logs/k6-12-python.log>
+2c2
+< (3, 13, 5) <home>/anaconda3/bin/python3 ['<tmp>', '<home>/anaconda3/lib/python313.zip', '<home>/anaconda3/lib/python3.13', '<home>/anaconda3/lib/python3.13/lib-dynload', '<home>/anaconda3/lib/python3.13/site-packages'] 0
+---
+> (3, 13, 1) /usr/bin/python3 ['/', '/usr/lib/python313.zip', '/usr/lib/python3.13', '/usr/lib/python3.13/lib-dynload'] 0
+14c14
+< <tmp>/tmp 0o700
+---
+> /tmp 0o700
+17c17
+< 0o2 0o77 ['0o100640', '0o100600', '0o40700', '0o40775']
+---
+> 0o22 0o77 ['0o100640', '0o100600', '0o40700', '0o40755']
+36c36
+< 0 [('A', 'é'), ('B', '2'), ('LC_CTYPE', 'C.UTF-8')] / ['two words', '']
+---
+> 0 [('A', 'é'), ('B', '2')] / ['two words', '']
+39c39
+< abort -6
+---
+> abort -6
+44c44
+< CompletedProcess(args=['<home>/anaconda3/bin/python3', '<tmp>/probe.py', 'talk'], returncode=0, stdout='heard A\nheard B\n')
+---
+> CompletedProcess(args=['/usr/bin/python3', '/probe.py', 'talk'], returncode=0, stdout='heard A\nheard B\n')
+Every difference is this machine's: version, paths, my umask (0o2), LC_CTYPE added by this Python to a child's
+environment; and the two spaces of F8 after "abort -6" (cut from this log as well). The other lines agree.
+
+NOT DONE / UNSURE
+- No kernel build, boot or CPython build (above). F1 and F2 should be confirmed on Nucleus with the two calls named there.
+- F1 rests on overflow-checks = true in the release profile, which scripts/test-k6-python.sh builds.
+- scripts/build-k6-python.sh: read, not run; its two SHA-256 values were not compared with python.org or PyPI.
+- linuxthread.rs and the K6-11 parts of linuxfs.rs were read only where the new code meets them.
+
+HARNESS: ref.c
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#include <time.h>
+#include <unistd.h>
+static void hit(int s){}
+static void say(const char*n,long r){printf("%-58s -> %ld%s%s\n",n,r,r<0?" ":"",r<0?strerrorname_np(errno):"");}
+#define T(n,...) do{errno=0;long r=syscall(__VA_ARGS__);say(n,r);}while(0)
+#define O(s,f) printf(#s "." #f " offset %zu size %zu\n",offsetof(struct s,f),sizeof(((struct s*)0)->f))
+#define N(c) printf(#c "=%d ",SYS_##c)
+#define E(c) printf(#c "=%d ",c)
+int main(){
+ setvbuf(stdout,0,_IONBF,0);
+ struct sigaction sa={.sa_handler=hit};sigaction(SIGALRM,&sa,0);
+ N(readv);N(writev);N(mremap);N(chmod);N(fchmod);N(umask);N(readlink);N(getrlimit);N(prlimit64);N(newfstatat);N(utimensat);N(sendfile);N(epoll_create1);N(setxattr);N(fremovexattr);N(getuid);N(getgid);N(geteuid);N(getegid);puts("");
+ E(EPERM);E(ENOENT);E(ESRCH);E(EBADF);E(EACCES);E(EFAULT);E(EEXIST);E(ENOTDIR);E(EINVAL);E(ENOTTY);E(ENOSPC);E(ESPIPE);E(ENOTEMPTY);E(EOPNOTSUPP);puts("");
+ E(RLIMIT_STACK);E(RLIMIT_NOFILE);E(RLIM_NLIMITS);E(IOV_MAX);printf("UTIME_NOW=%#lx UTIME_OMIT=%#lx AT_FDCWD=%d\n",UTIME_NOW,UTIME_OMIT,AT_FDCWD);
+ printf("sizeof stat %zu iovec %zu rlimit %zu\n",sizeof(struct stat),sizeof(struct iovec),sizeof(struct rlimit));
+ O(stat,st_ino);O(stat,st_nlink);O(stat,st_mode);O(stat,st_uid);O(stat,st_gid);O(stat,st_size);O(stat,st_blksize);O(stat,st_blocks);O(stat,st_atim);O(stat,st_mtim);O(stat,st_ctim);O(iovec,iov_base);O(iovec,iov_len);O(rlimit,rlim_cur);O(rlimit,rlim_max);
+ char d[]="refXXXXXX";if(!mkdtemp(d)||chdir(d))return 1;
+ int p[2];pipe(p);char a[8]={0},b[8]={0};struct iovec v[2]={{a,5},{b,1}};
+ write(p[1],"abcde",5);alarm(2);T("readv pipe holds 5, parts 5+1 (writer open)",SYS_readv,p[0],v,2);alarm(0);
+ int nul=open("/dev/null",O_RDWR);
+ struct iovec big[2]={{a,SSIZE_MAX},{a,SSIZE_MAX}};
+ T("writev /dev/null, two parts of SSIZE_MAX",SYS_writev,nul,big,2);
+ struct iovec neg[2]={{a,1},{a,(size_t)-1}};
+ T("writev /dev/null, second length -1",SYS_writev,nul,neg,2);
+ T("readv fd 999, no parts",SYS_readv,999,v,0);
+ struct iovec z={a,0};T("writev fd 999, one empty part",SYS_writev,999,&z,1);
+ char*m=mmap(0,8192,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);munmap(m+4096,4096);
+ struct iovec*e=(void*)(m+4096-16);e->iov_base="x";e->iov_len=1;int f=open("w",O_CREAT|O_RDWR,0644);
+ T("writev file, second list entry unmapped",SYS_writev,f,e,2);struct stat s;fstat(f,&s);printf("   file size after it: %ld\n",(long)s.st_size);
+ T("newfstatat(fd, \"\", AT_EMPTY_PATH)",SYS_newfstatat,f,"",&s,0x1000);
+ T("newfstatat flags 0x40000000",SYS_newfstatat,AT_FDCWD,"w",&s,0x40000000);
+ T("fchmod of a pipe",SYS_fchmod,p[0],0600);
+ T("utimensat(AT_FDCWD, NULL)",SYS_utimensat,AT_FDCWD,0,0,0);
+ T("readlink of a file, size 0",SYS_readlink,"w",a,0);
+ T("prlimit limit 16 with a new value",SYS_prlimit64,0,16,a,0);
+ umask(0);mkdir("sg",06777);stat("sg",&s);printf("mkdir 06777 gives %o\n",s.st_mode);
+ struct timespec old[2]={{1000,0},{1000,0}};mkdir("d",0755);utimensat(AT_FDCWD,"d",old,0);
+ close(open("d/new",O_CREAT|O_WRONLY,0644));stat("d",&s);printf("directory mtime moved by creating a file in it: %s\n",s.st_mtim.tv_sec!=1000?"yes":"no");
+ utimensat(AT_FDCWD,"d",old,0);unlink("d/new");stat("d",&s);printf("directory mtime moved by removing a file in it: %s\n",s.st_mtim.tv_sec!=1000?"yes":"no");
+ char*q=mmap(0,8192,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);char*t=mmap(0,4096,0,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+ long r=syscall(SYS_mremap,q,8192,4096,MREMAP_MAYMOVE|MREMAP_FIXED,t);printf("shrinking mremap with MREMAP_FIXED returns: %s\n",r==(long)t?"the new address":r==(long)q?"the old address":"error");
+ T("mremap shrink, unknown flag 0x80",SYS_mremap,t,4096,4096,0x80);
+ int o=open("w",O_RDWR);unlink("w");fstat(o,&s);printf("st_nlink of a removed open file: %ld\n",(long)s.st_nlink);
+ return 0;}
+
+HARNESS: imp.py
+import sys,os,tempfile,time
+d=tempfile.mkdtemp(dir="."); sys.path.insert(0,d); sys.dont_write_bytecode=True
+def t(n):
+    try: __import__(n); return "imported"
+    except ModuleNotFoundError: return "ModuleNotFoundError"
+FREEZE="freeze" in sys.argv
+os.utime(d,(1000,1000)); print("before the file is made:",t("late_mod"))
+open(d+"/late_mod.py","w").close()
+if FREEZE: os.utime(d,(1000,1000))
+print("after, directory mtime", "unchanged (as linuxfs.rs)" if FREEZE else "as Linux sets it",":",t("late_mod"))
+
+HARNESS: plant.py
+import contextlib,importlib.util,io,re,sys,tempfile
+from pathlib import Path
+from unittest import mock
+repo=Path(sys.argv[1])
+s=importlib.util.spec_from_file_location("t",repo/"tools/check-k6-python.py");t=importlib.util.module_from_spec(s);s.loader.exec_module(t)
+# python-probe: the output saved in docs/logs/k6-12-python.log. The other two are made up.
+text=(repo/"docs/logs/k6-12-python.log").read_text();probe=text[text.index("K6_RUN_BEGIN python-probe"):].rstrip("\n")+"\n"
+ERR="K6_RUN_BEGIN python-error\nTraceback\nModuleNotFoundError: No module named 'nothing'\nK6_RUN_END python-error exit=1\n"
+LED="K6_RUN_BEGIN ledger-python\nrunning 1 test\ntest result: ok. 1 passed; 0 failed; finished in 0.42s\nK6_RUN_END ledger-python exit=0\n"
+DONE="K6_PYTHON_DONE frames_free_before=5 frames_free_after=5\n"
+base="linux gate:  55 checks passed, 0 failed\n"+probe+ERR+LED+DONE
+def run(guest,linux=base):
+    want=t.k6.guest_runs(linux)
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d)/"PYTHON.ELF").touch();log=Path(d)/"serial.log";log.write_text(guest)
+        out=io.StringIO();fake=lambda r,h,argv:want[next(k for k,a in t.RUNS.items() if a==argv)]
+        with contextlib.redirect_stdout(out),mock.patch.object(sys,"argv",["x",d,str(log)]),mock.patch.object(t.os,"geteuid",lambda:0),mock.patch.object(t,"make_root",lambda *_:"/"),mock.patch.object(t,"linux_run",fake):
+            try: return t.main(),out.getvalue().strip().splitlines()[-1]
+            except Exception as e: return "exception",repr(e)
+def sub(a,b,x=base):
+    assert x.count(a)==1,(a,x.count(a)); return x.replace(a,b)
+rows=[("no fault",base,base),
+("umask ignored","0o100600",0),("nlink of removed file 1","100000 0",0),("pipe readv loses a byte","bytearray(b'bcd')",0),
+("frame leak","frames_free_after=5",0),("ENOSYS line inside a run","== threads",0),
+("probe exit code","K6_RUN_END python-probe exit=0",0),("run missing",0,0)]
+R={"umask ignored":("0o100600","0o100666"),"nlink of removed file 1":("100000 0","100000 1"),"pipe readv loses a byte":("bytearray(b'bcd')","bytearray(b'bc')"),
+"frame leak":("frames_free_after=5","frames_free_after=4"),"ENOSYS line inside a run":("== threads\n","== threads\nlinux: PID 6 (python) syscall 77 -> -ENOSYS\n"),
+"probe exit code":("K6_RUN_END python-probe exit=0","K6_RUN_END python-probe exit=1"),"run missing":(LED,"")}
+print("no fault:",run(base))
+for n,(a,b) in R.items(): print(n+":",run(sub(a,b)))
+print("-- wrong logs that should not pass")
+print("A kernel gate line says 1 failed:",run(sub("55 checks passed, 0 failed","54 checks passed, 1 failed")))
+print("B extra text without newline before RUN_END:",run(sub("K6_RUN_END python-probe","GARBAGEK6_RUN_END python-probe")))
+print("C extra program line that looks like the kernel's:",run(sub("== threads\n","== threads\nproc: PID 9 (x) exited with code 139\n")))
+bad=base.replace(probe,"K6_RUN_BEGIN python-probe\nFatal Python error: init_fs_encoding\nK6_RUN_END python-probe exit=1\n")
+print("D Python fails to start on both sides:",run(bad,bad))
+none=sub("running 1 test\ntest result: ok. 1 passed","running 0 tests\ntest result: ok. 0 passed")
+print("E ledger filter matches no test on both sides:",run(none,none))
