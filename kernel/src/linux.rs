@@ -223,6 +223,9 @@ extern "C" fn linux_dispatch(
         3 => fs::close(a1),
         4 | 6 => fs::stat(AT_FDCWD, a1, a2, 0),
         262 => fs::stat(a1, a2, a3, a4),
+        21 => fs::access(AT_FDCWD, a1, a2, 0),
+        269 => fs::access(a1, a2, a3, 0), // faccessat has no flags
+        439 => fs::access(a1, a2, a3, a4),
         5 => fs::fstat(a1, a2),
         7 => sys_poll(a1, a2, a3),
         8 => fs::lseek(a1, a2, a3),

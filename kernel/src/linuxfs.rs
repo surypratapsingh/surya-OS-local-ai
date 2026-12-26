@@ -1110,12 +1110,17 @@ fn put_stat_links(out: u64, links: u8, ino: u64, mode: u32, size: u64, time: (u6
     0
 }
 
-fn stat_ram(i: usize, out: u64) -> i64 {
+fn ram_mode(i: usize) -> u32 {
     let node = &ram()[i];
-    let mode = match node.kind {
+    match node.kind {
         Kind::Dir => S_IFDIR | node.mode,
         _ => S_IFREG | node.mode,
-    };
+    }
+}
+
+fn stat_ram(i: usize, out: u64) -> i64 {
+    let node = &ram()[i];
+    let mode = ram_mode(i);
     let links = (node.kind != Kind::Nameless) as u8;
     put_stat_links(out, links, i as u64 + 1, mode, node.size as u64, node.mtime)
 }
@@ -1155,6 +1160,40 @@ pub fn stat(dirfd: u64, path: u64, out: u64, flags: u64) -> i64 {
         Some(Target::ModuleDir) => put_stat(out, 101, S_IFDIR | 0o755, 0, dirs),
         None => missing(&path),
     }
+}
+
+/// The mode `stat` reports for `t`.
+fn target_mode(t: Target) -> u32 {
+    match t {
+        Target::Ram(i) => ram_mode(i),
+        Target::Module(d) => module_mode(d),
+        Target::Null => S_IFCHR,
+        Target::ModuleDir => S_IFDIR | 0o755,
+    }
+}
+
+/// access, faccessat and faccessat2. The program is the owner (uid 1000) of
+/// everything, so the owner bits of the mode `stat` reports decide. Writing a
+/// boot file is -EROFS, as on a read-only file system. AT_EMPTY_PATH is
+/// accepted but "" is -ENOENT. Needs fs:read, like stat.
+pub fn access(dirfd: u64, path: u64, mode: u64, flags: u64) -> i64 {
+    // AT_SYMLINK_NOFOLLOW, AT_EACCESS and AT_EMPTY_PATH.
+    const KNOWN: u64 = 0x100 | 0x200 | 0x1000;
+    if mode & !7 != 0 || flags & !KNOWN != 0 {
+        return EINVAL;
+    }
+    ret((|| {
+        need(Resource::FsRead)?;
+        let path = path_at(dirfd, path)?;
+        let t = find(path.bytes()).ok_or_else(|| missing(&path))?;
+        if mode & 2 != 0 && matches!(t, Target::Module(_)) {
+            return Err(EROFS);
+        }
+        if mode as u32 & !(target_mode(t) >> 6) != 0 {
+            return Err(EACCES);
+        }
+        Ok(0)
+    })())
 }
 
 pub fn fstat(fd: u64, out: u64) -> i64 {

@@ -121,6 +121,12 @@ fn errno(n: i64) -> ProcessExitReason {
 /// One system call with four arguments, then exit(rax): movabs rdi, rsi, rdx
 /// and r10; mov eax, nr; syscall.
 fn one_call(caps: CapSet, nr: u32, args: [u64; 4]) -> ProcessExitReason {
+    one_call_with(caps, nr, args, b"")
+}
+
+/// `one_call`, with `text` (and its NUL) at TEXT_AT, after the 47 + 9 bytes of
+/// code, for an argument to name.
+fn one_call_with(caps: CapSet, nr: u32, args: [u64; 4], text: &[u8]) -> ProcessExitReason {
     let mut code = [0u8; 47];
     for (i, (op, arg)) in [[0x48, 0xBF], [0x48, 0xBE], [0x48, 0xBA], [0x49, 0xBA]]
         .iter()
@@ -133,8 +139,12 @@ fn one_call(caps: CapSet, nr: u32, args: [u64; 4]) -> ProcessExitReason {
     code[40] = 0xB8;
     code[41..45].copy_from_slice(&nr.to_le_bytes());
     code[45..].copy_from_slice(&[0x0F, 0x05]);
-    run_code_with(caps, &with_exit(&code).0)
+    let mut all = with_exit(&code).0;
+    all[56..56 + text.len()].copy_from_slice(text);
+    run_code_with(caps, &all)
 }
+
+const TEXT_AT: u64 = 0x40_0000 + TINY_CODE as u64 + 56;
 
 /// fd = open("/dev/null", O_WRONLY); r = system call `nr`(fd, at, n);
 /// exit(r >> shift). `list` lies at NULL_LIST.
@@ -607,7 +617,36 @@ fn run_hostile() -> (u64, u64) {
             [0x40_0000, 0x1_0000, 0, 0],
             2,
         ),
-        // These four are rules of Nucleus, not of Linux.
+        ("access, path in the kernel", rw, 21, [KERNEL, 0, 0, 0], 14),
+        (
+            "access of a path that is not there",
+            rw,
+            21,
+            [0x40_0000, 0, 0, 0],
+            2,
+        ),
+        (
+            "access with an unknown mode bit",
+            rw,
+            21,
+            [0x40_0000, 8, 0, 0],
+            22,
+        ),
+        (
+            "faccessat of a path that is not there",
+            rw,
+            269,
+            [HERE, 0x40_0000, 0, 0],
+            2,
+        ),
+        (
+            "faccessat2 with an unknown flag",
+            rw,
+            439,
+            [HERE, 0x40_0000, 0, 0x4000_0000],
+            22,
+        ),
+        // The rest are rules of Nucleus, not of Linux.
         (
             "mremap to a fixed address",
             none,
@@ -624,8 +663,99 @@ fn run_hostile() -> (u64, u64) {
             13,
         ),
         ("setting a limit", none, 302, [0, 3, 0x40_0000, 0], 1),
+        ("access without fs:read", none, 21, [0x40_0000, 0, 0, 0], 13),
+        (
+            "faccessat without fs:read",
+            none,
+            269,
+            [HERE, 0x40_0000, 0, 0],
+            13,
+        ),
+        (
+            "faccessat2 without fs:read",
+            none,
+            439,
+            [HERE, 0x40_0000, 0, 0],
+            13,
+        ),
     ] {
         check(one_call(caps, nr, args) == errno(want), what);
+    }
+    // access(2): the first row is what Linux answers too (tests/linux_errno_ref.py).
+    // The others are what Nucleus reports for its own files: it is the owner of
+    // them all and /dev/null is 0620, as stat says.
+    for (what, caps, nr, args, text, want) in [
+        (
+            "access below /dev/null",
+            rw,
+            21,
+            [TEXT_AT, 0, 0, 0],
+            b"/dev/null/x".as_slice(),
+            20,
+        ),
+        (
+            "access of /tmp to read, write and search",
+            rw,
+            21,
+            [TEXT_AT, 7, 0, 0],
+            b"/tmp".as_slice(),
+            0,
+        ),
+        (
+            "access of a file not in /tmp",
+            rw,
+            21,
+            [TEXT_AT, 0, 0, 0],
+            b"/tmp/none".as_slice(),
+            2,
+        ),
+        (
+            "access of /dev/null to search",
+            rw,
+            21,
+            [TEXT_AT, 1, 0, 0],
+            b"/dev/null".as_slice(),
+            13,
+        ),
+        (
+            "access of /dev/null to write",
+            rw,
+            21,
+            [TEXT_AT, 2, 0, 0],
+            b"/dev/null".as_slice(),
+            0,
+        ),
+        (
+            "faccessat of /tmp to write",
+            rw,
+            269,
+            [HERE, TEXT_AT, 2, 0],
+            b"/tmp".as_slice(),
+            0,
+        ),
+        (
+            "faccessat2 of /tmp, AT_EACCESS",
+            rw,
+            439,
+            [HERE, TEXT_AT, 4, 0x200],
+            b"/tmp".as_slice(),
+            0,
+        ),
+    ] {
+        check(one_call_with(caps, nr, args, text) == errno(want), what);
+    }
+    // The files below the home directory are the boot image: read-only.
+    let image = [
+        ("access of a boot file to read", 4, 0),
+        ("access of a boot file to write", 2, 30),
+        ("access of a boot file to run", 1, 13),
+    ];
+    if module("/DOMAIN.TXT").is_some() {
+        for (what, mode, want) in image {
+            let args = [TEXT_AT, mode, 0, 0];
+            let r = one_call_with(rw, 21, args, b"corpus/domain_claims.jsonl");
+            check(r == errno(want), what);
+        }
     }
     // Lengths whose sum or cast overflows, on /dev/null, which never looks at
     // the bytes. 0x7F is the top of 0x7FFFF000, the most one call moves.

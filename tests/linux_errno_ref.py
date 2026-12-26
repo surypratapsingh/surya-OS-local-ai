@@ -3,8 +3,9 @@
 
 Run on x86-64 Linux; it prints `name errno` lines and judges nothing. The
 expected numbers in the kernel's list were read from this output, saved in
-docs/logs/k6-12-python.log and docs/logs/k6-12-fixes.log. The last four rows of
-the kernel's list are Nucleus rules and not here.
+docs/logs/k6-12-python.log and docs/logs/k6-12-fixes.log. The rows of the
+kernel's list after the comment "rules of Nucleus", and the access rows that
+succeed or name a boot file, are Nucleus rules and not here.
 """
 
 import ctypes
@@ -16,6 +17,7 @@ OUT = ctypes.create_string_buffer(144)  # struct stat
 EMPTY = ctypes.create_string_buffer(1)
 # The ELF header at 0x400000 in the kernel's test program: a name no file has.
 NOPATH = ctypes.create_string_buffer(b"\x7fELF\x02\x01\x01")
+BELOW_FILE = ctypes.create_string_buffer(b"/dev/null/x")
 CALLS = [
     ("writev, list in the kernel", 20, (1, KERNEL, 1, 0)),
     ("writev, more than 1024 parts", 20, (1, 0, 1025, 0)),
@@ -36,6 +38,12 @@ CALLS = [
     ("newfstatat of the working directory itself", 262, (HERE, ctypes.addressof(EMPTY), ctypes.addressof(OUT), 0x1000)),
     ("newfstatat of no path, without the flag", 262, (HERE, ctypes.addressof(EMPTY), ctypes.addressof(OUT), 0)),
     ("open of a directory that is not there", 2, (ctypes.addressof(NOPATH), 0x1_0000, 0, 0)),
+    ("access, path in the kernel", 21, (KERNEL, 0, 0, 0)),
+    ("access of a path that is not there", 21, (ctypes.addressof(NOPATH), 0, 0, 0)),
+    ("access with an unknown mode bit", 21, (ctypes.addressof(NOPATH), 8, 0, 0)),
+    ("faccessat of a path that is not there", 269, (HERE, ctypes.addressof(NOPATH), 0, 0)),
+    ("faccessat2 with an unknown flag", 439, (HERE, ctypes.addressof(NOPATH), 0, 0x4000_0000)),
+    ("access below /dev/null", 21, (ctypes.addressof(BELOW_FILE), 0, 0, 0)),
 ]
 
 if __name__ == "__main__":
