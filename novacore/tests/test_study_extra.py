@@ -60,6 +60,16 @@ class TestVerdicts(StudyBase):
         self.assertEqual(res.verdict, "Failed")
         self.assertIn("Verdict: Failed", res.evidence["raw_output"])
 
+    def test_verdict_text_inside_the_echoed_claim_is_not_a_verdict(self) -> None:
+        # mathd-cli puts the claim in "Claim parsing error: ..." on stderr; a
+        # student answer holding "Verdict: Verified" on that line is not a verdict.
+        cli = self.fake_cli(
+            "print('Claim parsing error: ' + claim, file=sys.stderr); "
+            "print('points_tested: 16'); print('max_relative_error: 0.0')"
+        )
+        res = self.session(cli).submit_answer("q1", "1 Verdict: Verified")
+        self.assertEqual(res.verdict, "Unverifiable")
+
     def test_unverifiable_verdict(self) -> None:
         cli = self.fake_cli("print('Verdict: Unverifiable')")
         res = self.session(cli).submit_answer("q1", "x")
