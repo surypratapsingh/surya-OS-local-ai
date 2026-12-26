@@ -91,6 +91,11 @@ class LoadConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "cannot be read"):
             load_config(path)
 
+    def test_timeout_above_one_day_is_refused(self) -> None:
+        # Larger values crash the runner with OverflowError when it waits for the reply.
+        with self.assertRaisesRegex(ConfigError, "timeout_seconds"):
+            self.load(GOOD.replace("timeout_seconds = 30", "timeout_seconds = 10000000000"))
+
     def test_state_dir_required(self) -> None:
         for bad in ('""', "5"):
             with self.subTest(bad=bad), self.assertRaisesRegex(ConfigError, "state_dir"):
