@@ -57,8 +57,10 @@ _WORD = re.compile(r"[a-z0-9]+")
 
 def risky_click(control: object) -> bool:
     """True when a click on a control with this name should wait for the
-    owner's typed yes. Anything that is not plain text counts as risky."""
-    if not isinstance(control, str):
+    owner's typed yes. Anything that is not plain text counts as risky, and so
+    does any name with a character outside ASCII: the list is English, so a
+    Hindi, Russian or accented word (or a curly apostrophe) is never matched."""
+    if not isinstance(control, str) or not control.isascii():
         return True
     words = _WORD.findall(control.casefold())
     # "Don't save" is a discard; "sign out", "log off" are covered by sign/log.
