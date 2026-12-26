@@ -43,6 +43,16 @@ class FolderTests(unittest.TestCase):
         self.assertEqual("Untitled", documents.file_name("???"))
         self.assertEqual(60, len(documents.file_name("x" * 200)))
 
+    def test_docx_with_control_characters_is_still_well_formed_xml(self) -> None:
+        # A vertical tab or an ANSI escape is not allowed in XML 1.0; Word refuses such a document.
+        # expat (via minidom) is the oracle; it shares no code with the writer.
+        import zipfile
+        from xml.dom import minidom
+
+        path = documents.create(self.folder, "Notes", "docx", "line one\x0b and\x1b[0m ansi\nline two")
+        with zipfile.ZipFile(path) as package:
+            minidom.parseString(package.read("word/document.xml"))
+
     def test_text_file(self) -> None:
         path = documents.create(self.folder, "Groceries", "txt", "milk eggs and bread")
         self.assertEqual("Groceries\n\nmilk eggs and bread\n", path.read_text(encoding="utf-8"))
