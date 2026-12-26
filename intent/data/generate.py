@@ -843,7 +843,8 @@ def decorate(rng: random.Random, text: str, tags: list[str], intent: str) -> tup
 
 def _hand_written_lines() -> set[str]:
     """N4f: every line of the hand-written sets (intent test and dev sets and the
-    novacore command eval). A generated line equal to one of them is dropped, so
+    novacore command eval). A generated line with the same tokens as one of them (case and punctuation
+    ignored: "launch steam?" is "launch steam") is dropped, so
     no hand-written line is ever trained on (novacore/tests/test_eval.py checks
     the eval set; N4e let "go back one track" and "open the door" through)."""
     lines: set[str] = set()
@@ -851,7 +852,7 @@ def _hand_written_lines() -> set[str]:
     for path in paths:
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():
-                lines.add(json.loads(line)["text"].casefold().strip())
+                lines.add(" ".join(tokens(json.loads(line)["text"])))
     return lines
 
 
@@ -882,7 +883,7 @@ def examples(rng: random.Random, count: int) -> list[tuple[str, str, list[str]]]
         if not tokens(text):
             continue
         text, tags = decorate(rng, text, tags, intent)
-        if text.casefold().strip() in HAND_WRITTEN:
+        if " ".join(tokens(text)) in HAND_WRITTEN:
             continue
         out.append((intent, text, tags))
     return out

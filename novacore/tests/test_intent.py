@@ -195,6 +195,22 @@ class DecodingTests(unittest.TestCase):
         self.assertEqual("exam is on monday", intent.normalise("My exam is on Monday."))
         self.assertEqual("call mom", intent.normalise("to call mom"))
 
+    def test_the_generator_keeps_punctuation_variants_of_hand_written_lines_out(self) -> None:
+        # "launch steam?" in training is "launch steam" in a test set; casefold alone let 154 such lines through
+        import random
+        import re
+        spec = importlib.util.spec_from_file_location("intent_generate", ROOT / "intent" / "data" / "generate.py")
+        generate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generate)
+
+        def key(text: str) -> str:
+            return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+        hand = {key(json.loads(line)["text"]) for path in (ROOT / "intent" / "data").glob("*.jsonl")
+                for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
+        made = {key(text) for _, text, _ in generate.examples(random.Random(20261031), 30_000)}
+        self.assertEqual(set(), hand & made)
+
 
 class ModelFileTests(unittest.TestCase):
     def test_a_damaged_file_is_refused(self) -> None:
