@@ -146,13 +146,18 @@ class VoiceLoop:
         self.show("[voice] listening. Say \"Nova\" and a command.")
         assert process.stdout is not None
         with process.stdout:  # closed when the listener ends: no leaked pipe
-            for line in process.stdout:
-                reply = self.step(line)
-                if reply is None:
-                    continue
-                self.show(f"nova> {reply}")
-                self.speak(reply)
-                self._note_offer(restart=True)  # the offer's time starts once it has been said
+            try:
+                for line in process.stdout:
+                    reply = self.step(line)
+                    if reply is None:
+                        continue
+                    self.show(f"nova> {reply}")
+                    self.speak(reply)
+                    self._note_offer(restart=True)  # the offer's time starts once it has been said
+            except BaseException:
+                process.kill()  # the microphone program must not outlive a loop that failed
+                process.wait()
+                raise
         status = process.wait()
         self.show(f"[voice] the listener stopped (status {status}).")
         return 0 if status == 0 else 1
