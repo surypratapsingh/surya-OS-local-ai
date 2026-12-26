@@ -22,6 +22,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import Enum
 import json
+import os
 from pathlib import Path
 from typing import Any, Protocol
 import unicodedata
@@ -520,7 +521,8 @@ class CapabilityBroker:
         event = {**event_without_chain, "chain_hash": chain_hash}
 
         self.event_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.event_path.open("a", encoding="utf-8", newline="\n") as handle:
+        descriptor = os.open(self.event_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True))
             handle.write("\n")
         # A crash here leaves the anchor one event behind; the next request then
@@ -572,7 +574,8 @@ class CapabilityBroker:
         chain_hash = chainlog.chain_hash(previous_chain_hash, event_without_chain)
         event = {**event_without_chain, "chain_hash": chain_hash}
         self.event_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.event_path.open("a", encoding="utf-8", newline="\n") as handle:
+        descriptor = os.open(self.event_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True))
             handle.write("\n")
         # A crash here leaves the anchor one event behind; the next request

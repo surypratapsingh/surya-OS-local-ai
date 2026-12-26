@@ -44,6 +44,17 @@ class MemoryStoreTests(unittest.TestCase):
             MemoryStore(path).add("meeting at 5\u2028then dinner")
             self.assertEqual(["meeting at 5\u2028then dinner"], [m.text for m in MemoryStore(path).all()])
 
+    @unittest.skipIf(os.name != "posix", "POSIX file modes")
+    def test_memory_log_is_readable_by_the_owner_only(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memories.jsonl"
+            previous = os.umask(0o022)
+            try:
+                MemoryStore(path).add("private note")
+            finally:
+                os.umask(previous)
+            self.assertEqual(0, path.stat().st_mode & 0o077)
+
     def test_tampered_memory_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memories.jsonl"

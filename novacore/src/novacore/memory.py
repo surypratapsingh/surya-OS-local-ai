@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 from typing import Iterator
@@ -74,7 +75,8 @@ class MemoryStore:
         )
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
+        descriptor = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(asdict(memory), ensure_ascii=False, sort_keys=True))
             handle.write("\n")
         # A crash here leaves the anchor one record behind; the next read then

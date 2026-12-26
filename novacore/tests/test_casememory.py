@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -249,6 +250,17 @@ class CaseMemoryTests(unittest.TestCase):
             path = Path(directory) / "cases.jsonl"
             CaseMemory(path).add("capital of France", "recall", "Paris\u2028Lyon")
             self.assertEqual(["Paris\u2028Lyon"], [case.answer for case in CaseMemory(path).all()])
+
+    @unittest.skipIf(os.name != "posix", "POSIX file modes")
+    def test_case_log_is_readable_by_the_owner_only(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cases.jsonl"
+            previous = os.umask(0o022)
+            try:
+                CaseMemory(path).add("capital of France", "recall", "Paris")
+            finally:
+                os.umask(previous)
+            self.assertEqual(0, path.stat().st_mode & 0o077)
 
     def test_tampered_content_detected(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
