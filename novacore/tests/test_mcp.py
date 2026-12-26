@@ -22,6 +22,7 @@ What happened is checked on the outbox, read and verified independently
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -243,6 +244,16 @@ class InProcessTests(unittest.TestCase, SpecChecks):
         actions = [a for a in bridge.action_specs() if a.name in ("apps.open", "system.lock")]
         return mcp_server.McpServer(CapabilityBroker(base / "mcp-events.jsonl", bridge), actions)
 
+    def test_a_request_without_a_method_gets_an_invalid_request_error_with_its_id(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = io.BytesIO()
+            mcp_server.serve(self._server(Path(directory)),
+                             io.BytesIO(b'{"jsonrpc":"2.0","id":7}\n{"jsonrpc":"2.0","id":8,"result":{}}\n'), out)
+        # JSON-RPC 2.0 section 5.1: a request that is not valid gets -32600 with its id; a response gets none.
+        responses = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([7], [response["id"] for response in responses])
+        self.assertEqual(-32600, responses[0]["error"]["code"])
+
     def test_nothing_but_protocol_reaches_stdout_and_no_socket_opens(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -328,6 +339,18 @@ class McpConfigTests(unittest.TestCase):
             status = mcp_server.run(load_config(config), io.BytesIO(b""), io.BytesIO())
         self.assertEqual(2, status)
         self.assertIn("does not offer: docs.create", stderr.getvalue())
+
+    def test_a_system_without_flock_says_so_instead_of_blaming_another_copy(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config = _write_config(Path(directory.name), ["time.now"])
+        stderr = io.StringIO()
+        error = OSError(errno.ENOLCK, "No locks available")
+        with patch("sys.stderr", stderr), patch("fcntl.flock", side_effect=error):
+            status = mcp_server.run(load_config(config), io.BytesIO(b""), io.BytesIO())
+        self.assertEqual(2, status)  # refuses to start without a lock
+        self.assertIn("No locks available", stderr.getvalue())
+        self.assertNotIn("another NOVA MCP server", stderr.getvalue())
 
 
 if __name__ == "__main__":

@@ -29,6 +29,7 @@ while it runs. The OS releases the lock if the process dies.
 from __future__ import annotations
 
 from collections.abc import Sequence
+import errno
 import json
 import os
 from pathlib import Path
@@ -114,6 +115,12 @@ class McpServer:
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
             return _error(None, INVALID_REQUEST, "not a JSON-RPC 2.0 message")
         if "method" not in message:
+            if "id" in message and "result" not in message and "error" not in message:
+                # a request with no method: answer it, or the client waits forever
+                request_id = message["id"]
+                if isinstance(request_id, bool) or not isinstance(request_id, (str, int)):
+                    request_id = None
+                return _error(request_id, INVALID_REQUEST, "a request needs a method")
             return None  # a response to a request; this server sends none
         method = message["method"]
         if "id" not in message:
@@ -198,8 +205,12 @@ def serve(server: McpServer, stdin: BinaryIO, stdout: BinaryIO) -> int:
     return 0
 
 
+# errnos fcntl.flock (and msvcrt.locking, which raises EACCES) use for "held by another process"
+_LOCK_HELD = frozenset({errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES})
+
+
 def _lock(path: Path):
-    """An exclusive OS lock held while the server runs, or None if another holds it."""
+    """An exclusive OS lock held while the server runs. None if another holds it; raises OSError otherwise."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a+b")
     try:
@@ -212,9 +223,11 @@ def _lock(path: Path):
             import fcntl
 
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except OSError as error:
         handle.close()
-        return None
+        if error.errno in _LOCK_HELD:
+            return None
+        raise  # e.g. ENOSYS, ENOLCK, EOPNOTSUPP: locking is unsupported here, not held by another copy
     return handle
 
 
@@ -236,7 +249,12 @@ def run(config: RuntimeConfig, stdin: BinaryIO | None = None, stdout: BinaryIO |
               + ", ".join(missing), file=sys.stderr)
         return 2
     outbox = config.state_dir / "mcp-events.jsonl"
-    lock = _lock(outbox.with_name(outbox.name + ".lock"))
+    try:
+        lock = _lock(outbox.with_name(outbox.name + ".lock"))
+    except OSError as error:
+        print(f"novacore: cannot take the MCP server lock in {config.state_dir}: {error.strerror or error}; "
+              "not starting without it", file=sys.stderr)
+        return 2
     if lock is None:
         print(f"novacore: another NOVA MCP server is using {config.state_dir}; only one may run at a time",
               file=sys.stderr)
