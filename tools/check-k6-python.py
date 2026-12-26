@@ -33,7 +33,11 @@ RUNS = {
 }
 # What a run that did its work looks like: its output and its exit code.
 WORKED = {
-    "python-probe": (r"== language\n(?s:.*)\n== the end\n", "exit=0"),
+    "python-probe": (
+        r"== language\n(?s:.*)\n== bootdirs\n\['pkg', 'top\.txt'\]\n\['__init__\.py', 'data\.txt'\]\n"
+        r"\[True, False\]\n\[True, True, True, False, False\]\n315 \['pkg', 'top\.txt'\]\n== the end\n",
+        "exit=0",
+    ),
     "python-error": (r"(?s:.*)\nModuleNotFoundError: No module named 'nothing'\n", "exit=1"),
     "ledger-python": (r"(?s:.*)\ntest result: ok\. 1 passed; 0 failed;(?s:.*)", "exit=0"),
 }

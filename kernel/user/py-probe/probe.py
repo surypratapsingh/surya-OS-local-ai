@@ -221,11 +221,28 @@ def threads() -> None:
     timer.join()
 
 
+def bootdirs(base: str = "/nc") -> None:
+    """K6-13/K6-14: directories that exist only because boot files are below
+    them (FILES.TXT). `base` is /nc on both sides; names are printed relative."""
+    print(sorted(os.listdir(base)))
+    print(sorted(os.listdir(base + "/pkg")))
+    print([os.path.isdir(f"{base}/{n}") for n in sorted(os.listdir(base))])
+    # os.access (K6-14); W_OK differs from Linux by design (EROFS), so not asked.
+    print([os.access(p, m) for p, m in (
+        (base + "/pkg/__init__.py", os.R_OK), (base + "/pkg", os.R_OK), (base + "/pkg/__init__.py", os.F_OK),
+        (base + "/pkg/missing.py", os.F_OK), (base + "/nope/x", os.R_OK))])
+    sys.dont_write_bytecode = True  # Linux would write __pycache__ below base
+    sys.path.insert(0, base)
+    import pkg
+
+    print(pkg.VALUE, sorted(os.listdir(base)))
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         child(sys.argv[1])
     else:
-        for part in (language, files, programs, threads):
+        for part in (language, files, programs, threads, bootdirs):
             print(f"== {part.__name__}", flush=True)
             part()
         print("== the end")

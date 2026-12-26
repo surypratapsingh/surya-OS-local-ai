@@ -142,10 +142,14 @@ if [ "${NOVA_TEST:-0}" = "python" ]; then
   cp "$REPO_ROOT"/build/k6-python/PYTHON.ELF "$REPO_ROOT"/build/k6-python/PYLIB.ZIP "$K6/"
   cp "$KERNEL_DIR/user/py-probe/probe.py" "$K6/PROBE.TXT"
   cp "$REPO_ROOT/mathd/tests/check_b7_ledger.py" "$K6/B7CHECK.TXT"
+  # K6-13: directories that exist only because these files are below them.
+  PN="$KERNEL_DIR/user/py-probe/nc"
+  cp "$PN/pkg/__init__.py" "$K6/NCINIT.TXT"; cp "$PN/pkg/data.txt" "$K6/NCDATA.TXT"; cp "$PN/top.txt" "$K6/NCTOP.TXT"
   # Path on Nucleus, tab, file on the image. The ledger test looks for the
   # script and for mathd-cli where cargo has them.
   printf '%s\t%s\n' /usr/bin/python3 PYTHON.ELF /usr/lib/python313.zip PYLIB.ZIP /probe.py PROBE.TXT \
-    /usr/lib/python3.13/lib-dynload/none PROBE.TXT /ledger.test LEDGER.TST \
+    /usr/lib/python3.13/lib-dynload/none PROBE.TXT /nc/pkg/__init__.py NCINIT.TXT /nc/pkg/data.txt NCDATA.TXT \
+    /nc/top.txt NCTOP.TXT /ledger.test LEDGER.TST \
     "$REPO_ROOT/mathd/tests/check_b7_ledger.py" B7CHECK.TXT \
     "$REPO_ROOT/mathd/target/debug/mathd-cli" MATHD.ELF >> "$K6/FILES.TXT"
 elif [ "${NOVA_TEST:-0}" = "1" ]; then

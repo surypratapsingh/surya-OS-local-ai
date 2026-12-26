@@ -20,7 +20,7 @@ tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
 LINUX = {
-    "python-probe": ("== language\n1\n== threads\n2\n== the end\n", "exit=0"),
+    "python-probe": ("== language\n1\n== threads\n2\n== bootdirs\n['pkg', 'top.txt']\n['__init__.py', 'data.txt']\n[True, False]\n[True, True, True, False, False]\n315 ['pkg', 'top.txt']\n== the end\n", "exit=0"),
     "python-error": ("Traceback\nModuleNotFoundError: No module named 'nothing'\n", "exit=1"),
     "ledger-python": ("\nrunning 1 test\ntest result: ok. 1 passed; 0 failed; finished in T\n", "exit=0"),
 }
@@ -74,6 +74,9 @@ class CompareTests(unittest.TestCase):
             "A failed gate check": ("72 checks passed, 0 failed", "71 checks passed, 1 failed"),
             "A no gate line": ("linux gate:  72 checks passed, 0 failed\r\n", ""),
             "B text without a newline before END": ("K6_RUN_END python-probe", "GARBAGEK6_RUN_END python-probe"),
+            "K6-13 planted fault: the listing returns nothing": ("\r\n['pkg', 'top.txt']\r\n['__init__.py'", "\r\n[]\r\n['__init__.py'"),
+            "K6-13 import of pkg fails to show its value": ("315 ['pkg'", "0 ['pkg'"),
+            "K6-14 os.access of a boot file is false": ("[True, True, True, False, False]", "[False, True, True, False, False]"),
             "C a program's line like the kernel's": (
                 "== threads\r\n",
                 "== threads\r\nproc: PID 9 (x) exited with code 139\r\n",
@@ -87,6 +90,10 @@ class CompareTests(unittest.TestCase):
     def test_the_same_failure_on_both_sides_fails(self):
         plants = {
             "D Python does not start": ("python-probe", ("Fatal Python error: init_fs_encoding\n", "exit=1")),
+            "K6-13 both sides list nothing": (
+                "python-probe",
+                (LINUX["python-probe"][0].replace("['pkg', 'top.txt']\n['__init__.py', 'data.txt']", "[]\n[]"), "exit=0"),
+            ),
             "D the probe stops half way": ("python-probe", ("== language\n1\n", "exit=0")),
             "D another import error": ("python-error", ("Fatal Python error: init_fs_encoding\n", "exit=1")),
             "E the filter matches no test": (
