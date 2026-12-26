@@ -148,6 +148,9 @@ enum What {
     Null,
     Module(&'static [u8]),
     Ram(usize),
+    /// A directory that exists because a module file is below it; its path
+    /// is in `File::dir`.
+    ModuleDir,
     /// An open directory that has since been removed.
     Gone,
     Pipe(usize),
@@ -158,6 +161,8 @@ enum What {
 #[derive(Clone, Copy)]
 struct File {
     what: What,
+    /// The path of a `What::ModuleDir`; unused otherwise.
+    dir: Path,
     /// Descriptors that name it; 0 = free.
     refs: u32,
     pos: usize,
@@ -169,6 +174,7 @@ struct File {
 
 const NO_FILE: File = File {
     what: What::Gone,
+    dir: Path::EMPTY,
     refs: 0,
     pos: 0,
     read: false,
@@ -469,8 +475,10 @@ fn path_at(dirfd: u64, ptr: u64) -> Result<Path, i64> {
         if dirfd as i32 == AT_FDCWD {
             path = *cwd(proc::current_pid());
         } else {
-            match file(dirfd)?.what {
+            let f = file(dirfd)?;
+            match f.what {
                 What::Ram(i) if ram()[i].kind == Kind::Dir => path = ram()[i].path,
+                What::ModuleDir => path = f.dir,
                 What::Gone => return Err(ENOENT),
                 _ => return Err(ENOTDIR),
             }
@@ -568,8 +576,8 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
             }
             match t {
                 Target::Ram(i) => What::Ram(i),
-                // Listing one would have to mix modules and RAM files.
-                _ => return Err(EACCES),
+                Target::ModuleDir => What::ModuleDir,
+                Target::Module(_) | Target::Null => return Err(ENOTDIR),
             }
         }
         Some(_) if flags & O_DIRECTORY != 0 => return Err(ENOTDIR),
@@ -587,7 +595,8 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
             What::Module(data)
         }
         Some(Target::Null) => What::Null,
-        Some(Target::ModuleDir) => return Err(EACCES),
+        // Taken by the directory arm above.
+        Some(Target::ModuleDir) => return Err(EISDIR),
         None if flags & O_CREAT != 0 && flags & O_DIRECTORY == 0 => {
             What::Ram(create(&path, Kind::File, mode)?)
         }
@@ -595,6 +604,7 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
     };
     let f = File {
         what,
+        dir: path,
         read,
         write,
         append: flags & O_APPEND != 0,
@@ -933,7 +943,7 @@ fn read_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
             })?;
             n
         }
-        What::Gone => return Err(EISDIR),
+        What::Gone | What::ModuleDir => return Err(EISDIR),
     };
     f.pos += n;
     Ok(n as i64)
@@ -1012,7 +1022,7 @@ fn size_of(f: &File) -> usize {
     match f.what {
         What::Module(data) => data.len(),
         What::Ram(i) => ram()[i].size,
-        What::Gone | What::Null | What::Console | What::Pipe(_) => 0,
+        What::Gone | What::ModuleDir | What::Null | What::Console | What::Pipe(_) => 0,
     }
 }
 
@@ -1149,12 +1159,14 @@ pub fn stat(dirfd: u64, path: u64, out: u64, flags: u64) -> i64 {
 
 pub fn fstat(fd: u64, out: u64) -> i64 {
     let boot = (proc::boot_time(), 0);
+    let dirs = unsafe { MODULE_DIRS_MTIME }.max(boot);
     match file(fd).map(|f| f.what) {
         Ok(What::Ram(i)) => stat_ram(i, out),
         Ok(What::Module(d)) => put_stat(out, 100, module_mode(d), d.len() as u64, boot),
         Ok(What::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
         Ok(What::Console) => put_stat(out, 102, S_IFCHR, 0, boot),
         Ok(What::Pipe(i)) => put_stat(out, 200 + i as u64, S_IFIFO, 0, boot),
+        Ok(What::ModuleDir) => put_stat(out, 101, S_IFDIR | 0o755, 0, dirs),
         Ok(What::Gone) => put_stat(out, 103, S_IFDIR | 0o755, 0, boot),
         Err(e) => e,
     }
@@ -1303,43 +1315,111 @@ pub fn rename(from: u64, to: u64) -> i64 {
     })())
 }
 
+/// Positions in a directory: 0 and 1 are "." and "..", then one for each line
+/// of FILES.TXT (module directories only), then from `RAM_BASE` one for each
+/// RAM node.
+const RAM_BASE: usize = 1 << 20;
+
+/// The lines of FILES.TXT that name a file (the path before the tab).
+fn table_paths() -> impl Iterator<Item = &'static [u8]> {
+    table().split(|&b| b == b'\n').skip(1).filter_map(|line| {
+        let mut parts = line.split(|&b| b == b'\t');
+        let full = parts.next()?;
+        parts.next()?;
+        Some(full)
+    })
+}
+
+/// The component of `full` right below `dir`, and whether more follows it.
+fn child<'a>(full: &'a [u8], dir: &[u8]) -> Option<(&'a [u8], bool)> {
+    if !is_below(full, dir) {
+        return None;
+    }
+    let rest = &full[dir.len() + 1..];
+    let (name, more) = match rest.iter().position(|&c| c == b'/') {
+        Some(p) => (&rest[..p], true),
+        None => (rest, false),
+    };
+    (!name.is_empty()).then_some((name, more))
+}
+
+/// A RAM node `name` in `dir` hides a module file of the same name.
+fn ram_has(dir: &[u8], name: &[u8]) -> bool {
+    ram().iter().any(|n| {
+        matches!(n.kind, Kind::File | Kind::Dir)
+            && n.path.parent() == dir
+            && n.path.bytes().get(dir.len() + 1..) == Some(name)
+    })
+}
+
+fn put_name(name: &mut [u8], s: &[u8], is_dir: bool) -> Option<(usize, bool)> {
+    name.get_mut(..s.len())?.copy_from_slice(s);
+    Some((s.len(), is_dir))
+}
+
+/// Copy the name of the entry at `*pos` into `name`, moving `*pos` over what
+/// is no entry; `*pos` is left on the entry returned. A name is told once
+/// (a module path of several files below it is one entry).
+fn dir_entry(dir: &Path, module: bool, pos: &mut usize, name: &mut [u8]) -> Option<(usize, bool)> {
+    match *pos {
+        0 => return put_name(name, b".", true),
+        1 => return put_name(name, b"..", true),
+        _ => {}
+    }
+    while module && *pos < RAM_BASE {
+        let k = *pos - 2;
+        let Some(full) = table_paths().nth(k) else {
+            break;
+        };
+        if let Some((n, more)) = child(full, dir.bytes()) {
+            let again = table_paths()
+                .take(k)
+                .any(|e| child(e, dir.bytes()).is_some_and(|(m, _)| m == n));
+            if !again && !ram_has(dir.bytes(), n) {
+                return put_name(name, n, more);
+            }
+        }
+        *pos += 1;
+    }
+    *pos = (*pos).max(RAM_BASE);
+    while *pos - RAM_BASE < NODES {
+        let n = &ram()[*pos - RAM_BASE];
+        if matches!(n.kind, Kind::File | Kind::Dir) && n.path.parent() == dir.bytes() {
+            return put_name(name, &n.path.bytes()[dir.n + 1..], n.kind == Kind::Dir);
+        }
+        *pos += 1;
+    }
+    None
+}
+
 /// struct linux_dirent64 { u64 ino; i64 off; u16 reclen; u8 type; char name[] }
 pub fn getdents64(fd: u64, buf: u64, count: u64) -> i64 {
     ret((|| {
         let f = file(fd)?;
-        let dir = match f.what {
-            What::Ram(i) if ram()[i].kind == Kind::Dir => ram()[i].path,
+        let (dir, module) = match f.what {
+            What::Ram(i) if ram()[i].kind == Kind::Dir => (ram()[i].path, false),
+            What::ModuleDir => (f.dir, true),
             What::Gone => return Err(ENOENT),
             _ => return Err(ENOTDIR),
         };
-        // Entries 0 and 1 are "." and "..", then the nodes in table order.
         let mut done = 0u64;
-        while f.pos < NODES + 2 {
-            let node = f.pos.checked_sub(2).map(|i| &ram()[i]);
-            let (name, is_dir): (&[u8], bool) = match (f.pos, node) {
-                (0, _) => (b".", true),
-                (_, None) => (b"..", true),
-                (_, Some(n)) => {
-                    if !matches!(n.kind, Kind::File | Kind::Dir) || n.path.parent() != dir.bytes() {
-                        f.pos += 1;
-                        continue;
-                    }
-                    (&n.path.bytes()[dir.n + 1..], n.kind == Kind::Dir)
-                }
+        loop {
+            let mut e = [0u8; 19 + PATH_MAX + 8];
+            let name = &mut e[19..19 + PATH_MAX];
+            let Some((n, is_dir)) = dir_entry(&dir, module, &mut f.pos, name) else {
+                break;
             };
-            let len = (19 + name.len() + 1).next_multiple_of(8);
+            let len = (19 + n + 1).next_multiple_of(8);
             if done + len as u64 > count {
                 if done == 0 {
                     return Err(EINVAL);
                 }
                 break;
             }
-            let mut e = [0u8; 19 + PATH_MAX + 8];
             e[..8].copy_from_slice(&(f.pos as u64 + 1).to_le_bytes());
             e[8..16].copy_from_slice(&(f.pos as u64 + 1).to_le_bytes());
             e[16..18].copy_from_slice(&(len as u16).to_le_bytes());
             e[18] = if is_dir { 4 } else { 8 }; // DT_DIR, DT_REG
-            e[19..19 + name.len()].copy_from_slice(name);
             let to = buf.checked_add(done).ok_or(EFAULT)?;
             proc::copy_to_user(to, &e[..len]).map_err(|_| EFAULT)?;
             done += len as u64;

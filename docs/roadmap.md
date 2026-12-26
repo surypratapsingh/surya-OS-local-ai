@@ -202,7 +202,9 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   Linux line by line (`docs/logs/k6-11-spawn.log`). **K6-12:** unmodified CPython 3.13.1, built static, runs from its
   own test image: a probe of its library, files, child processes and threads matches Linux line by
   line, and so does `mathd`'s 102nd test (`docs/logs/k6-12-python.log`). It is run by hand
-  (`scripts/test-k6-python.sh`), not in CI. NovaCore and llama.cpp on Nucleus are not started.
+  (`scripts/test-k6-python.sh`), not in CI. **K6-13 (written, not compiled or booted here):** a
+  program can open and list the boot-file directories (`getdents64` on `Target::ModuleDir`); no
+  log yet, so it is not a milestone. NovaCore and llama.cpp on Nucleus are not started.
   K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)

@@ -14,6 +14,8 @@ KERNEL = 0xFFFF_8000_0000_0000
 HERE = -100  # AT_FDCWD
 OUT = ctypes.create_string_buffer(144)  # struct stat
 EMPTY = ctypes.create_string_buffer(1)
+# The ELF header at 0x400000 in the kernel's test program: a name no file has.
+NOPATH = ctypes.create_string_buffer(b"\x7fELF\x02\x01\x01")
 CALLS = [
     ("writev, list in the kernel", 20, (1, KERNEL, 1, 0)),
     ("writev, more than 1024 parts", 20, (1, 0, 1025, 0)),
@@ -33,6 +35,7 @@ CALLS = [
     ("newfstatat of a descriptor itself", 262, (1, ctypes.addressof(EMPTY), ctypes.addressof(OUT), 0x1000)),
     ("newfstatat of the working directory itself", 262, (HERE, ctypes.addressof(EMPTY), ctypes.addressof(OUT), 0x1000)),
     ("newfstatat of no path, without the flag", 262, (HERE, ctypes.addressof(EMPTY), ctypes.addressof(OUT), 0)),
+    ("open of a directory that is not there", 2, (ctypes.addressof(NOPATH), 0x1_0000, 0, 0)),
 ]
 
 if __name__ == "__main__":

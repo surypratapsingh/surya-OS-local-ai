@@ -156,6 +156,42 @@ fn on_null(caps: CapSet, nr: u8, at: u64, n: u64, shift: u8, list: [u64; 4]) -> 
     run_code_with(caps, &b)
 }
 
+/// open(`dir`, O_DIRECTORY), getdents64 into the stack, exit(bytes). With
+/// `make`, that file is created first and stays open. The strings lie after the
+/// code, 90 and 106 bytes into it, and the code is 69 bytes at most.
+fn list_dir(caps: CapSet, dir: &[u8], make: Option<&[u8]>) -> ProcessExitReason {
+    const DIR_AT: usize = 90;
+    const MAKE_AT: usize = 106;
+    let at = |off: usize| ((0x40_0000 + TINY_CODE + off) as u32).to_le_bytes();
+    let mut code = [0u8; 136];
+    let mut n = 0;
+    let mut emit = |bytes: &[u8]| {
+        code[n..n + bytes.len()].copy_from_slice(bytes);
+        n += bytes.len();
+    };
+    if make.is_some() {
+        // mov eax, 2; mov edi, file; mov esi, O_WRONLY | O_CREAT; xor edx, edx; syscall
+        emit(&[0xB8, 2, 0, 0, 0, 0xBF]);
+        emit(&at(MAKE_AT));
+        emit(&[0xBE, 0x41, 0, 0, 0, 0x31, 0xD2, 0x0F, 5]);
+    }
+    // mov eax, 2; mov edi, dir; mov esi, O_DIRECTORY; xor edx, edx; syscall
+    emit(&[0xB8, 2, 0, 0, 0, 0xBF]);
+    emit(&at(DIR_AT));
+    emit(&[0xBE, 0, 0, 1, 0, 0x31, 0xD2, 0x0F, 5]);
+    // mov edi, eax; mov eax, 217; lea rsi, [rsp-1024]; mov edx, 1024; syscall
+    emit(&[
+        0x89, 0xC7, 0xB8, 217, 0, 0, 0, 0x48, 0x8D, 0xB4, 0x24, 0, 0xFC, 0xFF, 0xFF, 0xBA, 0, 4, 0,
+        0, 0x0F, 5,
+    ]);
+    emit(&EXIT_RAX);
+    code[DIR_AT..DIR_AT + dir.len()].copy_from_slice(dir);
+    if let Some(file) = make {
+        code[MAKE_AT..MAKE_AT + file.len()].copy_from_slice(file);
+    }
+    run_code_with(caps, &code)
+}
+
 const NULL_LIST: u64 = 0x40_0000 + TINY_CODE as u64 + 71;
 
 fn run_hostile() -> (u64, u64) {
@@ -318,6 +354,29 @@ fn run_hostile() -> (u64, u64) {
         r == ProcessExitReason::Exited(2) && s == errno(2),
         "a file left behind is gone with its process",
     );
+
+    // K6-13: a directory that exists because boot files are below it can be
+    // listed. A linux_dirent64 is (19 + name + NUL) rounded up to 8 bytes
+    // (getdents64(2)): "." and ".." are 24 each, "k13" 24, and the three
+    // names below corpus/ (18, 19, 19 bytes) 40 each.
+    let r = list_dir(rw, b"/tmp", None);
+    check(
+        r == ProcessExitReason::Exited(48),
+        "an empty boot-file directory lists . and ..",
+    );
+    let r = list_dir(rw, b"/tmp", Some(b"/tmp/k13"));
+    check(
+        r == ProcessExitReason::Exited(72),
+        "a file made in a boot-file directory is listed in it",
+    );
+    let corpus = ["/GTRUTH.TXT", "/WRONG.TXT", "/DOMAIN.TXT"];
+    if corpus.iter().all(|m| module(m).is_some()) {
+        let r = list_dir(rw, b"corpus", None);
+        check(
+            r == ProcessExitReason::Exited(168),
+            "the boot files below a directory are listed in it",
+        );
+    }
 
     // Fill 992 KiB of stack with ones, then exit:
     // std; lea rdi, [rsp-8]; mov ecx, 0x1F000; mov rax, -1; rep stosq
@@ -539,6 +598,13 @@ fn run_hostile() -> (u64, u64) {
             rw,
             262,
             [HERE, EMPTY, OUT, 0],
+            2,
+        ),
+        (
+            "open of a directory that is not there",
+            rw,
+            2,
+            [0x40_0000, 0x1_0000, 0, 0],
             2,
         ),
         // These four are rules of Nucleus, not of Linux.
