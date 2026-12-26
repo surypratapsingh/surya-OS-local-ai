@@ -118,6 +118,8 @@ def run(config_path: Path, set_path: Path, apps_path: Path, limit: int | None) -
     rows = load_rows(set_path)
     if limit is not None:
         rows = rows[:limit]
+    if not rows:  # nothing scored must never read as "gate met"
+        raise ValueError(f"{set_path}: no lines to score" + (f" (--limit {limit})" if limit is not None else ""))
     apps = json.loads(apps_path.read_text(encoding="utf-8"))["apps"]
     answers: list[tuple[dict, str, float]] = []
     with tempfile.TemporaryDirectory(prefix="nova-n3-eval-") as scratch:
