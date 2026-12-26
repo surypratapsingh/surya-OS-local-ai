@@ -313,22 +313,38 @@ fn parse_factors_list(raw: &str) -> Result<Vec<String>, String> {
             }
         }
     } else if s.starts_with('(') && s.contains(')') {
+        // Only `(f1)(f2)...` is accepted: text between or after the groups
+        // (`(x-1)^2`) used to be dropped, so a different product was checked.
         let mut cur = String::new();
-        let mut inside = false;
+        let mut depth = 0usize;
         for c in s.chars() {
-            if c == '(' {
-                inside = true;
-                cur.clear();
-            } else if c == ')' {
-                inside = false;
-                let trimmed = cur.trim();
-                if !trimmed.is_empty() {
-                    factors.push(trimmed.to_string());
+            match c {
+                '(' => {
+                    if depth > 0 {
+                        cur.push(c);
+                    }
+                    depth += 1;
                 }
-                cur.clear();
-            } else if inside {
-                cur.push(c);
+                ')' if depth == 0 => return Err("unbalanced ')' in the factors".to_string()),
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let trimmed = cur.trim();
+                        if !trimmed.is_empty() {
+                            factors.push(trimmed.to_string());
+                        }
+                        cur.clear();
+                    } else {
+                        cur.push(c);
+                    }
+                }
+                _ if depth > 0 => cur.push(c),
+                _ if c.is_whitespace() => {}
+                _ => return Err(format!("unexpected '{}' outside the factor parentheses", c)),
             }
+        }
+        if depth != 0 {
+            return Err("missing ')' in the factors".to_string());
         }
     } else {
         factors.push(s.to_string());
@@ -1528,6 +1544,20 @@ mod claim_tests {
                 "{} should be an error",
                 bad
             );
+        }
+    }
+
+    #[test]
+    fn parenthesised_factors_never_drop_text_between_groups() {
+        assert_eq!(parse_factors_list("(x-1)(x+1)").unwrap(), ["x-1", "x+1"]);
+        assert_eq!(
+            parse_factors_list("(2*(x+1)) (x-1)").unwrap(),
+            ["2*(x+1)", "x-1"]
+        );
+        // Each of these used to lose the `^2` / `^3` / `sin` and check a
+        // different product, so "x - 1 == (x-1)^2" came back Verified.
+        for bad in ["(x-1)^2", "(x-1)(x+1)^3", "(x-1)+(x+1)", "(x-1", "(x-1))"] {
+            assert!(parse_factors_list(bad).is_err(), "{} should be an error", bad);
         }
     }
 }
