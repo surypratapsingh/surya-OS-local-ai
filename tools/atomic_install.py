@@ -915,7 +915,11 @@ def main() -> int:
     p.set_defaults(fn=cmd_rollback)
 
     args = ap.parse_args()
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except (InstallError, ValueError, OSError) as e:  # bad input: refuse, no traceback
+        print(f"atomic_install: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

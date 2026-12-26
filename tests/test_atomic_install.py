@@ -402,6 +402,18 @@ class TestInstallAndRollback(C3Base):
         finally:
             img.close()
 
+    def test_bad_input_is_a_refusal_not_a_traceback(self):
+        bad = self.tmp / "not-json.manifest"
+        bad.write_text("{not json", encoding="ascii")
+        p = self.fresh_work()
+        res = subprocess.run(
+            [sys.executable, str(REPO / "tools" / "atomic_install.py"), "install",
+             "--image", str(p), "--manifest", str(bad), "--payload-dir", str(self.tmp),
+             "--trust-key", str(self.tmp / "test.pub"), "--state-file", str(self.state("bad"))],
+            capture_output=True, text=True)
+        self.assertEqual(res.returncode, 1, msg=res.stderr)
+        self.assertNotIn("Traceback", res.stderr)
+
 
 class TestFaultPoints(C3Base):
     def _safety_asserts(self, img, k2):
