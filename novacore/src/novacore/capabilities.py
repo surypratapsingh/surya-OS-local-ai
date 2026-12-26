@@ -446,7 +446,7 @@ class CapabilityBroker:
         sequence, head, last_line = 0, chainlog.GENESIS, 0
         if not self.event_path.exists():
             return sequence, head, last_line
-        for line_number, line in enumerate(self.event_path.read_text(encoding="utf-8").splitlines(), start=1):
+        for line_number, line in enumerate(self.event_path.read_text(encoding="utf-8").split("\n"), start=1):
             if not line:
                 continue
             where = f"{self.event_path}:{line_number}"

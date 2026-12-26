@@ -37,6 +37,13 @@ class MemoryStoreTests(unittest.TestCase):
             self.assertTrue(path.exists())
             self.assertEqual([created], store.search("short answer", limit=3))
 
+    def test_line_separator_inside_a_note_does_not_break_the_store(self) -> None:
+        # json.dumps(ensure_ascii=False) writes U+2028 raw; str.splitlines() splits on it.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memories.jsonl"
+            MemoryStore(path).add("meeting at 5\u2028then dinner")
+            self.assertEqual(["meeting at 5\u2028then dinner"], [m.text for m in MemoryStore(path).all()])
+
     def test_tampered_memory_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memories.jsonl"

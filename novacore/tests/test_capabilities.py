@@ -59,6 +59,15 @@ class CapabilityBrokerTests(unittest.TestCase):
             self.assertFalse(event["applied"])
             self.assertTrue(event["owner_confirmed"])
 
+    def test_line_separator_in_arguments_does_not_break_the_outbox(self) -> None:
+        # json.dumps(ensure_ascii=False) writes U+2028 raw; str.splitlines() splits on it.
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory) / "events.jsonl"
+            fixture = {"_test.note": Capability("_test.note", Risk.LOW, False, True, "Test-only fixture.")}
+            with mock.patch.dict(CATALOGUE, fixture):
+                CapabilityBroker(event_path).request("_test.note", {"text": "a\u2028b"})
+                self.assertEqual(1, CapabilityBroker(event_path).verify()[0])
+
     def test_stub_capability_is_absent_from_the_production_boundary(self) -> None:
         # The fixture cannot be requested without the test injection: the
         # production catalogue holds no test-only entries at all.

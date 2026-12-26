@@ -243,6 +243,13 @@ class CaseMemoryTests(unittest.TestCase):
             self.assertIsNone(case.evidence)
             self.assertEqual(len(store.all()), 1)
 
+    def test_line_separator_inside_an_answer_does_not_break_the_log(self) -> None:
+        # json.dumps(ensure_ascii=False) writes U+2028 raw; str.splitlines() splits on it.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cases.jsonl"
+            CaseMemory(path).add("capital of France", "recall", "Paris\u2028Lyon")
+            self.assertEqual(["Paris\u2028Lyon"], [case.answer for case in CaseMemory(path).all()])
+
     def test_tampered_content_detected(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             log_path = Path(temp_dir) / "cases.jsonl"

@@ -128,7 +128,7 @@ class MemoryStore:
         previous_chain_hash = chainlog.GENESIS
         last_line = 0
 
-        for line_number, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), start=1):
+        for line_number, line in enumerate(self.path.read_text(encoding="utf-8").split("\n"), start=1):
             if not line:
                 continue
             try:

@@ -273,7 +273,7 @@ class CaseMemory:
         last_line = 0
 
         for line_number, line in enumerate(
-            self.path.read_text(encoding="utf-8").splitlines(), start=1
+            self.path.read_text(encoding="utf-8").split("\n"), start=1
         ):
             if not line.strip():
                 continue
