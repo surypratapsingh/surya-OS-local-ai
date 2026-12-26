@@ -64,6 +64,8 @@ def format_info(info: SystemInfo) -> str:
         parts.append(
             f"Memory: {_gb(used)} of {_gb(info.memory_total)} in use ({round(100 * used / info.memory_total)}%)."
         )
+    elif info.memory_total:
+        parts.append(f"Memory: {_gb(info.memory_total)} total, in use not known.")
     else:
         parts.append("Memory: not known.")
     if info.disk_total:
