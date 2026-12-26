@@ -1287,7 +1287,7 @@ pub fn flock(fd: u64, op: u64) -> i64 {
 }
 
 /// statfs(2) of the file store: the RAM files, in pages. The boot files are
-/// not counted, and a path below them says read-only.
+/// not counted, and the path of one says read-only.
 pub fn statfs(path: u64, out: u64) -> i64 {
     const TMPFS_MAGIC: u64 = 0x0102_1994;
     const ST_RDONLY: u64 = 1;
