@@ -146,6 +146,12 @@ def atomic_pointer_swap(
     print("  [OK] CRC valid")
     print()
 
+    # The new slot is derived from --current-slot, which may be stale. Swapping
+    # onto the slot the block already marks active would overwrite the live slot.
+    if new_slot == current_pb['active_slot']:
+        print(f"ERROR: Slot {new_slot} is already active (check --current-slot)")
+        sys.exit(1)
+
     # Check sequence number (no rollback)
     print("Checking sequence number...")
     if new_sequence <= current_pb['sequence']:
