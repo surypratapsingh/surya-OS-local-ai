@@ -287,21 +287,13 @@ fn parse_roots_list(raw: &str) -> Result<Vec<f64>, String> {
     Ok(roots)
 }
 
+/// A comma list gives one factor per item. Anything else is a product and goes
+/// to the parser whole: cutting it at `*` or at parentheses checked a different
+/// product than the one claimed (`x-1*x+1` is 1, `(x-1)^2` is not `x-1`).
 fn parse_factors_list(raw: &str) -> Result<Vec<String>, String> {
     let s = raw.trim();
     let mut factors = Vec::new();
-    if s.contains('*') {
-        for f in s.split('*') {
-            let cleaned = f
-                .trim()
-                .trim_start_matches('(')
-                .trim_end_matches(')')
-                .trim();
-            if !cleaned.is_empty() {
-                factors.push(cleaned.to_string());
-            }
-        }
-    } else if s.contains(',') {
+    if s.contains(',') {
         for f in s.split(',') {
             let cleaned = f
                 .trim()
@@ -312,42 +304,20 @@ fn parse_factors_list(raw: &str) -> Result<Vec<String>, String> {
                 factors.push(cleaned.to_string());
             }
         }
-    } else if s.starts_with('(') && s.contains(')') {
-        // Only `(f1)(f2)...` is accepted: text between or after the groups
-        // (`(x-1)^2`) used to be dropped, so a different product was checked.
-        let mut cur = String::new();
-        let mut depth = 0usize;
+    } else if !s.is_empty() {
+        // The parser has no implicit multiplication: `(f)(g)` means `(f)*(g)`.
+        let mut product = String::with_capacity(s.len() + 4);
+        let mut last = ' ';
         for c in s.chars() {
-            match c {
-                '(' => {
-                    if depth > 0 {
-                        cur.push(c);
-                    }
-                    depth += 1;
-                }
-                ')' if depth == 0 => return Err("unbalanced ')' in the factors".to_string()),
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        let trimmed = cur.trim();
-                        if !trimmed.is_empty() {
-                            factors.push(trimmed.to_string());
-                        }
-                        cur.clear();
-                    } else {
-                        cur.push(c);
-                    }
-                }
-                _ if depth > 0 => cur.push(c),
-                _ if c.is_whitespace() => {}
-                _ => return Err(format!("unexpected '{}' outside the factor parentheses", c)),
+            if c == '(' && last == ')' {
+                product.push('*');
+            }
+            product.push(c);
+            if !c.is_whitespace() {
+                last = c;
             }
         }
-        if depth != 0 {
-            return Err("missing ')' in the factors".to_string());
-        }
-    } else {
-        factors.push(s.to_string());
+        factors.push(product);
     }
     if factors.is_empty() {
         return Err("no factors provided".to_string());
@@ -1548,16 +1518,33 @@ mod claim_tests {
     }
 
     #[test]
-    fn parenthesised_factors_never_drop_text_between_groups() {
-        assert_eq!(parse_factors_list("(x-1)(x+1)").unwrap(), ["x-1", "x+1"]);
-        assert_eq!(
-            parse_factors_list("(2*(x+1)) (x-1)").unwrap(),
-            ["2*(x+1)", "x-1"]
-        );
-        // Each of these used to lose the `^2` / `^3` / `sin` and check a
-        // different product, so "x - 1 == (x-1)^2" came back Verified.
-        for bad in ["(x-1)^2", "(x-1)(x+1)^3", "(x-1)+(x+1)", "(x-1", "(x-1))"] {
-            assert!(parse_factors_list(bad).is_err(), "{} should be an error", bad);
+    fn a_factor_product_is_checked_as_written() {
+        // The false ones used to come back Verified: `^2`, `^3` and `sin` were
+        // dropped, and `x-1*x+1` (which is 1) was read as (x-1)*(x+1).
+        for (claim, want) in [
+            ("factorisation: x - 1 == (x-1)^2", false),
+            ("factorisation: x^2 - 1 == (x-1)(x+1)^3", false),
+            ("factorisation: x*(x+1) == (sin(x))(x+1)", false),
+            ("factorisation: x^2 - 1 == x-1*x+1", false),
+            ("factorisation: x^2 - 2*x + 1 == (x-1)^2", true),
+            ("factorisation: x^2 - 1 == (x-1) (x+1)", true),
+            ("factorisation: 2*x^2 - 2 == (2*(x+1))(x-1)", true),
+            ("factorisation: x^2 - 1 == x-1, x+1", true),
+        ] {
+            let (kind, answer) = parse_kind_claim(claim).unwrap().unwrap();
+            let problem = CorpusProblem {
+                id: String::new(),
+                topic: String::new(),
+                kind,
+                sympy_call: None,
+                sympy_result: None,
+            };
+            let verdict = problem.verify_answer(&answer).unwrap();
+            assert_eq!(verdict.is_verified(), want, "{}", claim);
+        }
+        for bad in ["(x-1", "(x-1))", "(x-1)x"] {
+            let product = parse_factors_list(bad).unwrap();
+            assert!(parse(&product[0]).is_err(), "{} should be an error", bad);
         }
     }
 }

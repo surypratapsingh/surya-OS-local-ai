@@ -41,6 +41,12 @@ A3. PANIC (debug) / silent wrap (release): integer mutation overflow.
     Test: tests/verifier.rs integer_mutations_do_not_overflow_at_the_i64_limit (expects 2 mutants).
     Reached only through the library API and tests, not from CLI text.
 
+A1b. (claude-lead, on review) A1's fix is replaced: a product now goes to the parser whole, with `*` put between
+    `)` and `(`; only a comma list is cut. The `*` branch had the same fault: x^2 - 1 == x-1*x+1 gave the factors
+    x-1 and x+1 and was Verified, though x-1*x+1 is 1. Now (x-1)^2 is checked as written instead of refused.
+    Test: claim_tests::a_factor_product_is_checked_as_written (replaces the A1 test, one case of which took the
+    `*` branch and would have failed). Not compiled here either.
+
 == B. FINDINGS, NOT FIXED (all reproduced in a Python port of verify_equivalence, evaluator and parser) ==
 
 B1. FALSE "Verified": relative tolerance 1e-9 with a floor of 1 hides real differences. [highest remaining]
