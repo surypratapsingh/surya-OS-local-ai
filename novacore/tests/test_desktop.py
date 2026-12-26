@@ -34,7 +34,11 @@ import unittest
 
 from novacore.capabilities import CapabilityBroker, argument_problem
 from novacore.config import DesktopConfig
-from novacore.desktop import MAX_TIMERS, DesktopBridge, LinuxPlatform, PlatformError
+from unittest import mock
+
+from novacore import desktop
+from novacore.capabilities import ActionResult
+from novacore.desktop import MAX_TIMERS, DesktopBridge, LinuxPlatform, PlatformError, WindowsPlatform
 from novacore.memory import MemoryStore
 
 
@@ -371,6 +375,32 @@ class BrokerRunTests(BridgeTestCase):
         with self.assertRaises(ValueError):
             self.broker.request("system.lock", {})
         self.assertEqual([("lock",)], self.platform.calls)  # only the first one
+
+
+class WindowsToolFailureTests(BridgeTestCase):
+    """The Windows back-end runs tasklist and taskkill; a hang or a missing tool
+    must come back as a truthful failure, not an exception out of the bridge.
+    Runs on Linux: subprocess.run and shutil.which are replaced."""
+
+    def _close_app(self, failure: Exception) -> ActionResult:
+        platform = WindowsPlatform.__new__(WindowsPlatform)  # skips ctypes.WinDLL
+        config = DesktopConfig(
+            apps=self.config.apps, folders=self.config.folders, confirm_all_actions=False, pc_control=True
+        )
+        bridge = DesktopBridge(config, platform, memory=self.memory, notify=self.notices.append)
+        with mock.patch.object(desktop.shutil, "which", lambda name: f"{name}.exe"), \
+                mock.patch.object(desktop.subprocess, "run", side_effect=failure):
+            return bridge.run("apps.close", {"app": "music"})
+
+    def test_a_tool_that_times_out_is_reported_not_raised(self) -> None:
+        result = self._close_app(subprocess.TimeoutExpired("tasklist", 10))
+        self.assertFalse(result.ok)
+        self.assertIn("tasklist.exe did not finish within 10 seconds", result.message)
+
+    def test_a_tool_that_cannot_start_is_reported_not_raised(self) -> None:
+        result = self._close_app(PermissionError(13, "Access is denied"))
+        self.assertFalse(result.ok)
+        self.assertIn("could not run tasklist.exe: Access is denied", result.message)
 
 
 class LinuxPlatformTests(unittest.TestCase):

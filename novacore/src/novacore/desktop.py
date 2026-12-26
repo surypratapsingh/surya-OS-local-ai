@@ -326,14 +326,21 @@ class WindowsPlatform:
         self._press(self._VK["down"], 50)
         self._press(self._VK["up"], round(int(level) / 2))
 
+    @staticmethod
+    def _tool_run(argv: list[str]) -> subprocess.CompletedProcess:
+        # A hang or a failure to start is the owner's answer, not an exception out of the bridge.
+        try:
+            return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired as error:
+            raise PlatformError(f"{Path(argv[0]).name} did not finish within 10 seconds") from error
+        except OSError as error:
+            raise PlatformError(f"could not run {Path(argv[0]).name}: {error.strerror or error}") from error
+
     def _tasklist(self, image: str) -> int:
         tool = shutil.which("tasklist")
         if not tool:
             raise PlatformError("tasklist is not available on this computer")
-        done = subprocess.run(
-            [tool, "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
-        )
+        done = self._tool_run([tool, "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"])
         rows = done.stdout.decode("utf-8", "replace").splitlines()
         return sum(1 for row in rows if row.casefold().startswith(f'"{image.casefold()}"'))
 
@@ -348,7 +355,7 @@ class WindowsPlatform:
             if not tool:
                 raise PlatformError("taskkill is not available on this computer")
             # Without /F, taskkill asks each window to close, as its own X button would.
-            subprocess.run([tool, "/IM", image], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            self._tool_run([tool, "/IM", image])
         return count
 
 
