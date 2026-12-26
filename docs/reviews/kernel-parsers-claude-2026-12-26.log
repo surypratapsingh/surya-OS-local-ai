@@ -1,0 +1,121 @@
+kernel parsers adversarial review (claude, lane kparse, 2026-12-26)
+Branch friend/nova-scout-kparse, base 4a08b3c. Files read: fat.rs, elf.rs, cap.rs, pmm.rs, keyboard.rs, shell.rs,
+trust.rs (the only package reader: verify_and_authenticate_package), uaccess.rs. NOT reviewed (other branches): linux*.rs, proc.rs, limine.rs.
+There is no gpt/disk code and no bundle reader in kernel/src (ls kernel/src): the FAT driver reads the ESP image or USB sectors directly.
+
+NOTHING WAS COMPILED OR BOOTED. There is no Rust toolchain here. Every claim below is "reproduced in a Python port":
+the exact arithmetic of the Rust lines, run on concrete bytes, with overflow = halt, because kernel/Cargo.toml line 20 has
+`overflow-checks = true` in [profile.release] (an overflow panics, panic = "abort", so the kernel halts). Ports: port.py and
+port2.py in $TMPDIR (not committed; transcript excerpts below). The Rust edits and the three new self-test rows are unverified
+by a compiler (rustfmt line width checked by hand: longest added line 90 columns).
+
+Not repeated: docs/reviews k4*/k5* logs and docs/audit-2026-09-24.md cover the FAT corpus decoding and the LFN checksum;
+none of them mentions the lines below (grep for fat_sectors, p_vaddr, seq & 0x1F found nothing).
+
+=== FIXED (3), one commit each ============================================================================
+
+F1 elf.rs parse(), entry test `e_entry < p_vaddr + p_filesz` (u64 add, unchecked)
+  Input: ELF64 ET_EXEC with a PT_LOAD p_vaddr = 0xFFFFFFFFFFFFFFF8, p_filesz = 8, p_align = 0, and e_entry = p_vaddr
+  (e_entry >= p_vaddr must hold or && short-circuits). It passes every earlier check (file range, memsz, align).
+  Effect: add overflows, kernel halts. Reachable from ring 3 through linux.rs check_image -> elf::parse (execve / spawn_elf
+  of a user-supplied image), so a user program can halt the kernel.
+  Port (on kernel/fixtures/elf64-mini patched at e_entry, p_vaddr, p_align):
+    elf wrap fixed=False: PANIC attempt to overflow (p_vaddr + p_filesz) = 0x10000000000000000
+    elf wrap fixed=True: vaddr-wraps
+  Fix: new ElfError::VaddrWraps ("vaddr-wraps"), refused when p_vaddr.checked_add(p_memsz) is None, placed after the
+  memsz check. filesz <= memsz, so the later sum cannot overflow. linux.rs already refuses wrapping segments ("segment
+  wraps") but only AFTER parse() has halted, so it needed no change. Test row: elfselftest "negative: wrapping p_vaddr
+  refused as vaddr-wraps" (patches a copy of the fixture in memory).
+
+F2 fat.rs attach_storage(), `tot_sec.checked_sub(reserved_sectors + num_fats * fat_sectors)` (all u32)
+  Input: BPB with NumFATs = 4 and BPB_FATSz32 = 0x40000000 (TotSec32 any, e.g. 0xFFFFFFFF), 0x55AA, 512 bytes/sector,
+  1 sector/cluster, RootClus 2. 512 bytes are enough. Reachable from any pendrive or ESP module.
+  Effect: 4 * 0x40000000 = 2^32 overflows u32, kernel halts at mount (the checked_sub does not help; the overflow is in the
+  argument). Any num_fats * fat_sectors >= 2^32 does it (2 FATs of 0x80000000, 3 of 0x60000000, ...).
+  Port: fat attach overflow fixed=False: PANIC attempt to overflow (num_fats * fat_sectors) = 0x100000000
+        fat attach overflow fixed=True: NotFat32 ; corpus geometry (67064/32/2x516) still gives count=66000.
+  Fix: do the sum in u64. Test row: fatselftest check_attach_overflow, "attach: 4 FATs of 0x40000000 sectors refused".
+
+F3 fat.rs read_dir(), LFN branch: `let ub = (seq & 0x1F) as usize - 1;`
+  Input: one 32-byte directory slot with attr 0x0F and first byte 0x40 (last-fragment flag, number 0), or a valid last
+  fragment 0x41 followed by a continuation slot with first byte 0x20 (low five bits 0 equal expected-1 = 0, so the
+  continuation test passes). Any directory on the volume, reached by a plain listing or lookup.
+  Effect: 0usize - 1 overflows, kernel halts.
+  Port: lfn single 0x40: PANIC ; lfn 0x41 then 0x20: PANIC ; valid 0x42,0x01: ok. After the fix: BadLfn for both.
+  Fix: return BadLfn when seq & 0x1F == 0 (sec 6.2: numbers start at 1; same error the other bad sequences give).
+  NO self-test row: a row needs a directory inside a FAT32 volume with >= 65525 clusters, i.e. a new corpus image from
+  tools/gen-fat32-corpus.py (not a file this lane may touch) or a ~540 KB static buffer. Proof is the Python port only.
+  Next owner: add a "lfn-seq-zero" case to the corpus generator and a row in fatselftest.
+
+=== FOUND, REPRODUCED IN A PORT, NOT FIXED ================================================================
+
+F4 fat.rs:464 read_file() on an empty file (first_cluster 0, size 0, which gen-fat32-corpus.py:197 says is how empty files are
+  written). for_each_cluster(0) refuses c < 2 before the callback runs: port prints Err(ClusterOutOfRange) where read_file_offset
+  (which has `offset >= size` first) returns Ok(0). Effect: an empty file cannot be read through read_file. Fix: `if size == 0
+  { return Ok(0); }` before the walk. Not fixed (cap of 3 fixes); not a halt.
+
+F5 elf.rs load() (called only from elfselftest today; linux.rs uses parse only, so latent):
+  a) pages = ceil(memsz / 4096) ignores the in-page delta. A segment with delta + memsz > 4096 (port: vaddr 0x400FFF memsz
+     0x1000; vaddr 0x400100 memsz 0x1000) writes its last bytes into the page after the last mapped one: kernel page fault.
+  b) memsz > 2 MiB (SEGMENT_SLOT) maps into the next segment's slot (port: 0x400000 -> 1024 pages, slot holds 512);
+     p_memsz = 2^40 loops alloc_frame().expect(...) until the frames run out: panic, and the frames already mapped for earlier
+     segments are never freed (rejected file leaves half-loaded state: no unwind path exists in load()).
+  c) No check that a segment is not both writable and executable (flags are only recorded), and no overlap check between
+     segments by p_vaddr. parse() accepts PF_W|PF_X and overlapping PT_LOADs; linux.rs check_image (read, not reviewed) does
+     not reject either. Suspected for the linux lane: not reproduced, needs build_space.
+  Fix sketch: reject memsz + delta > SEGMENT_SLOT in parse; use ceil((delta + memsz) / 4096).
+
+F6 fat.rs for_each_cluster/read_file: the walk continues to the end-of-chain marker after the file is complete. A short file
+  whose last cluster points to itself (5 -> 5, size 512): port prints "ChainLoop after 66003 steps, written=512", an error although
+  all bytes were read. The step budget is count_of_clusters + 2 and attach does not compare tot_sec with the image/device size,
+  so a pendrive declaring 2^32 clusters (FAT of 16 GiB, fine on a big stick) gives a budget of about 4.3 billion steps per
+  cyclic chain: an effective hang for read_dir/lookup on a cyclic directory too. Fix: read_file returns Ok(true) from the
+  callback when written == size; cap the budget by ceil(size / cluster) for files.
+
+F7 fat.rs fat_entry(): FAT32 entries are not masked with 0x0FFFFFFF (spec sec 4.2: the top 4 bits are reserved and must be
+  ignored). Port: chain 5 -> 0x10000006 -> EOC, 1024 bytes: "ChainLoop(short) written=512", masked: Ok 1024. 0xF0000006 reads as
+  end of chain (>= EOC_MIN). Only affects volumes written by other systems; wrong file length, not unsafe.
+
+F8 fat.rs lookup_path(): a ".." entry with cluster 0 (sec 6.4: 0 means the root) goes to read_dir(0) and returns
+  ClusterOutOfRange, so "projects/../x" cannot be resolved. Read from code; not ported (obvious from for_each_cluster's c < 2 test).
+
+F9 fat.rs list_dir_mdir(): indexes `out[w]` with no bound. A listing larger than the caller's buffer panics (index out of
+  bounds). One row is up to 38 + 768 bytes. Callers today are the two selftests (8192-byte buffer), so latent. Make it return
+  BufferTooSmall.
+
+F10 pmm.rs free_frame(): no double-free detection (only `FREE_COUNT < USABLE_FRAMES`). Port: free 0x2000 twice, then alloc x3
+  gives 0x2000, 0x2000, 0x2000: the same frame handed out repeatedly, list head stuck. Callers: proc.rs:1358/1427,
+  linux.rs:498/805, paging.rs:228 (not audited here, those files are other lanes'). pmm.rs init(): a USABLE region starting at
+  physical 0 would push frame 0, and FREE_HEAD == 0 is also the "empty" marker, so the chain would be cut there; whether Limine
+  ever reports frame 0 as USABLE is not checked here (no PROTOCOL.md in tree): suspected. `e.base + e.length` is unchecked
+  (bootloader data, trusted).
+
+=== SUSPECTED / DESIGN, NOT REPRODUCED AS A BUG ===========================================================
+
+S1 trust.rs verify_and_authenticate_package(): finds `"id":`, `"sequence":`, `"sha256":`, `"capabilities":` by substring
+  anywhere in the (signed) JSON, first match wins, and returns VerifiedPackage { id: "novad", filename: "novad.bin" } regardless
+  of the parsed id. docs/manifest-format.md says `packages` is a list: with two packages the kernel checks the payload against
+  the FIRST package's sha256 and caps, whatever its id. Needs a signature from the root key, so it is an authenticity-mixing
+  risk, not an outside attack. Also the manifest must be under 1007 bytes (1024-byte signing buffer) or it is refused.
+S2 cap.rs: code and comment disagree. Resource::FsRead's doc comment (cap.rs:76) says "GATES TOKEN ONLY ... ring 3 user fd read
+  syscalls are deferred to K6-0", while gating_status() says "gates ring 3 file I/O (sys_open, sys_read) over FAT32". One of them
+  is stale (AGENTS.md rule 9). The grammar logic of from_manifest itself is clean: wildcard, unconfirmed, reserved, unknown and
+  too-many rows are all refused before anything is added.
+S3 fat.rs attach: tot_sec is never compared with the image length; reads past the end return 0 (Memory and BlockDevice both
+  guard), so no out-of-bounds read, but the volume can claim more clusters than exist (feeds F6).
+S4 fat.rs SECTOR_CACHE is one global single-sector cache keyed by LBA only; two block-device volumes would share it. Only one
+  USB volume exists today.
+
+=== CLEAN (read, nothing found) ===========================================================================
+shell.rs (line buffer bounded by LINE_MAX, ASCII filter, copy_from_slice lengths equal), keyboard.rs (E0 prefix drained with a
+spin limit; E1 pause sequence produces only modifier toggles that cancel), uaccess.rs (walk checks U/S and R/W at every level,
+for_each_chunk uses checked_add and USER_TOP), cap.rs logic, pmm.rs alloc_run_2m (node - FRAME_SIZE cannot underflow: frames
+are nonzero and aligned), trust.rs hex/JSON helpers (bounds-checked loops, checked_mul on numbers).
+
+=== TESTS RUN =============================================================================================
+$ PYTHONPATH=novacore/src python3 -m unittest discover -s novacore/tests
+Ran 537 tests in 53.373s
+OK (skipped=18)
+That suite does not exercise kernel/src. The Rust self-test rows (elf "negative: wrapping p_vaddr refused as vaddr-wraps", fat
+"attach: 4 FATs of 0x40000000 sectors refused") were NOT run, nothing was compiled, nothing was booted in QEMU.
+The old-code failure of each row is shown only by the port (PANIC lines above); the diff is saved as $TMPDIR/kparse.diff.
