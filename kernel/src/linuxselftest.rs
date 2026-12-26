@@ -646,6 +646,70 @@ fn run_hostile() -> (u64, u64) {
             [HERE, 0x40_0000, 0, 0x4000_0000],
             22,
         ),
+        (
+            "writev with no parts, closed descriptor",
+            none,
+            20,
+            [9999, 0, 0, 0],
+            9,
+        ),
+        (
+            "readv with no parts, closed descriptor",
+            none,
+            19,
+            [9999, 0, 0, 0],
+            9,
+        ),
+        (
+            "readv with no parts, write-only descriptor",
+            none,
+            19,
+            [1, 0, 0, 0],
+            9,
+        ),
+        (
+            "writev with no parts, read-only descriptor",
+            none,
+            20,
+            [0, 0, 0, 0],
+            9,
+        ),
+        (
+            "readv with no parts, readable descriptor",
+            none,
+            19,
+            [0, 0, 0, 0],
+            0,
+        ),
+        ("readlink with size 0", rw, 89, [KERNEL, 0, 0, 0], 22),
+        (
+            "readlink of a path that is not there, size 0",
+            rw,
+            89,
+            [0x40_0000, 0, 0, 0],
+            22,
+        ),
+        (
+            "utimensat of no path at the working directory",
+            rw,
+            280,
+            [HERE, 0, 0, 0],
+            14,
+        ),
+        (
+            "prlimit of limit 16 with a new value",
+            none,
+            302,
+            [0, 16, 0x40_0000, 0],
+            22,
+        ),
+        (
+            "prlimit of limit 16, another process",
+            none,
+            302,
+            [999_999, 16, 0, 0],
+            3,
+        ),
         // The rest are rules of Nucleus, not of Linux.
         (
             "mremap to a fixed address",
@@ -693,6 +757,13 @@ fn run_hostile() -> (u64, u64) {
             13,
         ),
         ("fchmod without fs:write", none, 91, [1, 0o600, 0, 0], 13),
+        (
+            "utimensat of no path, without fs:write",
+            none,
+            280,
+            [HERE, 0, 0, 0],
+            13,
+        ),
     ] {
         check(one_call(caps, nr, args) == errno(want), what);
     }
@@ -852,6 +923,29 @@ fn run_hostile() -> (u64, u64) {
     check(
         r == ProcessExitReason::Exited(5),
         "readv does not wait for a second part once it has the first",
+    );
+
+    // pipe(fds); fchmod(fds[0], 0600): Linux answers 0 (tests/linux_errno_ref.py)
+    let pipe_fchmod = [
+        0x48, 0x8d, 0x7c, 0x24, 0xf0, 0xb8, 0x16, 0, 0, 0, 0xf, 5, 0x8b, 0x7c, 0x24, 0xf0, 0xbe,
+        0x80, 1, 0, 0, 0xb8, 0x5b, 0, 0, 0, 0xf, 5,
+    ];
+    check(
+        run_code_with(rw, &with_exit(&pipe_fchmod).0) == ProcessExitReason::Exited(0),
+        "fchmod of a pipe is 0",
+    );
+    // mkdir("/m", 07777); stat("/m", rsp - 256); exit((st_mode >> 9) & 7).
+    // Linux keeps only the sticky bit (1): tests/linux_errno_ref.py prints 0o1755.
+    let mkdir = [
+        0xb8, 0x53, 0, 0, 0, 0xbf, 0xb3, 0, 0x40, 0, 0xbe, 0xff, 0xf, 0, 0, 0xf, 5, 0xb8, 4, 0, 0,
+        0, 0xbf, 0xb3, 0, 0x40, 0, 0x48, 0x8d, 0xb4, 0x24, 0, 0xff, 0xff, 0xff, 0xf, 5, 0x8b, 0x84,
+        0x24, 0x18, 0xff, 0xff, 0xff, 0xc1, 0xe8, 9, 0x83, 0xe0, 7,
+    ];
+    let mut code = with_exit(&mkdir).0;
+    code[59..61].copy_from_slice(b"/m");
+    check(
+        run_code_with(rw, &code) == ProcessExitReason::Exited(1),
+        "mkdir drops the set-uid and set-gid bits and keeps the sticky bit",
     );
 
     // Child processes (K6-11). mov eax, 58; syscall (vfork)

@@ -524,6 +524,14 @@ fn file(fd: u64) -> Result<&'static mut File, i64> {
     Ok(&mut opened()[descriptor(fd)?.open])
 }
 
+/// 0 if `fd` may be read (or written, with `write`), else -EBADF.
+pub fn check_mode(fd: u64, write: bool) -> i64 {
+    ret(file(fd).and_then(|f| {
+        let ok = if write { f.write } else { f.read };
+        if ok { Ok(0) } else { Err(EBADF) }
+    }))
+}
+
 fn is_open(node: usize) -> bool {
     opened()
         .iter()
@@ -859,9 +867,12 @@ pub fn getcwd(buf: u64, size: u64) -> i64 {
 }
 
 /// There are no links but /proc/self/exe, which nothing has needed to read.
-pub fn readlink(path: u64, _buf: u64, _size: u64) -> i64 {
+pub fn readlink(path: u64, _buf: u64, size: u64) -> i64 {
     ret((|| {
         need(Resource::FsRead)?;
+        if size as i32 <= 0 {
+            return Err(EINVAL); // Linux: before the path is looked at
+        }
         let path = path_at(AT_FDCWD as u64, path)?;
         match find(path.bytes()) {
             Some(_) => Err(EINVAL),
@@ -1229,6 +1240,9 @@ pub fn utimens(dirfd: u64, path: u64, times: u64) -> i64 {
     ret((|| {
         need(Resource::FsWrite)?;
         let i = if path == 0 {
+            if dirfd as i32 == AT_FDCWD {
+                return Err(EFAULT); // a NULL path, and no descriptor to use
+            }
             match file(dirfd)?.what {
                 What::Ram(i) => i,
                 _ => return Err(EROFS),
@@ -1274,6 +1288,8 @@ pub fn chmod(path: u64, mode: u64) -> i64 {
 pub fn fchmod(fd: u64, mode: u64) -> i64 {
     ret(file(fd).and_then(|f| match f.what {
         What::Ram(i) => set_mode(Some(i), mode),
+        // A pipe has a mode of its own on Linux; it is not kept here.
+        What::Pipe(_) => need(Resource::FsWrite).map(|_| 0),
         _ => set_mode(None, mode),
     }))
 }
@@ -1285,7 +1301,8 @@ pub fn mkdir(path: u64, mode: u64) -> i64 {
         if find(path.bytes()).is_some() {
             return Err(EEXIST);
         }
-        create(&path, Kind::Dir, mode).map(|_| 0)
+        // Linux drops the set-uid and set-gid bits of a new directory.
+        create(&path, Kind::Dir, mode & 0o1777).map(|_| 0)
     })())
 }
 

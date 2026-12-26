@@ -393,6 +393,7 @@ fn sys_vectored(fd: u64, list: u64, n: u64, write: bool) -> i64 {
         }
     }
     let mut total = 0i64;
+    let mut tried = false;
     for i in 0..n {
         // Checked again: another thread may have changed the list since.
         let (base, len) = match part(i) {
@@ -403,6 +404,7 @@ fn sys_vectored(fd: u64, list: u64, n: u64, write: bool) -> i64 {
         if len == 0 {
             continue;
         }
+        tried = true;
         // readv does not wait on an empty pipe once it has some bytes.
         if !write && total > 0 && fs::ready(fd as i32, POLLIN) == 0 {
             break;
@@ -419,6 +421,10 @@ fn sys_vectored(fd: u64, list: u64, n: u64, write: bool) -> i64 {
         if (done as u64) < len {
             break;
         }
+    }
+    // No parts, or only empty ones: Linux still looks at the descriptor.
+    if !tried && fs::check_mode(fd, write) < 0 {
+        return EBADF;
     }
     total
 }
@@ -681,14 +687,17 @@ fn sys_prlimit(pid: u64, which: u64, new: u64, old: u64) -> i64 {
     if pid != 0 && pid != proc::current_pid() as u64 {
         return ESRCH;
     }
+    // Linux: a limit that does not exist is -EINVAL, whatever the new value.
+    if which > 15 {
+        return EINVAL;
+    }
     if new != 0 {
         return EPERM;
     }
     let limit = match which {
         RLIMIT_STACK => STACK_PAGES * PAGE,
         RLIMIT_NOFILE => fs::MAX_FILES as u64,
-        0..=15 => u64::MAX,
-        _ => return EINVAL,
+        _ => u64::MAX,
     };
     let mut out = [0u8; 16]; // soft, hard
     out[..8].copy_from_slice(&limit.to_le_bytes());

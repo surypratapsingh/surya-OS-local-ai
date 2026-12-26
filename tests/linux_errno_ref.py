@@ -18,6 +18,11 @@ EMPTY = ctypes.create_string_buffer(1)
 # The ELF header at 0x400000 in the kernel's test program: a name no file has.
 NOPATH = ctypes.create_string_buffer(b"\x7fELF\x02\x01\x01")
 BELOW_FILE = ctypes.create_string_buffer(b"/dev/null/x")
+LIMIT = ctypes.create_string_buffer(16)  # a struct rlimit to set
+# A descriptor that may only be read, one that may only be written, a pipe.
+RDONLY = os.open("/dev/null", os.O_RDONLY)
+WRONLY = os.open("/dev/null", os.O_WRONLY)
+PIPE_R, PIPE_W = os.pipe()
 CALLS = [
     ("writev, list in the kernel", 20, (1, KERNEL, 1, 0)),
     ("writev, more than 1024 parts", 20, (1, 0, 1025, 0)),
@@ -44,7 +49,29 @@ CALLS = [
     ("faccessat of a path that is not there", 269, (HERE, ctypes.addressof(NOPATH), 0, 0)),
     ("faccessat2 with an unknown flag", 439, (HERE, ctypes.addressof(NOPATH), 0, 0x4000_0000)),
     ("access below /dev/null", 21, (ctypes.addressof(BELOW_FILE), 0, 0, 0)),
+    ("writev with no parts, closed descriptor", 20, (9999, 0, 0, 0)),
+    ("readv with no parts, closed descriptor", 19, (9999, 0, 0, 0)),
+    ("readv with no parts, write-only descriptor", 19, (WRONLY, 0, 0, 0)),
+    ("writev with no parts, read-only descriptor", 20, (RDONLY, 0, 0, 0)),
+    ("readv with no parts, readable descriptor", 19, (RDONLY, 0, 0, 0)),
+    ("readlink with size 0", 89, (KERNEL, 0, 0, 0)),
+    ("readlink of a path that is not there, size 0", 89, (ctypes.addressof(NOPATH), 0, 0, 0)),
+    ("fchmod of a pipe", 91, (PIPE_R, 0o600, 0, 0)),
+    ("utimensat of no path at the working directory", 280, (HERE, 0, 0, 0)),
+    ("prlimit of limit 16 with a new value", 302, (0, 16, ctypes.addressof(LIMIT), 0)),
+    ("prlimit of limit 16, another process", 302, (999_999, 16, 0, 0)),
 ]
+
+
+def mkdir_bits():
+    """The mode bits above rwx that mkdir(2) keeps."""
+    import tempfile
+
+    os.umask(0o022)
+    with tempfile.TemporaryDirectory() as d:
+        os.mkdir(d + "/m", 0o7777)
+        print("mkdir with 07777 keeps", oct(os.stat(d + "/m").st_mode & 0o7777))
+
 
 if __name__ == "__main__":
     libc = ctypes.CDLL(None, use_errno=True)
@@ -52,3 +79,4 @@ if __name__ == "__main__":
     for name, nr, args in CALLS:
         got = libc.syscall(ctypes.c_long(nr), *(ctypes.c_ulong(a & (2**64 - 1)) for a in args))
         print(name, "->", f"{ctypes.get_errno()} {os.strerror(ctypes.get_errno())}" if got < 0 else "no error")
+    mkdir_bits()
