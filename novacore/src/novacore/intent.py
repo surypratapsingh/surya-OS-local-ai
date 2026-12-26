@@ -33,6 +33,7 @@ from operator import mul
 from pathlib import Path
 import re
 import sys
+import unicodedata
 
 INTENTS = (
     "chat", "apps.open", "files.find", "files.open", "media.play_pause", "media.next",
@@ -432,6 +433,13 @@ def first_spans(words: list[Token], tags: list[int]) -> dict[str, tuple[int, int
     return spans
 
 
+def _cut_word(text: str, start: int, end: int) -> bool:
+    """True if a letter, mark or digit outside a-z/0-9 touches the span: tokens are ASCII
+    only, so a span cut there would hand on a different word than the owner said."""
+    return any(0 <= i < len(text) and unicodedata.category(text[i])[0] in "LMN"
+               for i in (start - 1, end))
+
+
 APP_SUFFIXES = {"app", "application", "program"}
 
 
@@ -511,6 +519,9 @@ def answer(reading: Reading | None, text: str, offer: Offer, threshold: float = 
         if any(TAGS[tag] == "O" and word.text not in FRAME_WORDS for word, tag in zip(words, tags)):
             return chat
     spans = first_spans(words, tags)
+    if capability in SLOT_CAPABILITIES and any(
+            _cut_word(text, words[first].start, words[last].end) for first, last in spans.values()):
+        return chat  # the span stops inside a word of non-ASCII letters ("café" -> "caf"): not the owner's words
 
     def span_text(slot: str) -> str:
         if slot not in spans:

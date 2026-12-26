@@ -264,6 +264,14 @@ class OfferTests(unittest.TestCase):
         offer = intent.Offer(intent.ALL_CAPABILITIES, ("spotify",))
         self.assertEqual({"route": "chat"}, intent.decide(model(), "open spotify " + "now " * 70, offer))
 
+    def test_a_span_cut_inside_a_non_ascii_word_is_chat(self) -> None:
+        # tokens are ASCII only: "café" used to come back as the query "caf", "ÉCOLE notes" as "COLE notes"
+        offer = intent.Offer(intent.ALL_CAPABILITIES, ("spotify",))
+        for words in ("open the café", "find ÉCOLE notes", "open  my   résumé"):
+            with self.subTest(words):
+                self.assertEqual({"route": "chat"}, intent.decide(model(), words, offer))
+        self.assertEqual("report İstanbul", intent.decide(model(), "open the report İstanbul", offer)["args"]["query"])
+
 
 class ThresholdRuleTests(unittest.TestCase):
     """N4c: the threshold rule counts hand-written dev chat lines read as an action."""
