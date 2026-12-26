@@ -96,7 +96,7 @@ class DemandStore:
         if not self.path.exists():
             return []
         entries = []
-        for line_no, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), start=1):
+        for line_no, line in enumerate(self.path.read_text(encoding="utf-8").split("\n"), start=1):
             line = line.strip()
             if not line:
                 continue
