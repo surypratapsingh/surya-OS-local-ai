@@ -247,6 +247,13 @@ class TestHindiQuestionsAreDistinct(unittest.TestCase):
                 memory.add(question, "method", f"answer {number}", domain="general")
             self.assertEqual(Metamorph(memory).generate_proposals(), [])
 
+    def test_questions_differing_only_in_a_maths_sign_are_not_equal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = CaseMemory(Path(tmp) / "cases.jsonl")
+            for number, question in enumerate(["What is 8+2?", "What is 8-2?", "What is 8/2?", "What is 8*2?"]):
+                memory.add(question, "method", f"answer {number}", domain="general")
+            self.assertEqual(Metamorph(memory).generate_proposals(), [])
+
 
 class TestMetamorphPart2(unittest.TestCase):
     def setUp(self) -> None:

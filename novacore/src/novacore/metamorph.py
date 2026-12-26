@@ -247,9 +247,13 @@ class SnapshotStore:
 
 
 def _norm_question(text: str) -> str:
-    """Casefolded words of a question. Letters, digits and combining marks count:
-    `\\w` drops Devanagari vowel signs, so different Hindi questions looked equal."""
-    kept = "".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in text.casefold())
+    """Casefolded words and maths signs of a question. Combining marks count: `\\w`
+    drops Devanagari vowel signs, so different Hindi questions looked equal. So do
+    signs: 8+2 is not 8-2."""
+    kept = ""
+    for c in text.casefold():
+        kind = unicodedata.category(c)[0]
+        kept += c if kind in "LMN" else f" {c} " if kind == "S" or c in "-*/%" else " "
     return " ".join(kept.split())
 
 
