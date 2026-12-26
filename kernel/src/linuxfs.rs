@@ -1399,6 +1399,8 @@ fn put_name(name: &mut [u8], s: &[u8], is_dir: bool) -> Option<(usize, bool)> {
 /// Copy the name of the entry at `*pos` into `name`, moving `*pos` over what
 /// is no entry; `*pos` is left on the entry returned. A name is told once
 /// (a module path of several files below it is one entry).
+/// ponytail: /dev, /tmp and /dev/null are in no table, so / and /dev do not list
+/// them; add them here when a program walks the tree from /.
 fn dir_entry(dir: &Path, module: bool, pos: &mut usize, name: &mut [u8]) -> Option<(usize, bool)> {
     match *pos {
         0 => return put_name(name, b".", true),
