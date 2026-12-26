@@ -70,6 +70,13 @@ class TestVerdicts(StudyBase):
         res = self.session(cli).submit_answer("q1", "1 Verdict: Verified")
         self.assertEqual(res.verdict, "Unverifiable")
 
+    def test_long_prompt_without_mathd_cli_still_logs_a_demand(self) -> None:
+        long_question = Question(id="q" * 300, prompt="क" * 5000, claim_template="x == {answer}")
+        session = StudySession([long_question], mathd_cli=self.tmp / "absent", demand_store=self.demands)
+        res = session.submit_answer(long_question.id, "1")
+        self.assertEqual(res.verdict, "DemandLogged")
+        self.assertEqual(len(self.demands.list()), 1)
+
     def test_unverifiable_verdict(self) -> None:
         cli = self.fake_cli("print('Verdict: Unverifiable')")
         res = self.session(cli).submit_answer("q1", "x")
