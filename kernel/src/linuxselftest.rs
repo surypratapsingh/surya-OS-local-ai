@@ -150,8 +150,8 @@ fn on_null(caps: CapSet, nr: u8, at: u64, n: u64, shift: u8, list: [u64; 4]) -> 
     b[41..52].copy_from_slice(&[0xB8, nr, 0, 0, 0, 0x0F, 5, 0x48, 0xC1, 0xF8, shift]);
     b[52..61].copy_from_slice(&EXIT_RAX);
     b[61..71].copy_from_slice(b"/dev/null\0");
-    for (slot, v) in b[71..].chunks_exact_mut(8).zip(list) {
-        slot.copy_from_slice(&v.to_le_bytes());
+    for (slot, v) in b[71..].as_chunks_mut::<8>().0.iter_mut().zip(list) {
+        *slot = v.to_le_bytes();
     }
     run_code_with(caps, &b)
 }
