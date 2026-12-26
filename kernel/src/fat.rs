@@ -570,6 +570,11 @@ impl FatVolume {
                     // marks the LAST fragment, which comes first on disk.
                     let seq = first;
                     let chk = self.u8_at(off + 13);
+                    if seq & 0x1F == 0 {
+                        // Sequence numbers start at 1 (sec 6.2); 0 would
+                        // underflow `ub` below.
+                        return Err(FatError::BadLfn);
+                    }
                     if seq & 0x40 != 0 {
                         lfn_checksum = chk;
                         lfn_seq_expected = seq & 0x1F;
