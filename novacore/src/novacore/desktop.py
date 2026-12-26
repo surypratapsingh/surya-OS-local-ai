@@ -37,6 +37,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from typing import Protocol
 
 from urllib.parse import quote
@@ -363,6 +364,11 @@ def host_platform() -> Platform | None:
 
 def _canonical(path: str | Path) -> str:
     return os.path.normcase(os.path.realpath(path))
+
+
+def _folded(text: str) -> str:
+    """Composed and case-folded, so "é" typed as one character finds a name stored as e plus accent."""
+    return unicodedata.normalize("NFC", text).casefold()
 
 
 def _local_now() -> datetime:
@@ -715,7 +721,7 @@ class DesktopBridge:
         cut short. Hidden files and folders are skipped; symlinked folders
         are not entered; every hit must resolve inside a listed folder.
         """
-        words = query.casefold().split()
+        words = _folded(query).split()
         if not words:
             return [], False
         found: list[tuple[str, str]] = []
@@ -731,7 +737,7 @@ class DesktopBridge:
                         return found, True
                     full = os.path.join(directory, filename)
                     relative = os.path.relpath(full, root)
-                    haystack = relative.replace(os.sep, " ").casefold()
+                    haystack = _folded(relative.replace(os.sep, " "))
                     if all(word in haystack for word in words):
                         real = self._confined(full)
                         if real is None:
@@ -768,7 +774,7 @@ class DesktopBridge:
                 )
             return ActionResult(False, f'No document or media file in your folders matches "{query}".')
         if len(openable) > 1:
-            exact = [item for item in openable if Path(item[0]).stem.casefold() == query.casefold()]
+            exact = [item for item in openable if _folded(Path(item[0]).stem) == _folded(query)]
             if len(exact) != 1:
                 return ActionResult(
                     False, f"Several files match: {self._listing(openable)}. Say more of the name or its folder."
@@ -845,7 +851,7 @@ class DesktopBridge:
         query = str(arguments["query"])
         matches = [m for m in self._search(query)[0] if Path(m[0]).suffix.casefold() in AUDIO_SUFFIXES]
         if len(matches) > 1:
-            exact = [m for m in matches if Path(m[0]).stem.casefold() == query.casefold()]
+            exact = [m for m in matches if _folded(Path(m[0]).stem) == _folded(query)]
             if len(exact) != 1:
                 return ActionResult(False, f"Several songs match: {self._listing(matches)}. Say more of the name.")
             matches = exact

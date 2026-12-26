@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 
 from novacore.capabilities import CapabilityBroker, argument_problem
@@ -191,6 +192,16 @@ class FileConfinementTests(BridgeTestCase):
         result = self.bridge.run("files.open", {"query": "chapter3"})
         self.assertTrue(result.ok, result.message)
         self.assertEqual([("open_file", self.tree.real("physics/notes chapter3.pdf"))], self.platform.calls)
+
+    def test_a_name_stored_decomposed_is_found_by_the_composed_words(self) -> None:
+        # macOS and some copies store "é" as e plus a combining accent (NFD);
+        # what the owner types is composed (NFC). Both must meet.
+        decomposed = unicodedata.normalize("NFD", "caf\u00e9 notes.pdf")
+        (self.tree.docs / "physics" / decomposed).write_text("x", encoding="utf-8")
+        self.assertTrue(self.bridge.run("files.find", {"query": "caf\u00e9"}).message.startswith("Found 1:"))
+        result = self.bridge.run("files.open", {"query": "caf\u00e9 notes"})
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(1, len(self.platform.calls))
 
     def test_open_prefers_the_one_file_whose_name_is_exactly_the_query(self) -> None:
         result = self.bridge.run("files.open", {"query": "notes"})
