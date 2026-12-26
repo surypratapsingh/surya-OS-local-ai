@@ -239,6 +239,15 @@ class TestMetamorphPart1(unittest.TestCase):
         self.assertIs(r3_proposals[0].applied, False)
 
 
+class TestHindiQuestionsAreDistinct(unittest.TestCase):
+    def test_questions_differing_only_in_vowel_signs_are_not_equal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            memory = CaseMemory(Path(tmp) / "cases.jsonl")
+            for number, question in enumerate(["राम का घर", "राम की घर", "राम के घर"]):
+                memory.add(question, "method", f"answer {number}", domain="general")
+            self.assertEqual(Metamorph(memory).generate_proposals(), [])
+
+
 class TestMetamorphPart2(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = Path(tempfile.mkdtemp(prefix="nova_test_metamorph_p2_"))
