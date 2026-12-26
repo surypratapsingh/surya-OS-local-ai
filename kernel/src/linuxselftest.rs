@@ -678,6 +678,21 @@ fn run_hostile() -> (u64, u64) {
             [HERE, 0x40_0000, 0, 0],
             13,
         ),
+        (
+            "readlink without fs:read",
+            none,
+            89,
+            [0x40_0000, 0, 8, 0],
+            13,
+        ),
+        (
+            "newfstatat without fs:read",
+            none,
+            262,
+            [HERE, 0x40_0000, OUT, 0],
+            13,
+        ),
+        ("fchmod without fs:write", none, 91, [1, 0o600, 0, 0], 13),
     ] {
         check(one_call(caps, nr, args) == errno(want), what);
     }
