@@ -73,7 +73,6 @@ pub const EFAULT: i64 = -14;
 pub const ENODEV: i64 = -19;
 pub const EINVAL: i64 = -22;
 pub const ENOTTY: i64 = -25;
-pub const EBUSY: i64 = -16;
 pub const EEXIST: i64 = -17;
 pub const ENOTDIR: i64 = -20;
 pub const EISDIR: i64 = -21;
@@ -82,6 +81,7 @@ pub const ENOSPC: i64 = -28;
 pub const ESPIPE: i64 = -29;
 pub const ENOTEMPTY: i64 = -39;
 pub const ENOSYS: i64 = -38;
+const EOPNOTSUPP: i64 = -95;
 
 const PF_X: u32 = 1;
 const PF_W: u32 = 2;
@@ -219,9 +219,10 @@ extern "C" fn linux_dispatch(
     match num {
         1 => fs::write(a1, a2, a3),
         0 => fs::read(a1, a2, a3),
-        2 => fs::openat(AT_FDCWD, a1, a2),
+        2 => fs::openat(AT_FDCWD, a1, a2, a3),
         3 => fs::close(a1),
-        4 | 6 => fs::stat(a1, a2),
+        4 | 6 => fs::stat(AT_FDCWD, a1, a2, 0),
+        262 => fs::stat(a1, a2, a3, a4),
         5 => fs::fstat(a1, a2),
         7 => sys_poll(a1, a2, a3),
         8 => fs::lseek(a1, a2, a3),
@@ -240,15 +241,29 @@ extern "C" fn linux_dispatch(
         79 => fs::getcwd(a1, a2),
         80 => fs::chdir(a1),
         74 | 75 => 0, // fsync, fdatasync: files are RAM, as on tmpfs
+        19 => sys_vectored(a1, a2, a3, false),
+        20 => sys_vectored(a1, a2, a3, true),
         82 => fs::rename(a1, a2),
-        83 => fs::mkdir(a1),
+        83 => fs::mkdir(a1, a2),
+        90 => fs::chmod(a1, a2),
+        280 => fs::utimens(a1, a2, a3),
+        91 => fs::fchmod(a1, a2),
+        95 => fs::umask(a1),
         84 => fs::unlinkat(AT_FDCWD, a1, AT_REMOVEDIR),
+        89 => fs::readlink(a1, a2, a3),
+        // The same user as in the auxiliary vector (proc.rs).
+        102 | 104 | 107 | 108 => 1000,
+        // sendfile and epoll_create1: callers fall back to read and poll.
+        40 | 291 => ENOSYS,
+        188..=199 => EOPNOTSUPP, // files have no extended attributes
         87 => fs::unlinkat(AT_FDCWD, a1, 0),
         131 => sys_sigaltstack(a2), // old stack = none
         16 => fs::ioctl(a1, a2, a3),
         24 => threads::yield_now(),
         35 => threads::sleep(proc::CLOCK_MONOTONIC, 0, a1),
-        25 => ENOMEM, // mremap: cannot grow in place; callers then copy
+        25 => sys_mremap(a1, a2, a3, a4),
+        97 => sys_prlimit(0, a1, 0, a2), // getrlimit
+        302 => sys_prlimit(a1, a2, a3, a4),
         39 => cur.pid as i64,
         56 => threads::clone(a1, a2, a3, a4, a5),
         58 => threads::vfork(0),
@@ -270,7 +285,7 @@ extern "C" fn linux_dispatch(
         218 => threads::set_tid_address(a1),
         228 => proc::sys_clock_gettime(a1, a2),
         230 => threads::sleep(a1, a2, a3),
-        257 => fs::openat(a1, a2, a3),
+        257 => fs::openat(a1, a2, a3, a4),
         263 => fs::unlinkat(a1, a2, a3),
         318 => sys_getrandom(a1, a2, a3),
         _ => {
@@ -348,6 +363,61 @@ fn sys_sched_getaffinity(len: u64, mask: u64) -> i64 {
         return EFAULT;
     }
     8
+}
+
+/// readv and writev: one read or write for each struct iovec { base, len }
+/// until one is short. As on Linux, every part is checked before anything
+/// moves and the total is at most MAX_RW (readv(2), read(2) NOTES), so it
+/// cannot overflow. An error after some bytes gives the bytes.
+fn sys_vectored(fd: u64, list: u64, n: u64, write: bool) -> i64 {
+    const POLLIN: u16 = 1;
+    if n > 1024 {
+        return EINVAL;
+    }
+    let part = |i: u64| -> Result<(u64, u64), i64> {
+        let mut iov = [0u8; 16];
+        let at = list.checked_add(i * 16).ok_or(EFAULT)?;
+        proc::copy_from_user(at, &mut iov).map_err(|_| EFAULT)?;
+        let (base, len) = (u64_at(&iov, 0), u64_at(&iov, 8));
+        if len > i64::MAX as u64 {
+            return Err(EINVAL);
+        }
+        Ok((base, fs::user_count(base, len)? as u64))
+    };
+    for i in 0..n {
+        if let Err(e) = part(i) {
+            return e;
+        }
+    }
+    let mut total = 0i64;
+    for i in 0..n {
+        // Checked again: another thread may have changed the list since.
+        let (base, len) = match part(i) {
+            Ok(p) => p,
+            Err(e) => return if total > 0 { total } else { e },
+        };
+        let len = len.min(fs::MAX_RW - total as u64);
+        if len == 0 {
+            continue;
+        }
+        // readv does not wait on an empty pipe once it has some bytes.
+        if !write && total > 0 && fs::ready(fd as i32, POLLIN) == 0 {
+            break;
+        }
+        let done = if write {
+            fs::write(fd, base, len)
+        } else {
+            fs::read(fd, base, len)
+        };
+        if done < 0 {
+            return if total > 0 { total } else { done };
+        }
+        total += done;
+        if (done as u64) < len {
+            break;
+        }
+    }
+    total
 }
 
 fn sys_poll(fds: u64, n: u64, timeout: u64) -> i64 {
@@ -570,6 +640,60 @@ fn sys_munmap(addr: u64, len: u64) -> i64 {
         }
         None => EINVAL,
     }
+}
+
+/// Shrinks in place; growing is -ENOMEM, and callers then copy. An address
+/// that is not mapped is -EFAULT, as on Linux: musl's pthread_getattr_np looks
+/// for the end of the stack with calls that go on while they give -ENOMEM.
+/// MREMAP_FIXED and MREMAP_DONTUNMAP are not provided and are -EINVAL, as an
+/// unknown flag is on Linux.
+fn sys_mremap(addr: u64, old_len: u64, new_len: u64, flags: u64) -> i64 {
+    const MREMAP_MAYMOVE: u64 = 1;
+    if flags & !MREMAP_MAYMOVE != 0 {
+        return EINVAL;
+    }
+    if new_len == 0 || old_len == 0 || !addr.is_multiple_of(PAGE) {
+        return EINVAL;
+    }
+    let Some((start, end)) = user_range(addr, old_len) else {
+        return EFAULT;
+    };
+    let cr3 = proc::current_process().cr3;
+    if paging::translate_cr3(cr3, start).is_none() {
+        return EFAULT;
+    }
+    match user_range(addr, new_len) {
+        Some((_, new_end)) if new_end <= end => {
+            unmap_range(cr3, new_end, end);
+            start as i64
+        }
+        _ => ENOMEM,
+    }
+}
+
+/// The limits this kernel has: stack size and descriptors. They are fixed.
+fn sys_prlimit(pid: u64, which: u64, new: u64, old: u64) -> i64 {
+    const RLIMIT_STACK: u64 = 3;
+    const RLIMIT_NOFILE: u64 = 7;
+    if pid != 0 && pid != proc::current_pid() as u64 {
+        return ESRCH;
+    }
+    if new != 0 {
+        return EPERM;
+    }
+    let limit = match which {
+        RLIMIT_STACK => STACK_PAGES * PAGE,
+        RLIMIT_NOFILE => fs::MAX_FILES as u64,
+        0..=15 => u64::MAX,
+        _ => return EINVAL,
+    };
+    let mut out = [0u8; 16]; // soft, hard
+    out[..8].copy_from_slice(&limit.to_le_bytes());
+    out[8..].copy_from_slice(&limit.to_le_bytes());
+    if old != 0 && proc::copy_to_user(old, &out).is_err() {
+        return EFAULT;
+    }
+    0
 }
 
 fn sys_mprotect(addr: u64, len: u64, prot: u64) -> i64 {

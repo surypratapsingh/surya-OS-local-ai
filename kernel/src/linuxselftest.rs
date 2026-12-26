@@ -118,6 +118,46 @@ fn errno(n: i64) -> ProcessExitReason {
     ProcessExitReason::Exited((-n) as u64 & 0xFF)
 }
 
+/// One system call with four arguments, then exit(rax): movabs rdi, rsi, rdx
+/// and r10; mov eax, nr; syscall.
+fn one_call(caps: CapSet, nr: u32, args: [u64; 4]) -> ProcessExitReason {
+    let mut code = [0u8; 47];
+    for (i, (op, arg)) in [[0x48, 0xBF], [0x48, 0xBE], [0x48, 0xBA], [0x49, 0xBA]]
+        .iter()
+        .zip(args)
+        .enumerate()
+    {
+        code[i * 10..i * 10 + 2].copy_from_slice(op);
+        code[i * 10 + 2..i * 10 + 10].copy_from_slice(&arg.to_le_bytes());
+    }
+    code[40] = 0xB8;
+    code[41..45].copy_from_slice(&nr.to_le_bytes());
+    code[45..].copy_from_slice(&[0x0F, 0x05]);
+    run_code_with(caps, &with_exit(&code).0)
+}
+
+/// fd = open("/dev/null", O_WRONLY); r = system call `nr`(fd, at, n);
+/// exit(r >> shift). `list` lies at NULL_LIST.
+fn on_null(caps: CapSet, nr: u8, at: u64, n: u64, shift: u8, list: [u64; 4]) -> ProcessExitReason {
+    let mut b = [0u8; 103];
+    b[..23].copy_from_slice(&[
+        0xB8, 2, 0, 0, 0, 0xBF, 0xB5, 0, 0x40, 0, 0xBE, 1, 0, 0, 0, 0x31, 0xD2, 0x0F, 5, 0x89,
+        0xC7, 0x48, 0xBE,
+    ]);
+    b[23..31].copy_from_slice(&at.to_le_bytes());
+    b[31..33].copy_from_slice(&[0x48, 0xBA]);
+    b[33..41].copy_from_slice(&n.to_le_bytes());
+    b[41..52].copy_from_slice(&[0xB8, nr, 0, 0, 0, 0x0F, 5, 0x48, 0xC1, 0xF8, shift]);
+    b[52..61].copy_from_slice(&EXIT_RAX);
+    b[61..71].copy_from_slice(b"/dev/null\0");
+    for (slot, v) in b[71..].as_chunks_mut::<8>().0.iter_mut().zip(list) {
+        *slot = v.to_le_bytes();
+    }
+    run_code_with(caps, &b)
+}
+
+const NULL_LIST: u64 = 0x40_0000 + TINY_CODE as u64 + 71;
+
 fn run_hostile() -> (u64, u64) {
     let (mut passed, mut failed) = (0, 0);
     let mut check = |ok: bool, what: &str| {
@@ -354,6 +394,255 @@ fn run_hostile() -> (u64, u64) {
         "a fault in one thread ends the whole program",
     );
 
+    // mremap(0x500000, 0x1000, 0x2000, 0), where nothing is mapped
+    let r = rax_after(&[
+        0xb8, 0x19, 0x0, 0x0, 0x0, 0xbf, 0x0, 0x0, 0x50, 0x0, 0xbe, 0x0, 0x10, 0x0, 0x0, 0xba, 0x0,
+        0x20, 0x0, 0x0, 0x45, 0x31, 0xd2, 0xf, 0x5,
+    ]);
+    check(
+        r == errno(14),
+        "mremap of an address that is not mapped is -EFAULT",
+    );
+    // p = mmap of two pages; mremap(p, 0x2000, 0x1000, 0) == p or exit(1);
+    // write to p + 0xFFF, then to p + 0x1000
+    let r = run_code(&[
+        0x31, 0xff, 0xbe, 0x0, 0x20, 0x0, 0x0, 0xba, 0x3, 0x0, 0x0, 0x0, 0x41, 0xba, 0x22, 0x0,
+        0x0, 0x0, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0xb8, 0x9, 0x0, 0x0,
+        0x0, 0xf, 0x5, 0x48, 0x89, 0xc3, 0x48, 0x89, 0xc7, 0xbe, 0x0, 0x20, 0x0, 0x0, 0xba, 0x0,
+        0x10, 0x0, 0x0, 0x45, 0x31, 0xd2, 0xb8, 0x19, 0x0, 0x0, 0x0, 0xf, 0x5, 0x48, 0x39, 0xd8,
+        0x75, 0xe, 0xc6, 0x83, 0xff, 0xf, 0x0, 0x0, 0x1, 0xc6, 0x83, 0x0, 0x10, 0x0, 0x0, 0x1,
+        0xbf, 0x1, 0x0, 0x0, 0x0, 0xb8, 0x3c, 0x0, 0x0, 0x0, 0xf, 0x5,
+    ]);
+    check(
+        matches!(r, ProcessExitReason::Fault { vector: 14, cr2, .. } if cr2 & 0xFFF == 0),
+        "mremap to a smaller size takes the rest away",
+    );
+
+    // The calls Python needs (K6-12). KERNEL is an address no program may
+    // name; 0x400000 holds the program's ELF header, a path that is not there.
+    // tests/linux_errno_ref.py asks Linux for the same calls.
+    const KERNEL: u64 = 0xFFFF_8000_0000_0000;
+    const HERE: u64 = -100i64 as u64; // AT_FDCWD
+    const EMPTY: u64 = 0x40_0007; // a zero byte in the ELF header: ""
+    const OUT: u64 = 0x7FFF_FFFE_0000; // in the stack
+    let none = CapSet::new();
+    for (what, caps, nr, args, want) in [
+        (
+            "writev, list in the kernel",
+            none,
+            20,
+            [1, KERNEL, 1, 0],
+            14,
+        ),
+        (
+            "writev, more than 1024 parts",
+            none,
+            20,
+            [1, 0, 1025, 0],
+            22,
+        ),
+        (
+            "mremap of the kernel",
+            none,
+            25,
+            [KERNEL, 4096, 4096, 0],
+            14,
+        ),
+        ("mremap to size 0", none, 25, [0x50_0000, 4096, 0, 0], 22),
+        (
+            "prlimit, answer into the kernel",
+            none,
+            302,
+            [0, 3, 0, KERNEL],
+            14,
+        ),
+        ("prlimit of limit 16", none, 302, [0, 16, 0, 0], 22),
+        (
+            "prlimit of another process",
+            none,
+            302,
+            [999_999, 3, 0, 0],
+            3,
+        ),
+        (
+            "utimensat, path in the kernel",
+            rw,
+            280,
+            [HERE, KERNEL, 0, 0],
+            14,
+        ),
+        (
+            "utimensat of a closed descriptor",
+            rw,
+            280,
+            [9999, 0, 0, 0],
+            9,
+        ),
+        (
+            "chmod, path in the kernel",
+            rw,
+            90,
+            [KERNEL, 0o600, 0, 0],
+            14,
+        ),
+        (
+            "readlink, path in the kernel",
+            rw,
+            89,
+            [KERNEL, 0, 8, 0],
+            14,
+        ),
+        (
+            "mremap with an unknown flag",
+            none,
+            25,
+            [0x50_0000, 4096, 4096, 0x80],
+            22,
+        ),
+        (
+            "mremap FIXED without MAYMOVE",
+            none,
+            25,
+            [0x50_0000, 4096, 4096, 2],
+            22,
+        ),
+        (
+            "newfstatat with an unknown flag",
+            rw,
+            262,
+            [HERE, EMPTY, OUT, 0x4000_0000],
+            22,
+        ),
+        (
+            "newfstatat of a closed descriptor itself",
+            rw,
+            262,
+            [9999, EMPTY, OUT, 0x1000],
+            9,
+        ),
+        (
+            "newfstatat of a descriptor itself",
+            none,
+            262,
+            [1, EMPTY, OUT, 0x1000],
+            0,
+        ),
+        (
+            "newfstatat of the working directory itself",
+            rw,
+            262,
+            [HERE, EMPTY, OUT, 0x1000],
+            0,
+        ),
+        (
+            "newfstatat of no path, without the flag",
+            rw,
+            262,
+            [HERE, EMPTY, OUT, 0],
+            2,
+        ),
+        // These four are rules of Nucleus, not of Linux.
+        (
+            "mremap to a fixed address",
+            none,
+            25,
+            [0x50_0000, 8192, 4096, 3],
+            22,
+        ),
+        ("chmod without fs:write", none, 90, [0x40_0000, 0, 0, 0], 13),
+        (
+            "utimensat without fs:write",
+            none,
+            280,
+            [HERE, 0x40_0000, 0, 0],
+            13,
+        ),
+        ("setting a limit", none, 302, [0, 3, 0x40_0000, 0], 1),
+    ] {
+        check(one_call(caps, nr, args) == errno(want), what);
+    }
+    // Lengths whose sum or cast overflows, on /dev/null, which never looks at
+    // the bytes. 0x7F is the top of 0x7FFFF000, the most one call moves.
+    const LONGEST: u64 = i64::MAX as u64;
+    const BASE: u64 = 0x40_0000;
+    for (what, nr, at, n, shift, list, want) in [
+        (
+            "writev, two parts of the greatest length",
+            20,
+            NULL_LIST,
+            2,
+            0,
+            [BASE, LONGEST, BASE, LONGEST],
+            errno(14),
+        ),
+        (
+            "writev, second part of length -1",
+            20,
+            NULL_LIST,
+            2,
+            0,
+            [BASE, 5, BASE, u64::MAX],
+            errno(22),
+        ),
+        (
+            "writev, more than 0x7FFFF000 bytes in all",
+            20,
+            NULL_LIST,
+            2,
+            24,
+            [BASE, 0x7FFF_F000, BASE, 0x100_0000],
+            ProcessExitReason::Exited(0x7F),
+        ),
+        (
+            "write of length -5",
+            1,
+            BASE,
+            -5i64 as u64,
+            0,
+            [0; 4],
+            errno(14),
+        ),
+        (
+            "write of more than 0x7FFFF000 bytes",
+            1,
+            BASE,
+            1 << 40,
+            24,
+            [0; 4],
+            ProcessExitReason::Exited(0x7F),
+        ),
+    ] {
+        check(on_null(rw, nr, at, n, shift, list) == want, what);
+    }
+    // fd = open("/a", O_RDWR | O_CREAT, 0600); lseek(fd, 1 << 20, SEEK_SET);
+    // write(fd, "/a", 0); lseek(fd, 1 << 19, SEEK_SET); read(fd, rsp - 64, 1)
+    let r = run_code_with(
+        rw,
+        &[
+            0xb8, 2, 0, 0, 0, 0xbf, 0xd9, 0, 0x40, 0, 0xbe, 0x42, 0, 0, 0, 0xba, 0x80, 1, 0, 0,
+            0xf, 5, 0x89, 0xc3, 0x89, 0xdf, 0xbe, 0, 0, 0x10, 0, 0x31, 0xd2, 0xb8, 8, 0, 0, 0, 0xf,
+            5, 0x89, 0xdf, 0xbe, 0xd9, 0, 0x40, 0, 0x31, 0xd2, 0xb8, 1, 0, 0, 0, 0xf, 5, 0x89,
+            0xdf, 0xbe, 0, 0, 8, 0, 0x31, 0xd2, 0xb8, 8, 0, 0, 0, 0xf, 5, 0x89, 0xdf, 0x48, 0x8d,
+            0x74, 0x24, 0xc0, 0xba, 1, 0, 0, 0, 0x31, 0xc0, 0xf, 5, 0x89, 0xc7, 0xb8, 0x3c, 0, 0,
+            0, 0xf, 5, 0x2f, 0x61, 0,
+        ],
+    );
+    check(
+        r == ProcessExitReason::Exited(0),
+        "an empty write far past the end does not make the file longer",
+    );
+    // pipe(fds); write(fds[1], 0x400000, 5); readv(fds[0], parts of 5 and 1, 2)
+    let r = rax_after(&[
+        0x48, 0x8d, 0x7c, 0x24, 0xf0, 0xb8, 0x16, 0, 0, 0, 0xf, 5, 0x8b, 0x7c, 0x24, 0xf4, 0x8b,
+        0x5c, 0x24, 0xf0, 0xbe, 0, 0, 0x40, 0, 0xba, 5, 0, 0, 0, 0xb8, 1, 0, 0, 0, 0xf, 5, 0x6a, 1,
+        0x54, 0x6a, 5, 0x54, 0x48, 0x89, 0xe6, 0x89, 0xdf, 0xba, 2, 0, 0, 0, 0xb8, 0x13, 0, 0, 0,
+        0xf, 5,
+    ]);
+    check(
+        r == ProcessExitReason::Exited(5),
+        "readv does not wait for a second part once it has the first",
+    );
+
     // Child processes (K6-11). mov eax, 58; syscall (vfork)
     const VFORK: [u8; 7] = [0xB8, 58, 0, 0, 0, 0x0F, 0x05];
     check(
@@ -550,8 +839,48 @@ pub fn run() -> (u64, u64) {
     sprintln!("linux gate:  static Linux programs in ring 3 (K6-8)");
     let (passed, failed) = run_hostile();
     sprintln!("linux gate:  {} checks passed, {} failed", passed, failed);
-    run_programs();
+    if module("PYTHON.ELF").is_some() {
+        run_python();
+    } else {
+        run_programs();
+    }
     (passed, failed)
+}
+
+/// The Python image (kernel/limine-python.conf); tools/check-k6-python.py has
+/// the same runs and compares them with Linux.
+fn run_python() {
+    let caps = CapSet::from_manifest(&[
+        ("fs:read", true),
+        ("fs:write", true),
+        ("process:spawn", true),
+    ])
+    .unwrap_or(CapSet::new());
+    let free_before = pmm::frames_free();
+    let python = "/usr/bin/python3";
+    for (label, name, argv) in [
+        ("python-probe", "PYTHON.ELF", &[python, "/probe.py"][..]),
+        (
+            "python-error",
+            "PYTHON.ELF",
+            &[python, "-c", "import nothing"],
+        ),
+        // The one test of mathd that starts Python, which starts mathd-cli.
+        (
+            "ledger-python",
+            "LEDGER.TST",
+            &["/ledger.test", "--test-threads=1", "python"],
+        ),
+    ] {
+        if let Some(image) = module(name) {
+            run_one(label, caps, image, argv);
+        }
+    }
+    sprintln!(
+        "K6_PYTHON_DONE frames_free_before={} frames_free_after={}",
+        free_before,
+        pmm::frames_free()
+    );
 }
 
 fn run_programs() {

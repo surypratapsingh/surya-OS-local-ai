@@ -1812,6 +1812,17 @@ pub fn monotonic_now() -> (u64, u64) {
     }
 }
 
+/// When this boot started, in seconds since 1970 (from the RTC).
+pub fn boot_time() -> u64 {
+    RTC_BASE_EPOCH.load(Ordering::Relaxed)
+}
+
+/// Seconds since 1970, and nanoseconds.
+pub fn realtime_now() -> (u64, u64) {
+    let (sec, nsec) = monotonic_now();
+    (boot_time().saturating_add(sec), nsec)
+}
+
 /// clock_gettime - retrieve the time of the specified clock.
 /// K6-5 (A2.26): Supports CLOCK_REALTIME (0), CLOCK_MONOTONIC (1),
 /// CLOCK_MONOTONIC_RAW (4), CLOCK_BOOTTIME (7).
@@ -1820,11 +1831,7 @@ pub fn sys_clock_gettime(clock_id: u64, tp_ptr: u64) -> i64 {
         return ERR_FAULT;
     }
     let (sec, nsec) = match clock_id {
-        CLOCK_REALTIME | CLOCK_REALTIME_COARSE => {
-            let base = RTC_BASE_EPOCH.load(Ordering::Relaxed);
-            let (m_sec, m_nsec) = monotonic_now();
-            (base.saturating_add(m_sec), m_nsec)
-        }
+        CLOCK_REALTIME | CLOCK_REALTIME_COARSE => realtime_now(),
         CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_BOOTTIME | CLOCK_MONOTONIC_COARSE => {
             monotonic_now()
         }
