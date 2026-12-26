@@ -146,6 +146,10 @@ def load_config(path: Path) -> RuntimeConfig:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise ConfigError(f"configuration not found: {path}") from error
+    except UnicodeDecodeError as error:
+        raise ConfigError(f"configuration is not UTF-8 text: {path}") from error
+    except OSError as error:  # a folder, or a file the owner cannot read
+        raise ConfigError(f"configuration cannot be read: {path}: {error}") from error
     except tomllib.TOMLDecodeError as error:
         raise ConfigError(f"invalid TOML in {path}: {error}") from error
 

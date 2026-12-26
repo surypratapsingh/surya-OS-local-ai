@@ -79,6 +79,18 @@ class LoadConfigTests(unittest.TestCase):
         ok = self.load(GOOD.replace('"--flag"', '"{prompt_file}"').replace("[conversation]", "use_stdin = false\n[conversation]"))
         self.assertFalse(ok.model.use_stdin)
 
+    def test_non_utf8_config_is_a_config_error_not_a_traceback(self) -> None:
+        path = self.dir / "nova.toml"
+        path.write_bytes(b"\xff\xfe[model]\n")
+        with self.assertRaisesRegex(ConfigError, "not UTF-8"):
+            load_config(path)
+
+    def test_unreadable_config_is_a_config_error_not_a_traceback(self) -> None:
+        path = self.dir / "nova.toml"
+        path.mkdir()  # a folder where the file should be: read fails with an OSError
+        with self.assertRaisesRegex(ConfigError, "cannot be read"):
+            load_config(path)
+
     def test_state_dir_required(self) -> None:
         for bad in ('""', "5"):
             with self.subTest(bad=bad), self.assertRaisesRegex(ConfigError, "state_dir"):
