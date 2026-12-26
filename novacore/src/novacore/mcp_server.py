@@ -29,6 +29,7 @@ while it runs. The OS releases the lock if the process dies.
 from __future__ import annotations
 
 from collections.abc import Sequence
+import errno
 import json
 import os
 from pathlib import Path
@@ -198,8 +199,12 @@ def serve(server: McpServer, stdin: BinaryIO, stdout: BinaryIO) -> int:
     return 0
 
 
+# errnos fcntl.flock (and msvcrt.locking, which raises EACCES) use for "held by another process"
+_LOCK_HELD = frozenset({errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES})
+
+
 def _lock(path: Path):
-    """An exclusive OS lock held while the server runs, or None if another holds it."""
+    """An exclusive OS lock held while the server runs. None if another holds it; raises OSError otherwise."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a+b")
     try:
@@ -212,9 +217,11 @@ def _lock(path: Path):
             import fcntl
 
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except OSError as error:
         handle.close()
-        return None
+        if error.errno in _LOCK_HELD:
+            return None
+        raise  # e.g. ENOSYS, ENOLCK, EOPNOTSUPP: locking is unsupported here, not held by another copy
     return handle
 
 
@@ -236,7 +243,12 @@ def run(config: RuntimeConfig, stdin: BinaryIO | None = None, stdout: BinaryIO |
               + ", ".join(missing), file=sys.stderr)
         return 2
     outbox = config.state_dir / "mcp-events.jsonl"
-    lock = _lock(outbox.with_name(outbox.name + ".lock"))
+    try:
+        lock = _lock(outbox.with_name(outbox.name + ".lock"))
+    except OSError as error:
+        print(f"novacore: cannot take the MCP server lock in {config.state_dir}: {error.strerror or error}; "
+              "not starting without it", file=sys.stderr)
+        return 2
     if lock is None:
         print(f"novacore: another NOVA MCP server is using {config.state_dir}; only one may run at a time",
               file=sys.stderr)

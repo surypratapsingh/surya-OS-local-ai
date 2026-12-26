@@ -22,6 +22,7 @@ What happened is checked on the outbox, read and verified independently
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -328,6 +329,18 @@ class McpConfigTests(unittest.TestCase):
             status = mcp_server.run(load_config(config), io.BytesIO(b""), io.BytesIO())
         self.assertEqual(2, status)
         self.assertIn("does not offer: docs.create", stderr.getvalue())
+
+    def test_a_system_without_flock_says_so_instead_of_blaming_another_copy(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config = _write_config(Path(directory.name), ["time.now"])
+        stderr = io.StringIO()
+        error = OSError(errno.ENOLCK, "No locks available")
+        with patch("sys.stderr", stderr), patch("fcntl.flock", side_effect=error):
+            status = mcp_server.run(load_config(config), io.BytesIO(b""), io.BytesIO())
+        self.assertEqual(2, status)  # refuses to start without a lock
+        self.assertIn("No locks available", stderr.getvalue())
+        self.assertNotIn("another NOVA MCP server", stderr.getvalue())
 
 
 if __name__ == "__main__":
