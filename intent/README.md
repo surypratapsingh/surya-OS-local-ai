@@ -56,6 +56,12 @@ decay to a tenth, batch 32, 12 epochs, gradient norm clipped at 1, seed
 20261031. Training uses only +, -, *, / and square root (its own `exp`, see
 `src/math.rs`), so the same code and data give the same file on any machine.
 
+**Leak in the current `train.tsv` (found 2026-12-26):** it holds lines that differ from hand-written
+ones only in case or punctuation ("launch steam?"): 79 of the 227 lines of `test.jsonl`, 28 of `test2`,
+16 of `test3`, 14 of `test4`, 6 of `test5`, 11 of the 57 of `dev-hand`, 0 of `test6`. Scores of the
+current model on the sets before `test6` are therefore flattering. The generator no longer lets them
+through; the file and the model have not been made again.
+
     python3 intent/data/generate.py
     cargo run --release --manifest-path intent/Cargo.toml --bin intent-train -- \
         train --train intent/data/train.tsv --dev intent/data/dev.tsv --out intent/model/nova-intent.bin
