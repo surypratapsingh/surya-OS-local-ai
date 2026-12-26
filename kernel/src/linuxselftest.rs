@@ -144,6 +144,18 @@ fn one_call_with(caps: CapSet, nr: u32, args: [u64; 4], text: &[u8]) -> ProcessE
     run_code_with(caps, &all)
 }
 
+/// `bytes` at c[*n..].
+fn put(c: &mut [u8], n: &mut usize, bytes: &[u8]) {
+    c[*n..*n + bytes.len()].copy_from_slice(bytes);
+    *n += bytes.len();
+}
+
+/// mov edi, a; mov esi, b; mov eax, nr; syscall.
+fn put_call(c: &mut [u8], n: &mut usize, nr: u8, a: u8, b: u8) {
+    put(c, n, &[0xbf, a, 0, 0, 0, 0xbe, b, 0, 0, 0]);
+    put(c, n, &[0xb8, nr, 0, 0, 0, 0xf, 5]);
+}
+
 const TEXT_AT: u64 = 0x40_0000 + TINY_CODE as u64 + 56;
 
 /// fd = open("/dev/null", O_WRONLY); r = system call `nr`(fd, at, n);
@@ -646,6 +658,93 @@ fn run_hostile() -> (u64, u64) {
             [HERE, 0x40_0000, 0, 0x4000_0000],
             22,
         ),
+        (
+            "writev with no parts, closed descriptor",
+            none,
+            20,
+            [9999, 0, 0, 0],
+            9,
+        ),
+        (
+            "readv with no parts, closed descriptor",
+            none,
+            19,
+            [9999, 0, 0, 0],
+            9,
+        ),
+        (
+            "readv with no parts, write-only descriptor",
+            none,
+            19,
+            [1, 0, 0, 0],
+            9,
+        ),
+        (
+            "writev with no parts, read-only descriptor",
+            none,
+            20,
+            [0, 0, 0, 0],
+            9,
+        ),
+        (
+            "readv with no parts, readable descriptor",
+            none,
+            19,
+            [0, 0, 0, 0],
+            0,
+        ),
+        ("readlink with size 0", rw, 89, [KERNEL, 0, 0, 0], 22),
+        (
+            "readlink of a path that is not there, size 0",
+            rw,
+            89,
+            [0x40_0000, 0, 0, 0],
+            22,
+        ),
+        (
+            "utimensat of no path at the working directory",
+            rw,
+            280,
+            [HERE, 0, 0, 0],
+            14,
+        ),
+        (
+            "prlimit of limit 16 with a new value",
+            none,
+            302,
+            [0, 16, 0x40_0000, 0],
+            22,
+        ),
+        (
+            "prlimit of limit 16, another process",
+            none,
+            302,
+            [999_999, 16, 0, 0],
+            3,
+        ),
+        (
+            "statfs, path in the kernel",
+            rw,
+            137,
+            [KERNEL, OUT, 0, 0],
+            14,
+        ),
+        (
+            "statfs of a path that is not there",
+            rw,
+            137,
+            [0x40_0000, OUT, 0, 0],
+            2,
+        ),
+        ("flock of a closed descriptor", none, 73, [9999, 2, 0, 0], 9),
+        ("flock with no operation", none, 73, [1, 0, 0, 0], 22),
+        (
+            "flock with shared and exclusive",
+            none,
+            73,
+            [1, 3, 0, 0],
+            22,
+        ),
         // The rest are rules of Nucleus, not of Linux.
         (
             "mremap to a fixed address",
@@ -693,6 +792,20 @@ fn run_hostile() -> (u64, u64) {
             13,
         ),
         ("fchmod without fs:write", none, 91, [1, 0o600, 0, 0], 13),
+        (
+            "statfs without fs:read",
+            none,
+            137,
+            [0x40_0000, OUT, 0, 0],
+            13,
+        ),
+        (
+            "utimensat of no path, without fs:write",
+            none,
+            280,
+            [HERE, 0, 0, 0],
+            13,
+        ),
     ] {
         check(one_call(caps, nr, args) == errno(want), what);
     }
@@ -747,6 +860,22 @@ fn run_hostile() -> (u64, u64) {
             [HERE, TEXT_AT, 2, 0],
             b"/tmp".as_slice(),
             0,
+        ),
+        (
+            "statfs of /tmp",
+            rw,
+            137,
+            [TEXT_AT, OUT, 0, 0],
+            b"/tmp".as_slice(),
+            0,
+        ),
+        (
+            "statfs of /tmp, answer into the kernel",
+            rw,
+            137,
+            [TEXT_AT, KERNEL, 0, 0],
+            b"/tmp".as_slice(),
+            14,
         ),
         (
             "faccessat2 of /tmp, AT_EACCESS",
@@ -853,6 +982,82 @@ fn run_hostile() -> (u64, u64) {
         r == ProcessExitReason::Exited(5),
         "readv does not wait for a second part once it has the first",
     );
+
+    // pipe(fds); fchmod(fds[0], 0600): Linux answers 0 (tests/linux_errno_ref.py)
+    let pipe_fchmod = [
+        0x48, 0x8d, 0x7c, 0x24, 0xf0, 0xb8, 0x16, 0, 0, 0, 0xf, 5, 0x8b, 0x7c, 0x24, 0xf0, 0xbe,
+        0x80, 1, 0, 0, 0xb8, 0x5b, 0, 0, 0, 0xf, 5,
+    ];
+    check(
+        run_code_with(rw, &with_exit(&pipe_fchmod).0) == ProcessExitReason::Exited(0),
+        "fchmod of a pipe is 0",
+    );
+    // mkdir("/m", 07777); stat("/m", rsp - 256); exit((st_mode >> 9) & 7).
+    // Linux keeps only the sticky bit (1): tests/linux_errno_ref.py prints 0o1755.
+    let mkdir = [
+        0xb8, 0x53, 0, 0, 0, 0xbf, 0xb3, 0, 0x40, 0, 0xbe, 0xff, 0xf, 0, 0, 0xf, 5, 0xb8, 4, 0, 0,
+        0, 0xbf, 0xb3, 0, 0x40, 0, 0x48, 0x8d, 0xb4, 0x24, 0, 0xff, 0xff, 0xff, 0xf, 5, 0x8b, 0x84,
+        0x24, 0x18, 0xff, 0xff, 0xff, 0xc1, 0xe8, 9, 0x83, 0xe0, 7,
+    ];
+    let mut code = with_exit(&mkdir).0;
+    code[59..61].copy_from_slice(b"/m");
+    check(
+        run_code_with(rw, &code) == ProcessExitReason::Exited(1),
+        "mkdir drops the set-uid and set-gid bits and keeps the sticky bit",
+    );
+
+    // flock(2): two opens of "/f" are two open files. open twice (fds 3 and 4);
+    // flock(3, first); [close(3);] flock(4, second); exit(rax). Each answer is
+    // what Linux gives for the same calls (tests/linux_errno_ref.py).
+    const LOCK_SH: u8 = 1;
+    const LOCK_EX: u8 = 2;
+    const LOCK_NB: u8 = 4;
+    let open = [
+        0xb8, 2, 0, 0, 0, 0xbf, 0xe6, 0, 0x40, 0, 0xbe, 0x42, 0, 0, 0, 0xba, 0x80, 1, 0, 0, 0xf, 5,
+    ];
+    for (what, first, close_first, second, want) in [
+        (
+            "flock, a second open asks for exclusive",
+            LOCK_EX,
+            false,
+            LOCK_EX | LOCK_NB,
+            errno(11),
+        ),
+        (
+            "flock, a lock is gone when its only descriptor closes",
+            LOCK_EX,
+            true,
+            LOCK_EX | LOCK_NB,
+            ProcessExitReason::Exited(0),
+        ),
+        (
+            "flock, two opens ask for shared",
+            LOCK_SH,
+            false,
+            LOCK_SH | LOCK_NB,
+            ProcessExitReason::Exited(0),
+        ),
+        (
+            "flock, shared then exclusive",
+            LOCK_SH,
+            false,
+            LOCK_EX | LOCK_NB,
+            errno(11),
+        ),
+    ] {
+        let mut c = [0u8; 104];
+        let mut n = 0;
+        put(&mut c, &mut n, &open);
+        put(&mut c, &mut n, &open);
+        put_call(&mut c, &mut n, 73, 3, first);
+        if close_first {
+            put_call(&mut c, &mut n, 3, 3, 0); // close(3)
+        }
+        put_call(&mut c, &mut n, 73, 4, second);
+        let mut code = with_exit(&c[..n]).0;
+        code[110..112].copy_from_slice(b"/f");
+        check(run_code_with(rw, &code) == want, what);
+    }
 
     // Child processes (K6-11). mov eax, 58; syscall (vfork)
     const VFORK: [u8; 7] = [0xB8, 58, 0, 0, 0, 0x0F, 0x05];
