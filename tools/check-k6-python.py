@@ -35,7 +35,8 @@ RUNS = {
 WORKED = {
     "python-probe": (
         r"== language\n(?s:.*)\n== bootdirs\n\['pkg', 'top\.txt'\]\n\['__init__\.py', 'data\.txt'\]\n"
-        r"\[True, False\]\n\[True, True, True, False, False\]\n315 \['pkg', 'top\.txt'\]\n== the end\n",
+        r"\[True, False\]\n\[True, True, True, False, False\]\n315 \['pkg', 'top\.txt'\]\n"
+        r"== novacore\nCommands:\n  /help\n(?s:.*)  /study FILE(?s:.*)\n0\n== the end\n",
         "exit=0",
     ),
     "python-error": (r"(?s:.*)\nModuleNotFoundError: No module named 'nothing'\n", "exit=1"),

@@ -238,11 +238,26 @@ def bootdirs(base: str = "/nc") -> None:
     print(pkg.VALUE, sorted(os.listdir(base)))
 
 
+def novacore() -> None:
+    """NovaCore's own sources, packed in one stored zip (FILES.TXT /nova/novacore.zip),
+    answer /help with a model command that is never run. Prints the help text only."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, "/nova/novacore.zip")
+    from novacore import cli
+
+    home = Path(tempfile.mkdtemp(prefix="nova-"))
+    (home / "c.toml").write_text(
+        '[model]\ncommand = ["/no-model"]\ntimeout_seconds = 20\nmax_output_chars = 500\n[conversation]\nhistory_turns = 1\nmemory_results = 1\n'
+        '[storage]\nstate_dir = "st"\n', encoding="utf-8")
+    print(cli.main(["--config", str(home / "c.toml"), "--message", "/help"]))
+    shutil.rmtree(home)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         child(sys.argv[1])
     else:
-        for part in (language, files, programs, threads, bootdirs):
+        for part in (language, files, programs, threads, bootdirs, novacore):
             print(f"== {part.__name__}", flush=True)
             part()
         print("== the end")

@@ -145,11 +145,18 @@ if [ "${NOVA_TEST:-0}" = "python" ]; then
   # K6-13: directories that exist only because these files are below them.
   PN="$KERNEL_DIR/user/py-probe/nc"
   cp "$PN/pkg/__init__.py" "$K6/NCINIT.TXT"; cp "$PN/pkg/data.txt" "$K6/NCDATA.TXT"; cp "$PN/top.txt" "$K6/NCTOP.TXT"
+  # K6-15: NovaCore's own sources, one stored zip (this Python has no zlib; zipimport does not list).
+  "${PYCMD[@]}" - "$REPO_ROOT/novacore/src/novacore" "$K6/NOVACORE.ZIP" <<'PYEOF'
+import pathlib, sys, zipfile
+with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_STORED) as z:
+    for p in sorted(pathlib.Path(sys.argv[1]).glob("*.py")):
+        z.write(p, "novacore/" + p.name)
+PYEOF
   # Path on Nucleus, tab, file on the image. The ledger test looks for the
   # script and for mathd-cli where cargo has them.
   printf '%s\t%s\n' /usr/bin/python3 PYTHON.ELF /usr/lib/python313.zip PYLIB.ZIP /probe.py PROBE.TXT \
     /usr/lib/python3.13/lib-dynload/none PROBE.TXT /nc/pkg/__init__.py NCINIT.TXT /nc/pkg/data.txt NCDATA.TXT \
-    /nc/top.txt NCTOP.TXT /ledger.test LEDGER.TST \
+    /nc/top.txt NCTOP.TXT /nova/novacore.zip NOVACORE.ZIP /ledger.test LEDGER.TST \
     "$REPO_ROOT/mathd/tests/check_b7_ledger.py" B7CHECK.TXT \
     "$REPO_ROOT/mathd/target/debug/mathd-cli" MATHD.ELF >> "$K6/FILES.TXT"
 elif [ "${NOVA_TEST:-0}" = "1" ]; then

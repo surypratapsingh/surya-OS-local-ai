@@ -20,7 +20,7 @@ tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
 LINUX = {
-    "python-probe": ("== language\n1\n== threads\n2\n== bootdirs\n['pkg', 'top.txt']\n['__init__.py', 'data.txt']\n[True, False]\n[True, True, True, False, False]\n315 ['pkg', 'top.txt']\n== the end\n", "exit=0"),
+    "python-probe": ("== language\n1\n== threads\n2\n== bootdirs\n['pkg', 'top.txt']\n['__init__.py', 'data.txt']\n[True, False]\n[True, True, True, False, False]\n315 ['pkg', 'top.txt']\n== novacore\nCommands:\n  /help\n  /study FILE  load\n0\n== the end\n", "exit=0"),
     "python-error": ("Traceback\nModuleNotFoundError: No module named 'nothing'\n", "exit=1"),
     "ledger-python": ("\nrunning 1 test\ntest result: ok. 1 passed; 0 failed; finished in T\n", "exit=0"),
 }
@@ -76,6 +76,7 @@ class CompareTests(unittest.TestCase):
             "B text without a newline before END": ("K6_RUN_END python-probe", "GARBAGEK6_RUN_END python-probe"),
             "K6-13 planted fault: the listing returns nothing": ("\r\n['pkg', 'top.txt']\r\n['__init__.py'", "\r\n[]\r\n['__init__.py'"),
             "K6-13 import of pkg fails to show its value": ("315 ['pkg'", "0 ['pkg'"),
+            "K6-15 the /help text is missing on Nucleus": ("  /study FILE  load\r\n0\r\n", "1\r\n"),
             "K6-14 os.access of a boot file is false": ("[True, True, True, False, False]", "[False, True, True, False, False]"),
             "C a program's line like the kernel's": (
                 "== threads\r\n",
@@ -93,6 +94,10 @@ class CompareTests(unittest.TestCase):
             "K6-13 both sides list nothing": (
                 "python-probe",
                 (LINUX["python-probe"][0].replace("['pkg', 'top.txt']\n['__init__.py', 'data.txt']", "[]\n[]"), "exit=0"),
+            ),
+            "K6-15 NovaCore import fails on both sides": (
+                "python-probe",
+                (LINUX["python-probe"][0].replace("Commands:\n  /help\n  /study FILE  load\n0", "ModuleNotFoundError: novacore\n1"), "exit=0"),
             ),
             "D the probe stops half way": ("python-probe", ("== language\n1\n", "exit=0")),
             "D another import error": ("python-error", ("Fatal Python error: init_fs_encoding\n", "exit=1")),

@@ -205,7 +205,8 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   (`scripts/test-k6-python.sh`), not in CI. **K6-13, K6-14 (written, not compiled or booted here):** a
   program can open and list the boot-file directories (`getdents64` on `Target::ModuleDir`), and
   `access`, `faccessat` and `faccessat2` answer from the mode `stat` reports; no log yet, so they
-  are not milestones. NovaCore and llama.cpp on Nucleus are not started.
+  are not milestones. **K6-15 (not run on Nucleus):** the Python image carries NovaCore's sources as one
+  stored zip and the probe runs `/help` from it; checked only on Linux. llama.cpp on Nucleus is not started.
   K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)
