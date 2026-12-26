@@ -385,6 +385,23 @@ class TestInstallAndRollback(C3Base):
                                   and not l.startswith(b"# nova-"))
         self.assertEqual(stripped_new, stripped_active)
 
+    def test_install_after_rollback_never_overwrites_the_slot_being_booted(self):
+        # After a rollback the active config pins slot A (sequence 1). The next
+        # install must write slot B: writing A and being interrupted before the
+        # commit would leave the active config pinning a kernel that no longer
+        # matches its blake2b pin.
+        p = self.fresh_work()
+        self.assertEqual(self.install(p, 1, "0.2.0", self.rel2_kernel()), 0)
+        self.assertEqual(self.install(p, 2, "0.3.0", self.rel3_kernel()), 0)
+        self.assertEqual(ai.cmd_rollback(argparse.Namespace(image=p)), 0)
+        self.assertEqual(self.install(p, 3, "0.4.0", self.rel3_kernel() + b"\nX\n"), 0)
+        img = self.img(p)
+        try:
+            self.assertEqual(self.active_config(img)["kernel_file"], b"/NUCLEUS.B")
+            self.assertEqual(self.entry_content(img, "NUCLEUS.A"), self.rel2_kernel())
+        finally:
+            img.close()
+
 
 class TestFaultPoints(C3Base):
     def _safety_asserts(self, img, k2):

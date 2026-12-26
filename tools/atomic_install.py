@@ -643,8 +643,12 @@ def cmd_install(args) -> int:
         }
 
         slots = slotmap.get("slots", {})
-        # Target slot: the one whose recorded sequence is older (or absent).
-        target = min(("A", "B"),
+        # Target slot: the older recorded one that the active config does NOT
+        # pin. After a rollback the active config can pin the older slot;
+        # overwriting it would leave that config unbootable if interrupted
+        # before the commit.
+        pinned = active_cfg["kernel_file"].decode("ascii", "replace")
+        target = min((s for s in ("A", "B") if SLOT_FILES[s] != pinned),
                      key=lambda s: int(slots.get(s, {}).get("sequence", 0)))
         if active_cfg["sequence"] > 0 and manifest["release"]["release_sequence"] <= active_cfg["sequence"]:
             raise InstallError(
