@@ -302,9 +302,12 @@ impl FatVolume {
             return Err(FatError::NotFat32);
         }
         // spec sec 3.4.1: cluster count from the data sectors.
-        let data_sectors = tot_sec
-            .checked_sub(reserved_sectors + num_fats * fat_sectors)
-            .ok_or(FatError::NotFat32)?;
+        // u64: num_fats * fat_sectors can exceed u32 (4 * 0x4000_0000), and
+        // the release profile has overflow-checks, so u32 math would halt.
+        let meta_sectors = reserved_sectors as u64 + num_fats as u64 * fat_sectors as u64;
+        let data_sectors = (tot_sec as u64)
+            .checked_sub(meta_sectors)
+            .ok_or(FatError::NotFat32)? as u32;
         let count_of_clusters = data_sectors / sec_per_clus;
         // sec 3.4.1: fewer than 65525 clusters is FAT12/16, not FAT32.
         if count_of_clusters < 65525 {
