@@ -60,6 +60,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from typing import Sequence
 
 from . import chainlog
@@ -243,6 +244,17 @@ class SnapshotStore:
             verified_restored[rel_path] = actual_sha
 
         return verified_restored
+
+
+def _norm_question(text: str) -> str:
+    """Casefolded words and maths signs of a question. Combining marks count: `\\w`
+    drops Devanagari vowel signs, so different Hindi questions looked equal. So do
+    signs: 8+2 is not 8-2."""
+    kept = ""
+    for c in text.casefold():
+        kind = unicodedata.category(c)[0]
+        kept += c if kind in "LMN" else f" {c} " if kind == "S" or c in "-*/%" else " "
+    return " ".join(kept.split())
 
 
 def _sanitize_data_target(target_rel_path: str) -> Path:
@@ -532,8 +544,8 @@ class Metamorph:
             matched = False
             for cluster in clusters:
                 rep = cluster[0]
-                norm_c = " ".join(re.findall(r"\w+", case.question.casefold()))
-                norm_r = " ".join(re.findall(r"\w+", rep.question.casefold()))
+                norm_c = _norm_question(case.question)
+                norm_r = _norm_question(rep.question)
                 if norm_c == norm_r:
                     cluster.append(case)
                     matched = True
@@ -618,8 +630,8 @@ class Metamorph:
         for i in range(len(cases)):
             for j in range(i + 1, len(cases)):
                 c1, c2 = cases[i], cases[j]
-                norm1 = " ".join(re.findall(r"\w+", c1.question.casefold()))
-                norm2 = " ".join(re.findall(r"\w+", c2.question.casefold()))
+                norm1 = _norm_question(c1.question)
+                norm2 = _norm_question(c2.question)
                 if norm1 == norm2 and (c1.answer.strip() != c2.answer.strip() or c1.method.strip() != c2.method.strip()):
                     conflicts.append((c1, c2))
 

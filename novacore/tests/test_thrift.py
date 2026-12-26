@@ -88,6 +88,18 @@ class TestThriftProbe(unittest.TestCase):
         self.assertEqual(probe.battery.capacity_pct, 78)
         self.assertFalse(probe.battery.is_charging)
 
+    def test_kernel_unknown_battery_status_is_not_treated_as_discharging(self) -> None:
+        bat0 = self.power_supply_dir / "BAT0"
+        bat0.mkdir(parents=True)
+        (bat0 / "type").write_text("Battery\n", encoding="utf-8")
+        (bat0 / "status").write_text("Unknown\n", encoding="utf-8")
+        (bat0 / "capacity").write_text("80\n", encoding="utf-8")
+
+        probe = probe_resources(sysfs_root=self.sysfs_root)
+        self.assertEqual(probe.battery.status, "UNKNOWN")
+        self.assertTrue(probe.is_unknown)
+        self.assertEqual(govern(probe, "nightly").reason, "Probe unknown: defer nightly batch")
+
     def test_battery_charging_parsed_from_sysfs(self) -> None:
         """Battery charging state recognized correctly."""
         bat0 = self.power_supply_dir / "BAT0"
