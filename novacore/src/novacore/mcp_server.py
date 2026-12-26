@@ -115,6 +115,12 @@ class McpServer:
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
             return _error(None, INVALID_REQUEST, "not a JSON-RPC 2.0 message")
         if "method" not in message:
+            if "id" in message and "result" not in message and "error" not in message:
+                # a request with no method: answer it, or the client waits forever
+                request_id = message["id"]
+                if isinstance(request_id, bool) or not isinstance(request_id, (str, int)):
+                    request_id = None
+                return _error(request_id, INVALID_REQUEST, "a request needs a method")
             return None  # a response to a request; this server sends none
         method = message["method"]
         if "id" not in message:
