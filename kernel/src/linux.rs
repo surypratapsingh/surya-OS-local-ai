@@ -254,6 +254,8 @@ extern "C" fn linux_dispatch(
         95 => fs::umask(a1),
         84 => fs::unlinkat(AT_FDCWD, a1, AT_REMOVEDIR),
         89 => fs::readlink(a1, a2, a3),
+        73 => fs::flock(a1, a2),
+        137 => fs::statfs(a1, a2),
         // The same user as in the auxiliary vector (proc.rs).
         102 | 104 | 107 | 108 => 1000,
         // sendfile and epoll_create1: callers fall back to read and poll.

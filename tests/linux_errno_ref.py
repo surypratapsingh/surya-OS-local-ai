@@ -18,7 +18,9 @@ EMPTY = ctypes.create_string_buffer(1)
 # The ELF header at 0x400000 in the kernel's test program: a name no file has.
 NOPATH = ctypes.create_string_buffer(b"\x7fELF\x02\x01\x01")
 BELOW_FILE = ctypes.create_string_buffer(b"/dev/null/x")
+TMP = ctypes.create_string_buffer(b"/tmp")
 LIMIT = ctypes.create_string_buffer(16)  # a struct rlimit to set
+STATFS = ctypes.create_string_buffer(120)  # struct statfs
 # A descriptor that may only be read, one that may only be written, a pipe.
 RDONLY = os.open("/dev/null", os.O_RDONLY)
 WRONLY = os.open("/dev/null", os.O_WRONLY)
@@ -60,7 +62,37 @@ CALLS = [
     ("utimensat of no path at the working directory", 280, (HERE, 0, 0, 0)),
     ("prlimit of limit 16 with a new value", 302, (0, 16, ctypes.addressof(LIMIT), 0)),
     ("prlimit of limit 16, another process", 302, (999_999, 16, 0, 0)),
+    ("statfs, path in the kernel", 137, (KERNEL, ctypes.addressof(STATFS), 0, 0)),
+    ("statfs of a path that is not there", 137, (ctypes.addressof(NOPATH), ctypes.addressof(STATFS), 0, 0)),
+    ("statfs of /tmp", 137, (ctypes.addressof(TMP), ctypes.addressof(STATFS), 0, 0)),
+    ("statfs of /tmp, answer into the kernel", 137, (ctypes.addressof(TMP), KERNEL, 0, 0)),
+    ("flock of a closed descriptor", 73, (9999, 2, 0, 0)),
+    ("flock with no operation", 73, (RDONLY, 0, 0, 0)),
+    ("flock with shared and exclusive", 73, (RDONLY, 3, 0, 0)),
 ]
+
+
+def flock_rows(libc):
+    """Two opens of one file, as the kernel's flock rows do (flock(2))."""
+    import tempfile
+
+    def flock(fd, op):
+        return libc.syscall(ctypes.c_long(73), ctypes.c_ulong(fd), ctypes.c_ulong(op))
+
+    for name, first, close_first, second in [
+        ("flock, a second open asks for exclusive", 2, False, 6),
+        ("flock, a second open asks for exclusive after the first closed", 2, True, 6),
+        ("flock, two opens ask for shared", 1, False, 5),
+        ("flock, shared then exclusive", 1, False, 6),
+    ]:
+        with tempfile.TemporaryDirectory() as d:
+            a = os.open(d + "/f", os.O_RDWR | os.O_CREAT, 0o600)
+            b = os.open(d + "/f", os.O_RDWR)
+            flock(a, first)
+            if close_first:
+                os.close(a)
+            got = flock(b, second)
+            print(name, "->", f"{ctypes.get_errno()} {os.strerror(ctypes.get_errno())}" if got < 0 else "no error")
 
 
 def mkdir_bits():
@@ -79,4 +111,5 @@ if __name__ == "__main__":
     for name, nr, args in CALLS:
         got = libc.syscall(ctypes.c_long(nr), *(ctypes.c_ulong(a & (2**64 - 1)) for a in args))
         print(name, "->", f"{ctypes.get_errno()} {os.strerror(ctypes.get_errno())}" if got < 0 else "no error")
+    flock_rows(libc)
     mkdir_bits()

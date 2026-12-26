@@ -170,6 +170,9 @@ struct File {
     write: bool,
     append: bool,
     nonblock: bool,
+    /// flock(2): 0 = none, 1 = shared, 2 = exclusive. It belongs to this open
+    /// file description, so dup and fork share it, and the last close drops it.
+    lock: u8,
 }
 
 const NO_FILE: File = File {
@@ -181,6 +184,7 @@ const NO_FILE: File = File {
     write: false,
     append: false,
     nonblock: false,
+    lock: 0,
 };
 
 #[derive(Clone, Copy)]
@@ -316,6 +320,10 @@ fn drop_descriptor(d: &mut Option<Descriptor>) {
     f.refs -= 1;
     if f.refs > 0 {
         return;
+    }
+    if f.lock != 0 {
+        f.lock = 0;
+        pipe_changed(); // a flock waiter may go on
     }
     if let What::Ram(i) = f.what {
         if ram()[i].kind == Kind::Nameless && !is_open(i) {
@@ -1220,6 +1228,98 @@ pub fn fstat(fd: u64, out: u64) -> i64 {
         Ok(What::Gone) => put_stat(out, 103, S_IFDIR | 0o755, 0, boot),
         Err(e) => e,
     }
+}
+
+/// Do two open files name the same file? Only for what flock can tell apart:
+/// a directory that was removed while open is never the same as another.
+fn same_file(a: &File, b: &File) -> bool {
+    match (a.what, b.what) {
+        (What::Ram(i), What::Ram(j)) => i == j,
+        (What::Module(x), What::Module(y)) => x.as_ptr() == y.as_ptr(),
+        (What::Pipe(i), What::Pipe(j)) => i == j,
+        (What::ModuleDir, What::ModuleDir) => a.dir.bytes() == b.dir.bytes(),
+        (What::Null, What::Null) | (What::Console, What::Console) => true,
+        _ => false,
+    }
+}
+
+/// flock(2): shared or exclusive locks that belong to an open file, so two
+/// opens of one file exclude each other, as do two programs. A blocked call
+/// waits like a pipe read; a conversion drops the old lock first, as Linux does.
+pub fn flock(fd: u64, op: u64) -> i64 {
+    const LOCK_NB: u64 = 4;
+    ret((|| {
+        let want = match op as u32 as u64 & !LOCK_NB {
+            1 => 1,
+            2 => 2,
+            8 => 0,
+            _ => {
+                descriptor(fd)?;
+                return Err(EINVAL);
+            }
+        };
+        loop {
+            let open = descriptor(fd)?.open; // looked up again: it may have been closed
+            let me = opened()[open];
+            if me.lock == want {
+                return Ok(0);
+            }
+            if me.lock != 0 {
+                opened()[open].lock = 0;
+                pipe_changed();
+            }
+            let clash = |g: &File| g.lock != 0 && (want == 2 || g.lock == 2) && same_file(&me, g);
+            let taken = want != 0
+                && opened()
+                    .iter()
+                    .enumerate()
+                    .any(|(j, g)| j != open && g.refs > 0 && clash(g));
+            if !taken {
+                opened()[open].lock = want;
+                return Ok(0);
+            }
+            if op & LOCK_NB != 0 {
+                return Err(EAGAIN);
+            }
+            threads::wait(threads::ON_PIPES, 0, u32::MAX, threads::NEVER);
+        }
+    })())
+}
+
+/// statfs(2) of the file store: the RAM files, in pages. The boot files are
+/// not counted, and a path below them says read-only.
+pub fn statfs(path: u64, out: u64) -> i64 {
+    const TMPFS_MAGIC: u64 = 0x0102_1994;
+    const ST_RDONLY: u64 = 1;
+    ret((|| {
+        need(Resource::FsRead)?;
+        let path = path_at(AT_FDCWD as u64, path)?;
+        let target = find(path.bytes()).ok_or_else(|| missing(&path))?;
+        let blocks = (NODES * NODE_PAGES) as u64;
+        let used = ram()
+            .iter()
+            .map(|n| n.frames.iter().filter(|f| **f != 0).count() as u64)
+            .sum::<u64>();
+        let files = ram().iter().filter(|n| n.kind != Kind::Free).count() as u64;
+        let readonly = matches!(target, Target::Module(_));
+        let mut st = [0u8; 120]; // struct statfs: f_type to f_flags, 8 bytes each, f_spare
+        for (at, v) in [
+            (0, TMPFS_MAGIC),
+            (8, PAGE),
+            (16, blocks),
+            (24, blocks.saturating_sub(used)),
+            (32, blocks.saturating_sub(used)),
+            (40, NODES as u64),
+            (48, NODES as u64 - files),
+            (64, 255),
+            (72, PAGE),
+            (80, if readonly { ST_RDONLY } else { 0 }),
+        ] {
+            st[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        proc::copy_to_user(out, &st).map_err(|_| EFAULT)?;
+        Ok(0)
+    })())
 }
 
 /// umask(2): the bits taken from the mode of what this process creates.
