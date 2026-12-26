@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -58,6 +59,28 @@ class CapabilityBrokerTests(unittest.TestCase):
             self.assertEqual("STUB_CAPABILITY_REQUEST", event["kind"])
             self.assertFalse(event["applied"])
             self.assertTrue(event["owner_confirmed"])
+
+    def test_line_separator_in_arguments_does_not_break_the_outbox(self) -> None:
+        # json.dumps(ensure_ascii=False) writes U+2028 raw; str.splitlines() splits on it.
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory) / "events.jsonl"
+            fixture = {"_test.note": Capability("_test.note", Risk.LOW, False, True, "Test-only fixture.")}
+            with mock.patch.dict(CATALOGUE, fixture):
+                CapabilityBroker(event_path).request("_test.note", {"text": "a\u2028b"})
+                self.assertEqual(1, CapabilityBroker(event_path).verify()[0])
+
+    @unittest.skipIf(os.name != "posix", "POSIX file modes")
+    def test_outbox_is_readable_by_the_owner_only(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory) / "events.jsonl"
+            fixture = {"_test.note": Capability("_test.note", Risk.LOW, False, True, "Test-only fixture.")}
+            previous = os.umask(0o022)
+            try:
+                with mock.patch.dict(CATALOGUE, fixture):
+                    CapabilityBroker(event_path).request("_test.note", {"text": "private"})
+            finally:
+                os.umask(previous)
+            self.assertEqual(0, event_path.stat().st_mode & 0o077)
 
     def test_stub_capability_is_absent_from_the_production_boundary(self) -> None:
         # The fixture cannot be requested without the test injection: the

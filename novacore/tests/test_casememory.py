@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -242,6 +243,24 @@ class CaseMemoryTests(unittest.TestCase):
             self.assertEqual(case.domain, "config")
             self.assertIsNone(case.evidence)
             self.assertEqual(len(store.all()), 1)
+
+    def test_line_separator_inside_an_answer_does_not_break_the_log(self) -> None:
+        # json.dumps(ensure_ascii=False) writes U+2028 raw; str.splitlines() splits on it.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cases.jsonl"
+            CaseMemory(path).add("capital of France", "recall", "Paris\u2028Lyon")
+            self.assertEqual(["Paris\u2028Lyon"], [case.answer for case in CaseMemory(path).all()])
+
+    @unittest.skipIf(os.name != "posix", "POSIX file modes")
+    def test_case_log_is_readable_by_the_owner_only(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cases.jsonl"
+            previous = os.umask(0o022)
+            try:
+                CaseMemory(path).add("capital of France", "recall", "Paris")
+            finally:
+                os.umask(previous)
+            self.assertEqual(0, path.stat().st_mode & 0o077)
 
     def test_tampered_content_detected(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

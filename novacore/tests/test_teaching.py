@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -89,6 +90,19 @@ class StoreTests(unittest.TestCase):
         with self.path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(chained, sort_keys=True) + "\n")
         self.anchor.write_text(json.dumps({"count": len(records) + 1, "head": chained["chain_hash"]}), encoding="utf-8")
+
+    def test_line_separator_in_an_argument_does_not_break_the_log(self) -> None:
+        self.store.add("open notes", "do", "apps.open", {"app": "a\u2028b"}, source="confirmed")
+        self.assertEqual([{"app": "a\u2028b"}], [dict(lesson.arguments) for lesson in TeachingStore(self.path).all()])
+
+    @unittest.skipIf(os.name != "posix", "POSIX file modes")
+    def test_lesson_log_is_readable_by_the_owner_only(self) -> None:
+        previous = os.umask(0o022)
+        try:
+            self.store.add("how are you", "chat", source="taught")
+        finally:
+            os.umask(previous)
+        self.assertEqual(0, self.path.stat().st_mode & 0o077)
 
     def test_lessons_are_chained_and_anchored_as_scope_md_states(self) -> None:
         self.store.add("open spotify", "do", "apps.open", {"app": "spotify"}, source="confirmed")
