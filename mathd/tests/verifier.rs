@@ -1347,3 +1347,11 @@ fn test_verifier_failed_domain_is_not_verified() {
     );
     assert!(!control.is_failed());
 }
+
+#[test]
+fn integer_mutations_do_not_overflow_at_the_i64_limit() {
+    // i64::MAX + 1 panics in a debug build and wraps in release. Only
+    // MAX - 1 and -MAX fit.
+    let max = parse("9223372036854775807").unwrap();
+    assert_eq!(generate_expression_mutations(&max).len(), 2);
+}

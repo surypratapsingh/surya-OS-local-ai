@@ -364,13 +364,24 @@ impl LedgerEntry {
         let verdict_raw = extract_json_string(inner, "verdict")?;
         let verdict = unescape_json(&verdict_raw)?;
         let time_taken_ms = extract_json_u64(inner, "time_taken_ms")?;
-        let prev_hash = extract_json_string(inner, "prev_hash")?;
-        let hash = extract_json_string(inner, "hash")?;
+        // The point's variable names sit between the other keys and these two
+        // in the line, so a variable called `hash` would be found first. The
+        // real keys are the last ones written: search from `prev_hash` on.
+        let tail = inner
+            .rfind("\"prev_hash\":")
+            .map_or(inner, |i| &inner[i..]);
+        let prev_hash = extract_json_string(tail, "prev_hash")?;
+        let hash = extract_json_string(tail, "hash")?;
 
         let counterexample = match extract_json_object(inner, "counterexample")? {
             Some(ce_obj) => {
-                let expected = extract_json_f64(&ce_obj, "expected")?;
-                let got = extract_json_f64(&ce_obj, "got")?;
+                // `expected` and `got` follow the point object; a variable of
+                // that name inside the point must not be read instead.
+                let scalars = ce_obj
+                    .rfind("},\"expected\":")
+                    .map_or(ce_obj.as_str(), |i| &ce_obj[i..]);
+                let expected = extract_json_f64(scalars, "expected")?;
+                let got = extract_json_f64(scalars, "got")?;
                 let mut point = BTreeMap::new();
 
                 if let Some(pt_str) = extract_json_object(&ce_obj, "point")? {
@@ -845,5 +856,34 @@ mod tests {
             err,
             LedgerVerifyError::HashMismatch { line: 1, .. }
         ));
+    }
+
+    #[test]
+    fn point_variables_named_like_ledger_keys_round_trip() {
+        for var in ["hash", "prev_hash", "expected", "got", "point", "claim"] {
+            let mut point = BTreeMap::new();
+            point.insert(var.to_string(), 0.5);
+            let ce = CounterexampleRecord {
+                point,
+                expected: 1.5,
+                got: 2.5,
+            };
+            let mut ledger = MistakeLedger::new();
+            ledger.record_attempt(AttemptParams {
+                problem_id: "p1",
+                claim: "identity: x == x + 1",
+                answer_given: "x + 1",
+                verdict: "Failed",
+                time_taken_ms: 7,
+                counterexample: Some(&ce),
+                timestamp: 1700000000,
+            });
+            let reopened: MistakeLedger = ledger
+                .to_json_lines()
+                .parse()
+                .unwrap_or_else(|e| panic!("variable {}: {}", var, e));
+            assert_eq!(reopened.entries()[0].counterexample, Some(ce), "{}", var);
+            assert_eq!(reopened.verify_integrity().unwrap(), 1);
+        }
     }
 }
