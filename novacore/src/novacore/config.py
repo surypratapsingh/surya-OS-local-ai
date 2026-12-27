@@ -126,6 +126,7 @@ APP_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}\Z")
 # quotes or angle brackets; at most 300 characters.
 SITE_URL = re.compile(r"(?=[\x21-\x7e]{9,300}\Z)https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[^\s\"'<>\\^`{|}]*)?")
 SCHEMA_FILE_TOKEN = "{schema_file}"
+MAX_TIMEOUT_SECONDS = 86_400
 
 
 def _table(raw: object, name: str) -> dict[str, object]:
@@ -146,6 +147,10 @@ def load_config(path: Path) -> RuntimeConfig:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise ConfigError(f"configuration not found: {path}") from error
+    except UnicodeDecodeError as error:
+        raise ConfigError(f"configuration is not UTF-8 text: {path}") from error
+    except OSError as error:  # a folder, or a file the owner cannot read
+        raise ConfigError(f"configuration cannot be read: {path}: {error}") from error
     except tomllib.TOMLDecodeError as error:
         raise ConfigError(f"invalid TOML in {path}: {error}") from error
 
@@ -259,6 +264,14 @@ def _voice_config(table: dict[str, object]) -> VoiceConfig:
                        confirm_seconds=confirm_seconds)
 
 
+def _timeout(value: object, name: str) -> int:
+    """A reply timeout: at most a day. Larger values overflow the wait for the reply."""
+    seconds = _positive_int(value, name)
+    if seconds > MAX_TIMEOUT_SECONDS:
+        raise ConfigError(f"{name} must be at most {MAX_TIMEOUT_SECONDS} (one day)")
+    return seconds
+
+
 def _model_config(model_raw: dict[str, object], section: str) -> ModelConfig:
     """[model] and [router] share one set of rules; messages name the section."""
     command_raw = model_raw.get("command")
@@ -285,7 +298,7 @@ def _model_config(model_raw: dict[str, object], section: str) -> ModelConfig:
 
     return ModelConfig(
         command=command,
-        timeout_seconds=_positive_int(model_raw.get("timeout_seconds"), f"{section}.timeout_seconds"),
+        timeout_seconds=_timeout(model_raw.get("timeout_seconds"), f"{section}.timeout_seconds"),
         max_output_chars=_positive_int(model_raw.get("max_output_chars"), f"{section}.max_output_chars"),
         use_stdin=use_stdin,
     )

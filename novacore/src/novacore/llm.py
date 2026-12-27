@@ -18,6 +18,7 @@ import collections
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import signal
 import subprocess
 import threading
 import time
@@ -118,6 +119,10 @@ class LocalCommandBackend:
                 stderr=subprocess.PIPE,
                 env=self._scrubbed_env(),
                 shell=False,
+                # POSIX: the runner gets its own process group, so a timeout can stop
+                # everything it started. Ctrl-C no longer reaches it; _run_command
+                # stops it on KeyboardInterrupt.
+                start_new_session=os.name != "nt",
             )
         except FileNotFoundError as error:
             raise ModelUnavailable(f"local model runner not found: {argv[0]}") from error
@@ -198,25 +203,30 @@ class LocalCommandBackend:
         stdout_thread.daemon = True
         stdout_thread.start()
 
-        deadline = time.monotonic() + self.config.timeout_seconds
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not reader_done.wait(timeout=max(0.0, remaining)):
-            self._terminate_process(proc)
-            raise ModelUnavailable(
-                f"local model runner timed out after {self.config.timeout_seconds} seconds"
-            )
-
-        if truncated:
-            self._terminate_process(proc)
-        else:
+        try:
+            deadline = time.monotonic() + self.config.timeout_seconds
             remaining = deadline - time.monotonic()
-            try:
-                proc.wait(timeout=max(0.0, remaining))
-            except subprocess.TimeoutExpired as error:
+            if remaining <= 0 or not reader_done.wait(timeout=max(0.0, remaining)):
                 self._terminate_process(proc)
                 raise ModelUnavailable(
                     f"local model runner timed out after {self.config.timeout_seconds} seconds"
-                ) from error
+                )
+
+            if truncated:
+                self._terminate_process(proc)
+            else:
+                remaining = deadline - time.monotonic()
+                try:
+                    proc.wait(timeout=max(0.0, remaining))
+                except subprocess.TimeoutExpired as error:
+                    self._terminate_process(proc)
+                    raise ModelUnavailable(
+                        f"local model runner timed out after {self.config.timeout_seconds} seconds"
+                    ) from error
+        except BaseException:
+            # Includes KeyboardInterrupt: the runner must not outlive NOVA's own call.
+            self._terminate_process(proc)
+            raise
 
         stderr_thread.join(timeout=0.5)
         if stdin_thread is not None:
@@ -240,16 +250,41 @@ class LocalCommandBackend:
 
     @staticmethod
     def _terminate_process(proc: subprocess.Popen) -> None:
-        """Safely terminate a subprocess, falling back to kill if it does not exit."""
-        try:
-            proc.terminate()
-            proc.wait(timeout=0.5)
-        except (subprocess.TimeoutExpired, OSError):
+        """Stop the runner and, on POSIX, every process it started.
+
+        The runner leads its own session/process group (see _run_command), so
+        signalling the group also reaches grandchildren. A group that is already
+        gone is not an error. The group is killed even after the leader has
+        exited, because its children can outlive it.
+        """
+        if os.name == "nt":
             try:
-                proc.kill()
+                proc.terminate()
                 proc.wait(timeout=0.5)
-            except OSError:
+            except (subprocess.TimeoutExpired, OSError):
+                try:
+                    proc.kill()
+                    proc.wait(timeout=0.5)
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
+            return
+
+        def signal_group(sig: int) -> None:
+            try:
+                os.killpg(proc.pid, sig)
+            except OSError:  # ProcessLookupError: the group has already gone
                 pass
+
+        signal_group(signal.SIGTERM)
+        try:
+            proc.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            pass
+        signal_group(signal.SIGKILL)
+        try:
+            proc.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            pass
 
     @staticmethod
     def _scrubbed_env() -> dict[str, str]:
