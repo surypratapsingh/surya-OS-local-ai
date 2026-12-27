@@ -253,6 +253,8 @@ struct Pipe {
     put: usize,
     readers: u32,
     writers: u32,
+    /// Permission bits, kept and reported like a file's.
+    mode: u32,
 }
 
 const PIPES: usize = 16;
@@ -277,6 +279,7 @@ static mut PIPE: [Pipe; PIPES] = [const {
         put: 0,
         readers: 0,
         writers: 0,
+        mode: 0,
     }
 }; PIPES];
 
@@ -835,6 +838,7 @@ pub fn pipe2(out: u64, flags: u64) -> i64 {
             }
         }
         (p.taken, p.put, p.readers, p.writers) = (0, 0, 0, 0);
+        p.mode = 0o600;
         let end = |read: bool| File {
             what: What::Pipe(i),
             read,
@@ -930,7 +934,9 @@ fn write_pipe(fd: u64, i: usize, buf: u64, count: usize) -> Result<i64, i64> {
             };
         }
         let room = PIPE_SIZE - (p.put - p.taken);
-        if room == 0 || (count <= PIPE_BUF && room < count) {
+        // Only before the first byte: the loop goes from page to page, and what
+        // it has put already is no longer part of the room.
+        if room == 0 || (done == 0 && count <= PIPE_BUF && room < count) {
             if f.nonblock {
                 return if done > 0 {
                     Ok(done as i64)
@@ -949,6 +955,26 @@ fn write_pipe(fd: u64, i: usize, buf: u64, count: usize) -> Result<i64, i64> {
         pipe_changed();
     }
     Ok(done as i64)
+}
+
+/// Before a writev of `count` bytes in several parts: wait until a pipe has room
+/// for all of them, so that no other writer gets between the parts. Like one
+/// write, that holds for at most PIPE_BUF bytes (pipe(7)).
+pub fn wait_for_room(fd: u64, count: u64) -> Result<(), i64> {
+    loop {
+        let f = file(fd)?;
+        let What::Pipe(i) = f.what else {
+            return Ok(());
+        };
+        let room = PIPE_SIZE - (pipe(i).put - pipe(i).taken);
+        if !f.write || count > PIPE_BUF as u64 || count <= room as u64 || pipe(i).readers == 0 {
+            return Ok(()); // the writes themselves have the answer
+        }
+        if f.nonblock {
+            return Err(EAGAIN);
+        }
+        threads::wait(threads::ON_PIPES, 0, u32::MAX, threads::NEVER);
+    }
 }
 
 /// poll(2) for one descriptor: which of `events` hold now, and errors.
@@ -1390,7 +1416,7 @@ pub fn fstat(fd: u64, out: u64) -> i64 {
         Ok(What::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
         Ok(What::Random) => put_stat(out, 105, S_IFCHR, 0, boot),
         Ok(What::Console) => put_stat(out, 102, S_IFCHR, 0, boot),
-        Ok(What::Pipe(i)) => put_stat(out, 200 + i as u64, S_IFIFO | 0o600, 0, boot),
+        Ok(What::Pipe(i)) => put_stat(out, 200 + i as u64, S_IFIFO | pipe(i).mode, 0, boot),
         Ok(What::Gone) => put_stat(out, 103, S_IFDIR | 0o755, 0, boot),
         Err(e) => e,
     }
@@ -1610,6 +1636,10 @@ pub fn chmod(path: u64, mode: u64) -> i64 {
 pub fn fchmod(fd: u64, mode: u64) -> i64 {
     ret(file(fd).and_then(|f| match f.what {
         What::Ram(i) => set_mode(Some(i), mode),
+        What::Pipe(i) => {
+            pipe(i).mode = mode as u32 & 0o7777;
+            Ok(0)
+        }
         _ => set_mode(None, mode),
     }))
 }

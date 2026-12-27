@@ -270,6 +270,46 @@ def devices() -> None:
     os.close(null)
 
 
+def pipes() -> None:
+    """The parts of a writev of at most PIPE_BUF bytes stay together (K6-16)."""
+    r, w = os.pipe()
+    print(oct(os.fstat(r).st_mode), os.fchmod(w, 0o640), oct(os.fstat(r).st_mode), oct(os.fstat(w).st_mode))
+    size, each = 3000, 60
+
+    def writer(letter: bytes) -> None:
+        for _ in range(each):
+            if os.writev(w, [letter * 1000] * 3) != size:
+                print("short")
+            time.sleep(0.001)  # so that it comes back while another one waits for room
+
+    writers = [threading.Thread(target=writer, args=(letter,)) for letter in (b"A", b"B", b"C", b"D")]
+    for t in writers:
+        t.start()
+    data = bytearray()
+    while len(data) < 4 * each * size:
+        data += os.read(r, 3500)
+        time.sleep(0.0005)  # slower than the writers, so that the pipe is full
+    for t in writers:
+        t.join()
+    whole = [data[i:i + size] for i in range(0, len(data), size)]
+    print(len(data), sum(len(set(part)) == 1 for part in whole), sorted(map(bytes(data).count, (b"A", b"D"))))
+    os.set_blocking(w, False)
+    full = 0
+    try:
+        while True:
+            full += os.write(w, bytes(4096))
+    except BlockingIOError as error:
+        print(full, error)
+    for _ in range(3):  # no room, room for one, no room for the next
+        try:
+            print(os.writev(w, [b"x" * 1000] * 3))
+        except BlockingIOError as error:
+            print(error)
+            print(len(os.read(r, 4096)))
+    os.close(r)
+    os.close(w)
+
+
 def programs() -> None:
     done = subprocess.run([*ME, "look", "two words", ""], env={"B": "2", "A": "\u00e9"}, cwd="/", capture_output=True)
     print(done.returncode, done.stdout.decode(), done.stderr)
@@ -414,7 +454,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         child(sys.argv[1])
     else:
-        for part in (language, files, devices, programs, groups, threads):
+        for part in (language, files, devices, pipes, programs, groups, threads):
             print(f"== {part.__name__}", flush=True)
             part()
         print("== the end")
