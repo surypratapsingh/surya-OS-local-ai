@@ -155,6 +155,8 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   zeros; directory loops end after 65,536 entries; empty files, names of 255 characters, characters
   outside the BMP (emoji) and ".." up to the root work; reserved FAT bits are ignored; a listing that
   does not fit is an error, not a halt (`docs/logs/k3e-fat-damaged-volumes.log`).
+  **Same day:** a memory frame freed twice is refused, and so is a signed manifest that is not for
+  `novad` alone (`docs/logs/k4e-parser-findings.log`).
 - ✅ **K3 — Memory + files (slice 4 landed: CMOS RTC — K3 gate complete).** A driver
   (`kernel/src/rtc.rs`, ports 0x70/0x71) reads the MC146818-compatible clock UIP-safely with a
   bounded wait, re-reads until the ticking registers stabilise, and decodes BCD-vs-binary,

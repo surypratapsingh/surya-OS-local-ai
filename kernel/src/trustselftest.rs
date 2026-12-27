@@ -450,6 +450,34 @@ pub fn run() {
         "manifest with added capability was not rejected with SignatureRejected",
     );
 
+    // 7f. Signed with the right key and with the right payload, for another
+    // package and for two (sequence 2, so nothing else is wrong with them)
+    trust::set_current_sequence(1);
+    let try_manifest = |json: &[u8], sig: &[u8; 64]| {
+        trust::verify_and_authenticate_package(
+            &crate::test_root_key::TEST_ROOT_PUBLIC_KEY,
+            json,
+            sig,
+            &crate::test_root_key::NOVAD_PAYLOAD,
+        )
+    };
+    check(
+        try_manifest(
+            crate::test_root_key::MANIFEST_OTHER_JSON,
+            &crate::test_root_key::MANIFEST_OTHER_SIG,
+        ) == Err(trust::TrustError::WrongPackage),
+        "k4-t: signed manifest of another package does not start as novad",
+        "accepted, or refused for another reason",
+    );
+    check(
+        try_manifest(
+            crate::test_root_key::MANIFEST_TWO_JSON,
+            &crate::test_root_key::MANIFEST_TWO_SIG,
+        ) == Err(trust::TrustError::WrongPackage),
+        "k4-t: signed manifest of two packages refused",
+        "accepted, or refused for another reason",
+    );
+
     // Reset sequence counter to 0 before scheduler boot
     trust::set_current_sequence(0);
 
