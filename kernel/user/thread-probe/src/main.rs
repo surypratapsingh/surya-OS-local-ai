@@ -224,6 +224,38 @@ fn main() {
         println!("mprotect after munmap: {} {}", syscall(11, [p, 4096, 0, 0, 0, 0]), syscall(10, [p, 4096, 0, 0, 0, 0]));
     }
 
+    // One thread waits in read while another runs with the direction flag set, as
+    // memmove does. A timer tick then goes from the second to the first, inside the
+    // kernel, whose copy must still run forwards.
+    let mut ends = [0i32; 2];
+    println!("pipe: {}", syscall(22, [ends.as_mut_ptr() as u64, 0, 0, 0, 0, 0]));
+    let heard = AtomicU32::new(0);
+    let whole = thread::scope(|s| {
+        let reader = s.spawn(|| {
+            let mut whole = 0;
+            for round in 1..=20u8 {
+                let mut buf = [0xEEu8; 192];
+                let n = syscall(0, [ends[0] as u64, buf.as_mut_ptr() as u64 + 64, 64, 0, 0, 0]);
+                let mut want = [0xEEu8; 192];
+                want[64..128].fill(round);
+                whole += (n == 64 && buf == want) as u32;
+                heard.store(round as u32, SeqCst);
+            }
+            whole
+        });
+        for round in 1..=20u8 {
+            thread::sleep(Duration::from_millis(5)); // the reader waits by now
+            let data = [round; 64];
+            assert_eq!(syscall(1, [ends[1] as u64, data.as_ptr() as u64, 64, 0, 0, 0]), 64);
+            unsafe {
+                std::arch::asm!("std", "2:", "pause", "cmp dword ptr [{word}], {round:e}", "jne 2b", "cld",
+                    word = in(reg) &heard, round = in(reg) round as u32);
+            }
+        }
+        reader.join().unwrap()
+    });
+    println!("read next to a backward copy: {whole} of 20 right");
+
     // The process ends with exit_group while another thread still runs.
     thread::spawn(|| loop { thread::yield_now(); });
     std::process::exit(3);

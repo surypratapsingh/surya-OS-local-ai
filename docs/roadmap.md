@@ -221,7 +221,9 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   action that runs after a yes (`docs/logs/k6-15-llama.log`; by hand, `scripts/test-k6-llama.sh`).
   The test model is a small one with random weights: **no real model has run on Nucleus**, and none
   can be loaded yet other than as a part of the boot image. NovaCore's tests now number 569, 568 as on
-  Linux. K6's own gate, the full suite, is open.
+  Linux. **K6-16:** a program that copied backwards at the wrong moment could damage another one's
+  memory, and any program could stop the machine with 3 bytes; both fixed, with a test for each way
+  into the kernel (`docs/logs/k6-16-direction-flag.log`). K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)
 
