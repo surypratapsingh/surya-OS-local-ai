@@ -1,0 +1,148 @@
+K3e: FAT32 volumes that are damaged, or right but unusual (2026-12-27)
+Findings F4, F6, F7, F8 and F9 of docs/reviews/kernel-parsers-claude-2026-12-26.log, and more found on reading fat.rs.
+
+FIXED in kernel/src/fat.rs
+- A sector the device did not deliver was read as 512 zeros: a file came out with zeros in it and Ok, a directory
+  ended early, so files were "not found". Now ReadFailed. A failed read also left half a sector in the cache under the
+  old number. Not in the review; the worst of these for a real pendrive.
+- F4: read_file of an empty file was ClusterOutOfRange; now 0 bytes.
+- F6: a file ends at its size. The walk went on to the end of the chain and called a loop behind the end an error. A
+  directory that loops ends after 65,536 entries, the most it can have, not after all clusters of the volume.
+- read_file_at gave a short count, the same as the end of the file, when the chain was too short; now ChainLoop.
+- F7: the 4 reserved high bits of a FAT entry are ignored.
+- F8: ".." with cluster 0 is the root. Only for "..": 0 in another directory entry stays an error.
+- F9: list_dir_mdir into a buffer that is too small halted the kernel; now BufferTooSmall.
+- Long names of 248 to 255 characters were NameTooLong; the specification allows 255.
+- One name with a character outside the BMP (an emoji) made its whole directory unreadable (BadLfn). Now decoded.
+- The volume label was found as if it were a file. A volume may not claim more clusters than FAT32 has numbers for.
+- The count of files in a listing lost its thousands from 1000 files on. NOT TESTED: no directory here has that many.
+
+CHECKED HOW
+- Corpus: cases 15 (empty file) and 16 (name of 255 characters), in a directory that CI compares with real mdir.
+- kernel/src/fatselftest.rs: the corpus behind a sector-read function that changes bytes, fails one sector and counts
+  reads. Expected values come from the specification and the corpus contents. 17 new rows, 40 in all.
+- One of my new rows was wrong at first: it wanted BadLfn for a slot with first byte 0x00. That byte ends the directory
+  (sec 5), so NotFound is right. The driver was not changed for it.
+
+$ python3 tools/verify-fat32.py kernel/src/fat32_corpus.img
+verify-fat32: kernel/src/fat32_corpus.img (34336768 bytes)
+  geometry: 66000 clusters, FAT holds 66048 entries
+verify-fat32: ALL CHECKS PASSED (no findings)
+
+$ bash kernel/scripts/test-boot.sh   (QEMU 512 MB, SeaBIOS; no OVMF on this machine, CI has it)
+PASS: 440.0 Hz tone verified by Goertzel filter
+PASS (SeaBIOS/selftest)
+exc gate:   54 checks passed, 0 failed, 1 SKIPPED (skips are not passes)
+mem gate:   40 checks passed, 0 failed
+fat gate:   40 checks passed, 0 failed
+rtc gate:   6 checks passed, 0 failed
+cap gate:   22 checks passed, 0 failed
+trust gate:  81 checks passed, 0 failed
+linux gate:  100 checks passed, 0 failed
+
+  ok    attach: 4 FATs of 0x40000000 sectors refused (u32 overflow), no halt
+  ok    device: unchanged corpus reads the 10-cluster file
+  ok    FAT entries: the 4 reserved high bits are ignored (sec 4.2)
+  ok    a file ends at its size, whatever its last FAT entry says
+  ok    a chain shorter than the file is an error, not an early end
+  ok    a directory that loops ends as ChainLoop within 65536 entries
+  ok    an unreadable sector is ReadFailed (boot, directory, FAT, file), and a retry works
+  ok    a failed read leaves nothing behind in the sector cache
+  ok    a long name with a surrogate pair decodes to its character
+  ok    a long-name slot numbered 0 is BadLfn, no halt (sec 6.2)
+  ok    a name of 260 characters is NameTooLong (sec 6.1: 255)
+  ok    the volume label is not found as a file
+  ok    attach: more clusters than FAT32 has numbers for refused
+  ok    BPB cluster count derives to 66000 (spec sec 3.4.1 arithmetic)
+  ok    BPB_RootClus is 2 as declared
+  ok    root directory walks without error
+  ok    an empty file reads as 0 bytes
+  ok    a name of 255 characters (20 LFN slots) is found and read
+  ok    ".." leads to the parent, and to the root from its subdirectories
+  ok    a directory entry without a cluster is an error, not the root
+  ok    a listing that does not fit is BufferTooSmall, no halt
+  ok    dot entry "." carries the directory's own cluster (spec sec 6.4)
+  ok    64 LFN files listed in order across a 17-cluster directory chain
+
+Linux programs, two boots of the same image. In the first, the machine also trained a model and ran five test programs,
+and mathd's speed test for 1 ms (test_100k_card_cache_hit_lookup_under_1ms) was too slow in the emulated CPU. In the
+second only the training ran. The FAT code is not involved: programs read no volume in it.
+$ python3 tools/check-k6-run.py build/k6 build/serial-SeaBIOS-selftest.log   (first)
+FAIL: serial-SeaBIOS-selftest.log: run CARDS.TST differs
+FAIL: K6-8: 1 problems
+$ python3 tools/check-k6-run.py build/k6 build/serial-again-selftest.log   (second)
+serial-again-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 104 tests, one test thread
+serial-again-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 104 tests, four test threads
+serial-again-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+
+$ bash kernel/scripts/test-usb.sh   (the corpus as a USB stick in QEMU)
+=== running NOVA selftest with qemu-xhci and usb-storage ===
+QEMU exit code: 33 (PASS)
+USB checks passed in guest: 10
+PASS: all K5a USB tests verified
+
+Repo tests that build or read the corpus:
+test_esp_corpus_and_fuzz: OK
+test_recovery: OK
+test_atomic_install: OK
+test_bios_install: OK
+test_check_citations: OK
+
+17 FAULTS PLANTED in fat.rs one at a time, each built and booted; every one caught. "listing-sum" (no room check before
+the summary line) passed at first: the row tried six buffer lengths. It now tries every length up to the listing's own
+plus 100, and catches it.
+mask: CAUGHT |   FAIL  FAT entries: the 4 reserved high bits are ignored (sec 4.2) - chain not followed
+;fat gate:   39 checks passed, 1 failed
+;
+past-end: CAUGHT |   FAIL  a file ends at its size, whatever its last FAT entry says - chain walked past the end of the file
+;fat gate:   39 checks passed, 1 failed
+;
+empty: CAUGHT |   FAIL  an empty file reads as 0 bytes - wrong entry, or read_file did not return Ok(0)
+;fat gate:   39 checks passed, 1 failed
+;
+short-read-at: CAUGHT |   FAIL  a chain shorter than the file is an error, not an early end - short file accepted
+;fat gate:   39 checks passed, 1 failed
+;
+dir-budget: CAUGHT |   FAIL  a directory that loops ends as ChainLoop within 65536 entries - wrong error, or too many sectors read
+;fat gate:   39 checks passed, 1 failed
+;
+zeros: CAUGHT |   FAIL  an unreadable sector is ReadFailed (boot, directory, FAT, file), and a retry works - zeros or another error in its place
+;  FAIL  a failed read leaves nothing behind in the sector cache - wrong sector served after it
+;fat gate:   38 checks passed, 2 failed
+;
+zeros-boot: CAUGHT |   FAIL  an unreadable sector is ReadFailed (boot, directory, FAT, file), and a retry works - zeros or another error in its place
+;fat gate:   39 checks passed, 1 failed
+;
+stale-cache: CAUGHT |   FAIL  a failed read leaves nothing behind in the sector cache - wrong sector served after it
+;fat gate:   39 checks passed, 1 failed
+;
+dotdot: CAUGHT |   FAIL  ".." leads to the parent, and to the root from its subdirectories - path not resolved
+;fat gate:   39 checks passed, 1 failed
+;
+dir-0-root: CAUGHT |   FAIL  a directory entry without a cluster is an error, not the root - resolved
+;fat gate:   39 checks passed, 1 failed
+;
+units-256: CAUGHT |   FAIL  255-character name lookup - lookup failed
+;  FAIL  a listing that does not fit is BufferTooSmall, no halt - wrong result
+;fat gate:   38 checks passed, 2 failed
+;
+name-260: CAUGHT |   FAIL  a name of 260 characters is NameTooLong (sec 6.1: 255) - wrong error
+;fat gate:   39 checks passed, 1 failed
+;
+max-clusters: CAUGHT |   FAIL  attach: more clusters than FAT32 has numbers for refused - accepted
+;fat gate:   39 checks passed, 1 failed
+;
+label: CAUGHT |   FAIL  the volume label is not found as a file - lookup returned the label
+;fat gate:   39 checks passed, 1 failed
+;
+seq-0: CAUGHT | NOVA_PANIC: panicked at src/fat.rs:603:30:
+;
+listing-sum: CAUGHT | NOVA_PANIC: panicked at src/fat.rs:847:12:
+;
+listing: CAUGHT | NOVA_PANIC: panicked at src/fat.rs:781:17:
+;
+
+NOT RUN HERE: mdir, mcopy and fsck.fat on the new corpus (not installed; CI runs them); OVMF; a real pendrive.
+STILL OPEN: long-name slots out of order, or half a surrogate pair, make the whole directory unreadable (BadLfn) and not
+only that name. Volumes with sectors of 4096 bytes are refused.

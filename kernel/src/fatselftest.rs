@@ -114,9 +114,294 @@ fn check_attach_overflow() {
     );
 }
 
+/// The corpus behind a sector-read function, as a pendrive is, with bytes
+/// changed and one sector that cannot be read. Only one is in use at a time.
+struct Device {
+    img: &'static [u8],
+    patches: [(usize, u8); 64],
+    used: usize,
+    bad_lba: u64,
+    reads: u32,
+}
+
+static mut DEVICE: Device = Device {
+    img: &[],
+    patches: [(0, 0); 64],
+    used: 0,
+    bad_lba: u64::MAX,
+    reads: 0,
+};
+
+fn device() -> &'static mut Device {
+    unsafe { &mut *core::ptr::addr_of_mut!(DEVICE) }
+}
+
+fn device_read(lba: u64, buf: &mut [u8; 512]) -> bool {
+    let d = device();
+    d.reads += 1;
+    let at = lba as usize * 512;
+    let Some(sector) = d.img.get(at..at + 512) else {
+        return false;
+    };
+    buf.copy_from_slice(sector);
+    for &(off, b) in &d.patches[..d.used] {
+        if off / 512 == lba as usize {
+            buf[off % 512] = b;
+        }
+    }
+    lba != d.bad_lba
+}
+
+impl Device {
+    /// The corpus unchanged again.
+    fn reset(&mut self) {
+        self.used = 0;
+        self.bad_lba = u64::MAX;
+        self.reads = 0;
+    }
+
+    fn patch(&mut self, at: usize, bytes: &[u8]) {
+        for (i, &b) in bytes.iter().enumerate() {
+            self.patches[self.used] = (at + i, b);
+            self.used += 1;
+        }
+    }
+
+    fn mount(&self) -> Result<FatVolume, FatError> {
+        FatVolume::attach_device(device_read, self.img.len() as u64 / 512)
+    }
+
+    /// Offset of the 32-byte root entry with this 8.3 name. The root is the
+    /// first thing in the data area (see `DATA`).
+    fn root_slot(&self, short: &[u8; 11]) -> usize {
+        (DATA..DATA + 2048)
+            .step_by(32)
+            .find(|&at| &self.img[at..at + 11] == short)
+            .unwrap_or(0)
+    }
+
+    fn u16(&self, at: usize) -> usize {
+        self.img[at] as usize | (self.img[at + 1] as usize) << 8
+    }
+}
+
+/// Where the FAT and the data area start, sec 3.1: 32 reserved sectors, then
+/// 2 FATs of 516 sectors. One sector is one cluster, and the first is cluster 2.
+const FAT: usize = 32 * 512;
+const DATA: usize = FAT + 2 * 516 * 512;
+
+/// Volumes that are damaged, or right but unusual. The driver must give what
+/// the specification says or an error, never zeros, half a file or a halt.
+/// Expected values come from the specification and the corpus contents.
+fn check_unusual_volumes() {
+    const LONG: &str = "this-filename-requires-three-lfn-directory-slots.txt";
+    let Some(m) = crate::limine::first_module_matching("fat32-corpus.img") else {
+        return check(false, "unusual volumes: corpus present", "no module");
+    };
+    let d = device();
+    d.img = unsafe { core::slice::from_raw_parts(m.address as *const u8, m.size as usize) };
+    let mut buf = [0u8; 8192];
+
+    // The 10 clusters of LONG, 5120 bytes of 00..FF repeated.
+    let slot = d.root_slot(b"THISF~1 TXT");
+    let first = d.u16(slot + 26);
+    let entry = |cluster: usize| FAT + cluster * 4;
+    let whole = |r: Result<usize, FatError>, buf: &[u8]| {
+        r == Ok(5120) && (0..5120).all(|i| buf[i] == i as u8)
+    };
+    let read = |buf: &mut [u8]| {
+        let v = device().mount()?;
+        let e = v.lookup(v.root_cluster(), LONG)?;
+        v.read_file(&e, buf)
+    };
+    let read_at = |at: usize, buf: &mut [u8]| {
+        let v = device().mount()?;
+        let e = v.lookup(v.root_cluster(), LONG)?;
+        v.read_file_at(&e, at, buf)
+    };
+
+    d.reset();
+    let r = read(&mut buf);
+    check(
+        slot != 0 && whole(r, &buf),
+        "device: unchanged corpus reads the 10-cluster file",
+        "content mismatch",
+    );
+
+    d.reset();
+    for c in first..first + 10 {
+        d.patch(entry(c) + 3, &[d.img[entry(c) + 3] | 0xF0]);
+    }
+    buf.fill(0);
+    let r = read(&mut buf);
+    check(
+        whole(r, &buf),
+        "FAT entries: the 4 reserved high bits are ignored (sec 4.2)",
+        "chain not followed",
+    );
+
+    d.reset();
+    d.patch(entry(first + 9), &(first as u32).to_le_bytes());
+    buf.fill(0);
+    let r = read(&mut buf);
+    check(
+        whole(r, &buf),
+        "a file ends at its size, whatever its last FAT entry says",
+        "chain walked past the end of the file",
+    );
+
+    d.reset();
+    d.patch(entry(first + 4), &0x0FFF_FFFFu32.to_le_bytes());
+    let r = (
+        read(&mut buf),
+        read_at(2048, &mut buf[..512]),
+        read_at(2560, &mut buf[..512]),
+    );
+    check(
+        r == (Err(FatError::ChainLoop), Ok(512), Err(FatError::ChainLoop)),
+        "a chain shorter than the file is an error, not an early end",
+        "short file accepted",
+    );
+
+    // The root's second cluster leads back to the first. A directory has at
+    // most 65536 entries of 32 bytes: 4096 clusters here, so at most as many
+    // sectors of it and of the FAT.
+    d.reset();
+    d.patch(entry(3), &2u32.to_le_bytes());
+    let r = d
+        .mount()
+        .and_then(|v| v.lookup(v.root_cluster(), "no such file").map(|_| ()));
+    check(
+        r == Err(FatError::ChainLoop) && d.reads <= 2 * 4096 + 1,
+        "a directory that loops ends as ChainLoop within 65536 entries",
+        "wrong error, or too many sectors read",
+    );
+
+    // Sectors that cannot be read.
+    let data = |cluster: usize| (DATA / 512 + cluster - 2) as u64;
+    let mut all = true;
+    for lba in [0, data(2), data(first + 4), (entry(first) / 512) as u64] {
+        d.reset();
+        d.bad_lba = lba;
+        all &= read(&mut buf) == Err(FatError::ReadFailed);
+        // The next try must read the sector again.
+        d.bad_lba = u64::MAX;
+        buf.fill(0);
+        let r = read(&mut buf);
+        all &= whole(r, &buf);
+    }
+    d.reset();
+    d.bad_lba = data(first + 4);
+    all &= read_at(2048, &mut buf[..512]) == Err(FatError::ReadFailed);
+    check(
+        all,
+        "an unreadable sector is ReadFailed (boot, directory, FAT, file), and a retry works",
+        "zeros or another error in its place",
+    );
+
+    // The unreadable sector comes right after SIMPLE.TXT's directory sector,
+    // the root's first, which the second lookup needs again.
+    d.reset();
+    let simple = d.root_slot(b"SIMPLE  TXT");
+    d.bad_lba = data(d.u16(simple + 26));
+    let r = d.mount().and_then(|v| {
+        let e = v.lookup(v.root_cluster(), "SIMPLE.TXT")?;
+        let failed = v.read_file(&e, &mut buf);
+        device().bad_lba = u64::MAX;
+        let e = v.lookup(v.root_cluster(), "SIMPLE.TXT")?;
+        Ok((failed, v.read_file(&e, &mut buf)))
+    });
+    check(
+        r == Ok((Err(FatError::ReadFailed), Ok(16))) && &buf[..16] == b"plain 8.3 upper\n",
+        "a failed read leaves nothing behind in the sector cache",
+        "wrong sector served after it",
+    );
+
+    // Names. "hello world.txt" has two slots before its short entry.
+    let hello = d.root_slot(b"HELLOW~1TXT");
+    let find = |name: &str| {
+        let v = device().mount()?;
+        v.lookup(v.root_cluster(), name).map(|e| e.size)
+    };
+    d.reset();
+    d.patch(hello - 32 + 1, &[0x3D, 0xD8, 0x00, 0xDE]); // U+1F600 in UTF-16
+    check(
+        find("\u{1F600}llo world.txt") == Ok(22) && find("lower.txt") == Ok(12),
+        "a long name with a surrogate pair decodes to its character",
+        "pair not decoded",
+    );
+    let mut all = true;
+    // With a first byte of 0x00 the slot is the end of the directory (sec 5).
+    for (at, seq, want) in [
+        (hello - 64, 0x40, FatError::BadLfn),
+        (hello - 32, 0x20, FatError::BadLfn),
+        (hello - 32, 0x00, FatError::NotFound),
+    ] {
+        d.reset();
+        d.patch(at, &[seq]);
+        all &= find("lower.txt") == Err(want);
+    }
+    check(
+        all,
+        "a long-name slot numbered 0 is BadLfn, no halt (sec 6.2)",
+        "wrong error",
+    );
+    // Case 16 has 255 characters in 20 slots of 13: units 255 to 259 are its
+    // terminator and padding. Characters there make a name of 260.
+    d.reset();
+    let deep = d.img[DATA..DATA + (1 << 20)]
+        .chunks(512)
+        .position(|c| c.chunks(32).any(|e| e[..11] == *b"2026~1     "))
+        .map(|sector| DATA + sector * 512);
+    let deep = deep.map_or(0, |at| {
+        let slot = (at..at + 512)
+            .step_by(32)
+            .find(|&s| d.img[s..s + 11] == *b"2026~1     ");
+        DATA + (d.u16(slot.unwrap_or(at) + 26) - 2) * 512
+    });
+    let last = (deep..deep + 1024)
+        .step_by(32)
+        .find(|&s| d.img[s] == 0x40 | 20 && d.img[s + 11] == 0x0F)
+        .unwrap_or(0);
+    d.patch(last + 20, &[b'a', 0, b'a', 0, b'a', 0]);
+    d.patch(last + 28, &[b'a', 0, b'a', 0]);
+    let r = d.mount().and_then(|v| {
+        v.lookup_path("projects/2026 january notes/no such file")
+            .map(|_| ())
+    });
+    check(
+        last != 0 && r == Err(FatError::NameTooLong),
+        "a name of 260 characters is NameTooLong (sec 6.1: 255)",
+        "wrong error",
+    );
+    d.reset();
+    check(
+        find("NOVAVOL    ") == Err(FatError::NotFound),
+        "the volume label is not found as a file",
+        "lookup returned the label",
+    );
+
+    // sec 4.2: cluster numbers end at 0x0FFFFFF6. This one claims 0xFDFFFFDF
+    // clusters, with a FAT large enough for them.
+    d.reset();
+    d.patch(32, &0xFFFF_FFFFu32.to_le_bytes()); // BPB_TotSec32
+    d.patch(16, &[1]); // BPB_NumFATs
+    d.patch(36, &0x0200_0000u32.to_le_bytes()); // BPB_FATSz32
+    check(
+        matches!(
+            FatVolume::attach_device(device_read, 0xFFFF_FFFF),
+            Err(FatError::NotFat32)
+        ),
+        "attach: more clusters than FAT32 has numbers for refused",
+        "accepted",
+    );
+    d.reset();
+}
+
 pub fn run() {
     sprintln!("fat gate:   mounting the embedded FAT32 corpus (limine module)");
     check_attach_overflow();
+    check_unusual_volumes();
 
     let v = match mount() {
         Some(v) => v,
@@ -395,6 +680,77 @@ pub fn run() {
         },
         Err(_) => check(false, "deep file lookup", "lookup failed"),
     }
+
+    // Case 15: an empty file has no cluster (sec 5).
+    match v.lookup(deep, "empty file.txt") {
+        Ok(e) => check(
+            e.first_cluster == 0 && e.size == 0 && v.read_file(&e, &mut nb) == Ok(0),
+            "an empty file reads as 0 bytes",
+            "wrong entry, or read_file did not return Ok(0)",
+        ),
+        Err(_) => check(false, "empty file lookup", "lookup failed"),
+    }
+    // Case 16: 255 characters, "000-001-...-062.txt".
+    let mut longest = [b'-'; 255];
+    for i in 0..63 {
+        longest[i * 4] = b'0';
+        longest[i * 4 + 1] = b'0' + (i / 10) as u8;
+        longest[i * 4 + 2] = b'0' + (i % 10) as u8;
+    }
+    longest[251..].copy_from_slice(b".txt");
+    match v.lookup(deep, core::str::from_utf8(&longest).unwrap_or("?")) {
+        Ok(e) => {
+            let got = v.read_file(&e, &mut nb);
+            check(
+                got == Ok(13) && &nb[..13] == b"longest name\n",
+                "a name of 255 characters (20 LFN slots) is found and read",
+                "content mismatch",
+            );
+        }
+        Err(_) => check(false, "255-character name lookup", "lookup failed"),
+    }
+    // sec 6.4: ".." of a directory in the root holds cluster 0.
+    let up = v
+        .lookup_path("projects/../projects/2026 january notes/../../SIMPLE.TXT")
+        .and_then(|e| v.read_file(&e, &mut nb));
+    check(
+        up == Ok(16) && &nb[..16] == b"plain 8.3 upper\n",
+        "\"..\" leads to the parent, and to the root from its subdirectories",
+        "path not resolved",
+    );
+    // The same 0 in another entry is damage, not the root.
+    let d = device();
+    d.reset();
+    let projects = d.root_slot(b"PROJECTS   ");
+    d.patch(projects + 26, &[0, 0]);
+    let r = d
+        .mount()
+        .and_then(|v| v.lookup_path("projects/SIMPLE.TXT").map(|_| ()));
+    d.reset();
+    check(
+        r == Err(FatError::ClusterOutOfRange),
+        "a directory entry without a cluster is an error, not the root",
+        "resolved",
+    );
+    // Every buffer length around the listing's own: all of it or an error.
+    let whole = listing(&v, deep, &mut big);
+    let need = whole.unwrap_or(0);
+    let mut fits = 0;
+    let mut right = need > 0;
+    for len in 0..need + 100 {
+        match listing(&v, deep, &mut big[..len]) {
+            Ok(n) => {
+                fits += 1;
+                right &= n == need && len >= need;
+            }
+            e => right &= e == Err(FatError::BufferTooSmall),
+        }
+    }
+    check(
+        right && fits > 0,
+        "a listing that does not fit is BufferTooSmall, no halt",
+        "wrong result",
+    );
 
     // Dot entries per spec sec 6.4: "." points at the directory itself.
     let mut dots_ok = false;
