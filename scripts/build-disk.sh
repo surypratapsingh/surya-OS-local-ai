@@ -14,9 +14,13 @@ PROFILE="${1:-release}"
 # shellcheck disable=SC1091
 source "$KERNEL_DIR/scripts/fetch-limine.sh"
 
-if [ "${NOVA_TEST:-0}" = "1" ]; then
+if [ "${NOVA_TEST:-0}" != "0" ]; then
   CONF="$KERNEL_DIR/limine-selftest.conf"
   OUT="$REPO_ROOT/build/nova-selftest.hdd"
+  if [ "$NOVA_TEST" = "python" ]; then # K6-12, scripts/test-k6-python.sh
+    CONF="$KERNEL_DIR/limine-python.conf"
+    OUT="$REPO_ROOT/build/nova-python.hdd"
+  fi
   KERNEL_ELF="$KERNEL_DIR/target/selftest/x86_64-unknown-none/$PROFILE/nucleus"
   if [ ! -f "$KERNEL_ELF" ]; then
     echo "build-disk: building selftest kernel (--features qemu-exit)"
@@ -132,7 +136,19 @@ fi
 # K6-8: the Linux programs the selftest image runs in ring 3. Without the musl
 # target they cannot be built; then the image is made without them, the gate
 # prints K6_RUN_SKIPPED, and check.sh counts that as a skip.
-if [ "${NOVA_TEST:-0}" = "1" ]; then
+if [ "${NOVA_TEST:-0}" = "python" ]; then
+  bash "$REPO_ROOT/scripts/build-k6-user.sh"
+  K6="$REPO_ROOT/build/k6"
+  cp "$REPO_ROOT"/build/k6-python/PYTHON.ELF "$REPO_ROOT"/build/k6-python/PYLIB.ZIP "$K6/"
+  cp "$KERNEL_DIR/user/py-probe/probe.py" "$K6/PROBE.TXT"
+  cp "$REPO_ROOT/mathd/tests/check_b7_ledger.py" "$K6/B7CHECK.TXT"
+  # Path on Nucleus, tab, file on the image. The ledger test looks for the
+  # script and for mathd-cli where cargo has them.
+  printf '%s\t%s\n' /usr/bin/python3 PYTHON.ELF /usr/lib/python313.zip PYLIB.ZIP /probe.py PROBE.TXT \
+    /usr/lib/python3.13/lib-dynload/none PROBE.TXT /ledger.test LEDGER.TST \
+    "$REPO_ROOT/mathd/tests/check_b7_ledger.py" B7CHECK.TXT \
+    "$REPO_ROOT/mathd/target/debug/mathd-cli" MATHD.ELF >> "$K6/FILES.TXT"
+elif [ "${NOVA_TEST:-0}" = "1" ]; then
   if ! bash "$REPO_ROOT/scripts/build-k6-user.sh"; then
     echo "build-disk: WARNING: K6-8 programs not built; selftest image made without them" >&2
     sed -i '/\.ELF$/d; /\.TXT$/d; /\.TST$/d' "$CONF"

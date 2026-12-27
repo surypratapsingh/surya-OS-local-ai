@@ -1,0 +1,126 @@
+K6-12: Python on Nucleus (2026-12-25)
+CPython 3.13.1, unmodified source, static musl build (scripts/build-k6-python.sh), run from its own image
+(kernel/limine-python.conf). tools/check-k6-python.py runs the same files on Linux in a chroot with the same
+paths and compares every byte of output and the exit codes. Three runs: kernel/user/py-probe/probe.py, a failing
+import, and mathd's test_python_independent_ledger_oracle, which starts Python, which starts mathd-cli.
+New in the kernel: readv/writev, readlink, umask, chmod, file times, removing an open file (was -EBUSY, now as on
+Linux), mremap that shrinks, getrlimit/prlimit, newfstatat, 64 files instead of 16 (linux.rs, linuxfs.rs).
+
+NEEDS: a CPU with RDRAND (QEMU: -cpu qemu64,+rdrand). Without it getrandom is -EAGAIN and Python does not start.
+NOT IN CHECK OR CI: building CPython downloads its source and a C compiler (pinned by SHA-256); check.sh prints SKIP.
+NOT IN THE BUILD: zlib, bz2, lzma, ssl, sqlite3, ctypes, curses, readline, tkinter. No sockets.
+NOT RUN: OVMF and real hardware for this image. NovaCore itself has not been run on Nucleus.
+Each call the kernel does not have is a line "syscall N -> -ENOSYS" in the serial output; the probe has none.
+sendfile and epoll_create1 are refused without such a line.
+Host paths are shortened to <repo> below.
+
+RESULT:
+$ bash scripts/test-k6-python.sh
+build-k6-python: already built: <repo>/build/k6-python
+python image: QEMU exit=33 (33 = clean)
+serial-python.log: 3 of 3 Python runs identical to Linux (65 lines of output)
+PASS: K6-12
+$ grep "linux gate" build/serial-python.log
+linux gate:  55 checks passed, 0 failed
+
+The normal image, same kernel:
+PASS: 440.0 Hz tone verified by Goertzel filter
+PASS (SeaBIOS/selftest)
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 101 tests, one test thread
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 101 tests, four test threads
+serial-SeaBIOS-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+
+$ python3 tests/linux_errno_ref.py     (Linux, reference for the misuse checks)
+writev, list in the kernel -> 14 Bad address
+writev, more than 1024 parts -> 22 Invalid argument
+mremap of the kernel -> 14 Bad address
+mremap to size 0 -> 22 Invalid argument
+prlimit, answer into the kernel -> 14 Bad address
+prlimit of limit 16 -> 22 Invalid argument
+prlimit of another process -> 3 No such process
+utimensat, path in the kernel -> 14 Bad address
+utimensat of a closed descriptor -> 9 Bad file descriptor
+chmod, path in the kernel -> 14 Bad address
+readlink, path in the kernel -> 14 Bad address
+
+PLANTED FAULTS (one at a time in a copy, scripts/test-k6-python.sh run for each; first 160 characters):
+mode-ignored CAUGHT ['FAIL: run python-probe differs at line 14', 'Nucleus: [\'/tmp 0o644\', "[\'one\', \'two ✓\', \'three\'] 18 True False", "b\'xxHERExx\' 5
+umask-ignored CAUGHT ['FAIL: run python-probe differs at line 17', 'Nucleus: ["0o22 0o77 [\'0o100640\', \'0o100666\', \'0o40777\', \'0o40777\']", \'True\', \'[1
+utime-ignored CAUGHT ['FAIL: run python-probe differs at line 19', 'Nucleus: [\'[1798212503.4164317, 1798212503.4227934]\', "[\'a\', \'a/b\', \'a/moved\', \'own
+unlink-frees-open CAUGHT ['FAIL: run python-probe differs at line 29', 'Nucleus: ["False b\'still here\' 10 1", "b\'\' newll here", \'left False\']']
+kill-term CAUGHT ['FAIL: run python-probe differs at line 44', "Nucleus: ['False', 'no-such-program FileNotFoundError 2', '/ PermissionError 13']"]
+no-mtime CAUGHT ['FAIL: run python-probe differs at line 18', 'Nucleus: [\'[True, False, False]\', \'[1500000000.0, 1500000000.0]\', "[\'a\', \'a/b\', \'a/moved
+nameless-leaks CAUGHT ['FAIL: run python-probe differs at line 31', 'Nucleus: [\'Traceback (most recent call last):\', \'  File "/probe.py", line 210, in <modul
+mremap-nomem CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 41 linux-gate checks failed']
+mremap-no-shrink CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 41 linux-gate checks failed']
+readv-first-only CAUGHT ['FAIL: run python-probe differs at line 32', 'Nucleus: [\'2\', "1 [bytearray(b\'a\'), bytearray(b\'\\\\x00\\\\x00\\\\x00\'), bytearray(
+no-rlimit CAUGHT ['python image: QEMU exit=124 (33 = clean)']
+chmod-peek CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 55 linux-gate checks failed']
+mremap-kernel CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 55 linux-gate checks failed']
+iov-limit CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 55 linux-gate checks failed']
+rlimit-set CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 55 linux-gate checks failed']
+rlimit-other CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 55 linux-gate checks failed']
+utimens-nocap CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 55 linux-gate checks failed']
+Five of these got through first (no-mtime, nameless-leaks, mremap-nomem, mremap-no-shrink, readv-first-only);
+the probe and the misuse checks were extended until they failed. The lines above are from the runs after that.
+
+THE PROBE ON NUCLEUS:
+K6_RUN_BEGIN python-probe
+== language
+(3, 13, 1) /usr/bin/python3 ['/', '/usr/lib/python313.zip', '/usr/lib/python3.13', '/usr/lib/python3.13/lib-dynload'] 0
+[0.30000000000000004, 1e+301, -0.0, 1.4142135623730951, 3.141592653589793, -0.8522008497671888, -4, 2]
+265613988875874769338781322035779626829233452653394495974574961739092490901302182994384699044001 815915283247897734345611269596115894272000000000 1073741824 True 1152921504606846988
+{"k\u00e9y": [1, 2.5e-09, null, true, "\u2603\n"]} [1000.0, 'é']
+['ab6b9b1d71dcfec9', 'd36758a1cf2db22a', '027ddd430a5edd4b', '1331b9b75081fd83', 'dd552a6ffd0c691b', 'dc0a063a32b85fb4']
+[('a', '1'), ('bb', '22')] GREEK SMALL LETTER PI b'i\xcc\x87'
+b'\x00\x00\x00\x00\x00\x00\xf8?\xff\xff\xff' Friday 25 December 2026
+[331, 970, 154, 404, 666] 0.1382359792209653
+2666646666700000 ['n', 'n', 'b', 'a', 'a', 'a']
+RecursionError maximum recursion depth exceeded
+KeyError('missing')
+== files
+/tmp 0o700
+['one', 'two ✓', 'three'] 18 True False
+b'xxHERExx' 5006 100000
+0o22 0o77 ['0o100640', '0o100600', '0o40700', '0o40755']
+[True, True, True]
+[1500000000.0, 1500000000.0]
+['a', 'a/b', 'a/moved', 'own', 'own/copy', 'raw', 'secret']
+FileNotFoundError 2 No such file or directory
+OSError 39 Directory not empty
+NotADirectoryError 20 Not a directory
+FileExistsError 17 File exists
+IsADirectoryError 21 Is a directory
+FileExistsError 17 File exists
+b'one\ntwo \xe2\x9c\x93\nthree\n'
+temporary
+False b'still here' 100000 0
+b'xxx' new
+150 temporary files
+5
+5 [bytearray(b'a'), bytearray(b'bcd'), bytearray(b'e\x00\x00\x00\x00\x00\x00\x00\x00')]
+left False
+== programs
+0 [('A', 'é'), ('B', '2')] / ['two words', '']
+ b''
+fail 1  ['ValueError: on purpose']
+abort -6
+0 300000 200000 {'y'} {'z'}
+heard HELLO
+heard NUCLEUS
+ended 0 ''
+CompletedProcess(args=['/usr/bin/python3', '/probe.py', 'talk'], returncode=0, stdout='heard A\nheard B\n')
+timeout True
+None
+True
+no-such-program FileNotFoundError 2
+/ PermissionError 13
+probe PermissionError 13
+== threads
+40 1948292 1
+False True
+True
+== the end
+proc: PID 6 (/usr/bin/python) exited with code 0
+K6_RUN_END python-probe exit=0

@@ -2,15 +2,14 @@
 //!
 //! Two kinds. Boot modules are read-only; the module FILES.TXT gives the
 //! working directory on its first line, then one `absolute path<TAB>module`
-//! per line. Everything a program creates lives in RAM: 16 files and
+//! per line. Everything a program creates lives in RAM: 64 files and
 //! directories of at most 512 KiB, seen by it and the programs it started, and
 //! gone when it ends. Nothing here ever reaches a disk. K6-11 added pipes,
 //! descriptors that a child inherits, and a working directory per process.
 //!
 //! Reading needs `fs:read`, creating, writing and removing need `fs:write`.
-//! There are no links, owners or times. Two answers differ from Linux and are
-//! meant to be loud: removing or replacing a file that is open is -EBUSY, and
-//! renaming a directory is -EPERM.
+//! There are no links or owners, and one time per file. One answer differs from
+//! Linux and is meant to be loud: renaming a directory is -EPERM.
 //!
 //! Reference for calls, structures and error numbers: the Linux man-pages
 //! project, section 2 (open, stat, getdents64, mkdir, rmdir, unlink, rename, pipe, dup, fcntl,
@@ -18,19 +17,18 @@
 
 use crate::cap::Resource;
 use crate::linux::{
-    EACCES, EAGAIN, EBADF, EBUSY, EEXIST, EFAULT, EFBIG, EINVAL, EISDIR, EMFILE, ENAMETOOLONG,
-    ENFILE, ENOENT, ENOMEM, ENOSPC, ENOTDIR, ENOTEMPTY, ENOTTY, EPERM, EPIPE, ERANGE, EROFS,
-    ESPIPE, PAGE,
+    EACCES, EAGAIN, EBADF, EEXIST, EFAULT, EFBIG, EINVAL, EISDIR, EMFILE, ENAMETOOLONG, ENFILE,
+    ENOENT, ENOMEM, ENOSPC, ENOTDIR, ENOTEMPTY, ENOTTY, EPERM, EPIPE, ERANGE, EROFS, ESPIPE, PAGE,
 };
 use crate::linuxthread as threads;
 use crate::{pmm, proc};
 use core::ptr::addr_of_mut;
 
 /// Descriptors per process, and open files of all processes together.
-const MAX_FILES: usize = 32;
+pub const MAX_FILES: usize = 32;
 const MAX_OPEN: usize = 64;
 const PATH_MAX: usize = 256;
-const NODES: usize = 16;
+const NODES: usize = 64;
 const NODE_PAGES: usize = 128;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,11 +36,18 @@ enum Kind {
     Free,
     File,
     Dir,
+    /// A file that was removed while open: no name, freed by the last close.
+    Nameless,
 }
 
 struct Node {
     kind: Kind,
     path: Path,
+    /// Permission bits. They are kept and reported; what a program may do is
+    /// decided by its capabilities.
+    mode: u32,
+    /// Last change of the contents: seconds since 1970, nanoseconds.
+    mtime: (u64, u64),
     size: usize,
     /// 0 = never written, reads as zeros.
     frames: [u64; NODE_PAGES],
@@ -96,6 +101,8 @@ static mut RAM: [Node; NODES] = [const {
     Node {
         kind: Kind::Free,
         path: Path::EMPTY,
+        mode: 0,
+        mtime: (0, 0),
         size: 0,
         frames: [0; NODE_PAGES],
     }
@@ -112,6 +119,16 @@ impl Node {
             *f = 0;
         }
         self.size = 0;
+    }
+
+    /// Take the name away, and the data unless the file is `open`.
+    fn unlink(&mut self, open: bool) {
+        if open {
+            self.kind = Kind::Nameless;
+            self.path = Path::EMPTY;
+        } else {
+            self.remove();
+        }
     }
 
     fn remove(&mut self) {
@@ -184,6 +201,7 @@ const PIPE_BUF: usize = 4096;
 static mut OPEN: [File; MAX_OPEN] = [NO_FILE; MAX_OPEN];
 static mut FDS: [[Option<Descriptor>; MAX_FILES]; proc::MAX_PROCS] =
     [[None; MAX_FILES]; proc::MAX_PROCS];
+static mut UMASKS: [u32; proc::MAX_PROCS] = [0o022; proc::MAX_PROCS];
 static mut CWDS: [Path; proc::MAX_PROCS] = [Path::EMPTY; proc::MAX_PROCS];
 static mut PIPE: [Pipe; PIPES] = [const {
     Pipe {
@@ -209,6 +227,10 @@ fn my_fds() -> &'static mut [Option<Descriptor>; MAX_FILES] {
 
 fn cwd(pid: usize) -> &'static mut Path {
     unsafe { &mut (*addr_of_mut!(CWDS))[pid] }
+}
+
+fn mask(pid: usize) -> &'static mut u32 {
+    unsafe { &mut (*addr_of_mut!(UMASKS))[pid] }
 }
 
 fn pipe(i: usize) -> &'static mut Pipe {
@@ -239,6 +261,7 @@ pub fn end() {
     for pid in 0..proc::MAX_PROCS {
         close_all(pid);
         *cwd(pid) = Path::EMPTY;
+        *mask(pid) = 0o022;
     }
     for node in ram().iter_mut() {
         node.remove();
@@ -249,6 +272,7 @@ pub fn end() {
 pub fn share_with_child(child: usize) {
     let me = proc::current_pid();
     *cwd(child) = *cwd(me);
+    *mask(child) = *mask(me);
     *fds(child) = *fds(me);
     for d in fds(child).iter().flatten() {
         opened()[d.open].refs += 1;
@@ -277,6 +301,11 @@ fn drop_descriptor(d: &mut Option<Descriptor>) {
     f.refs -= 1;
     if f.refs > 0 {
         return;
+    }
+    if let What::Ram(i) = f.what {
+        if ram()[i].kind == Kind::Nameless && !is_open(i) {
+            ram()[i].remove();
+        }
     }
     if let What::Pipe(i) = f.what {
         let p = pipe(i);
@@ -349,7 +378,7 @@ fn is_below(path: &[u8], dir: &[u8]) -> bool {
 fn find(path: &[u8]) -> Option<Target> {
     let hit = ram()
         .iter()
-        .position(|n| n.kind != Kind::Free && n.path.bytes() == path);
+        .position(|n| matches!(n.kind, Kind::File | Kind::Dir) && n.path.bytes() == path);
     if let Some(i) = hit {
         return Some(Target::Ram(i));
     }
@@ -360,7 +389,7 @@ fn find(path: &[u8]) -> Option<Target> {
     if path == SELF_EXE && !image.is_empty() {
         return Some(Target::Module(image));
     }
-    if path.is_empty() || path == b"/dev" || path == home() {
+    if path.is_empty() || path == b"/dev" || path == b"/tmp" || path == home() {
         return Some(Target::ModuleDir);
     }
     for line in table().split(|&b| b == b'\n').skip(1) {
@@ -442,7 +471,7 @@ fn path_at(dirfd: u64, ptr: u64) -> Result<Path, i64> {
     Ok(path)
 }
 
-fn create(path: &Path, kind: Kind) -> Result<usize, i64> {
+fn create(path: &Path, kind: Kind, mode: u64) -> Result<usize, i64> {
     match find(path.parent()) {
         Some(t) if is_dir(t) => {}
         _ => return Err(missing(path)),
@@ -454,6 +483,8 @@ fn create(path: &Path, kind: Kind) -> Result<usize, i64> {
         .ok_or(ENOSPC)?;
     nodes[i].kind = kind;
     nodes[i].path = *path;
+    nodes[i].mtime = proc::realtime_now();
+    nodes[i].mode = mode as u32 & 0o7777 & !*mask(proc::current_pid());
     Ok(i)
 }
 
@@ -480,11 +511,11 @@ fn ret(r: Result<i64, i64>) -> i64 {
 // Calls
 // ---------------------------------------------------------------------------
 
-pub fn openat(dirfd: u64, path: u64, flags: u64) -> i64 {
-    ret(open_inner(dirfd, path, flags))
+pub fn openat(dirfd: u64, path: u64, flags: u64, mode: u64) -> i64 {
+    ret(open_inner(dirfd, path, flags, mode))
 }
 
-fn open_inner(dirfd: u64, ptr: u64, flags: u64) -> Result<i64, i64> {
+fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
     const O_CREAT: u64 = 0x40;
     const O_EXCL: u64 = 0x80;
     const O_TRUNC: u64 = 0x200;
@@ -526,6 +557,7 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64) -> Result<i64, i64> {
         Some(Target::Ram(i)) => {
             if flags & O_TRUNC != 0 {
                 ram()[i].free_data();
+                ram()[i].mtime = proc::realtime_now();
             }
             What::Ram(i)
         }
@@ -538,7 +570,7 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64) -> Result<i64, i64> {
         Some(Target::Null) => What::Null,
         Some(Target::ModuleDir) => return Err(EACCES),
         None if flags & O_CREAT != 0 && flags & O_DIRECTORY == 0 => {
-            What::Ram(create(&path, Kind::File)?)
+            What::Ram(create(&path, Kind::File, mode)?)
         }
         None => return Err(missing(&path)),
     };
@@ -797,8 +829,21 @@ pub fn getcwd(buf: u64, size: u64) -> i64 {
     })())
 }
 
+/// There are no links but /proc/self/exe, which nothing has needed to read.
+pub fn readlink(path: u64, _buf: u64, _size: u64) -> i64 {
+    ret((|| {
+        need(Resource::FsRead)?;
+        let path = path_at(AT_FDCWD as u64, path)?;
+        match find(path.bytes()) {
+            Some(_) => Err(EINVAL),
+            None => Err(missing(&path)),
+        }
+    })())
+}
+
 /// The program file at a path in user memory. Only boot modules can be run:
-/// what a program writes has mode 0644, so running it is -EACCES.
+/// running what a program wrote is
+/// -EACCES, whatever its permission bits.
 pub fn program(ptr: u64) -> Result<&'static [u8], i64> {
     need(Resource::FsRead)?;
     let path = path_at(AT_FDCWD as u64, ptr)?;
@@ -924,6 +969,7 @@ fn write_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
     })?;
     f.pos += n;
     node.size = node.size.max(f.pos);
+    node.mtime = proc::realtime_now();
     Ok(n as i64)
 }
 
@@ -992,15 +1038,27 @@ const S_IFCHR: u32 = 0o020620;
 const S_IFIFO: u32 = 0o010600;
 
 /// struct stat for x86-64 (144 bytes): st_ino at 8, st_nlink at 16, st_mode at
-/// 24, st_size at 48, st_blksize at 56, st_blocks at 64.
-fn put_stat(out: u64, ino: u64, mode: u32, size: u64) -> i64 {
+/// 24, st_uid at 28, st_gid at 32, st_size at 48, st_blksize at 56, st_blocks at
+/// 64, three times from 72.
+fn put_stat(out: u64, ino: u64, mode: u32, size: u64, time: (u64, u64)) -> i64 {
+    put_stat_links(out, 1, ino, mode, size, time)
+}
+
+fn put_stat_links(out: u64, links: u8, ino: u64, mode: u32, size: u64, time: (u64, u64)) -> i64 {
     let mut st = [0u8; 144];
     st[8..16].copy_from_slice(&ino.to_le_bytes());
-    st[16] = 1;
+    st[16] = links;
     st[24..28].copy_from_slice(&mode.to_le_bytes());
+    st[28..32].copy_from_slice(&1000u32.to_le_bytes()); // as getuid
+    st[32..36].copy_from_slice(&1000u32.to_le_bytes());
     st[48..56].copy_from_slice(&size.to_le_bytes());
     st[56..64].copy_from_slice(&PAGE.to_le_bytes());
     st[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes());
+    // st_atim, st_mtim and st_ctim: only one time is kept.
+    for at in [72, 88, 104] {
+        st[at..at + 8].copy_from_slice(&time.0.to_le_bytes());
+        st[at + 8..at + 16].copy_from_slice(&time.1.to_le_bytes());
+    }
     if proc::copy_to_user(out, &st).is_err() {
         return EFAULT;
     }
@@ -1010,50 +1068,120 @@ fn put_stat(out: u64, ino: u64, mode: u32, size: u64) -> i64 {
 fn stat_ram(i: usize, out: u64) -> i64 {
     let node = &ram()[i];
     let mode = match node.kind {
-        Kind::Dir => S_IFDIR | 0o755,
-        _ => S_IFREG | 0o644,
+        Kind::Dir => S_IFDIR | node.mode,
+        _ => S_IFREG | node.mode,
     };
-    put_stat(out, i as u64 + 1, mode, node.size as u64)
+    let links = (node.kind != Kind::Nameless) as u8;
+    put_stat_links(out, links, i as u64 + 1, mode, node.size as u64, node.mtime)
 }
 
-/// stat and lstat: the same, as there are no links.
-pub fn stat(path: u64, out: u64) -> i64 {
+/// stat, lstat and newfstatat: the same, as there are no links.
+pub fn stat(dirfd: u64, path: u64, out: u64) -> i64 {
+    let boot = (proc::boot_time(), 0);
     if let Err(e) = need(Resource::FsRead) {
         return e;
     }
-    let path = match path_at(AT_FDCWD as u64, path) {
+    let path = match path_at(dirfd, path) {
         Ok(p) => p,
         Err(e) => return e,
     };
     match find(path.bytes()) {
         Some(Target::Ram(i)) => stat_ram(i, out),
-        Some(Target::Module(d)) => put_stat(out, 100, module_mode(d), d.len() as u64),
-        Some(Target::Null) => put_stat(out, 104, S_IFCHR, 0),
-        Some(Target::ModuleDir) => put_stat(out, 101, S_IFDIR | 0o755, 0),
+        Some(Target::Module(d)) => put_stat(out, 100, module_mode(d), d.len() as u64, boot),
+        Some(Target::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
+        Some(Target::ModuleDir) => put_stat(out, 101, S_IFDIR | 0o755, 0, boot),
         None => missing(&path),
     }
 }
 
 pub fn fstat(fd: u64, out: u64) -> i64 {
+    let boot = (proc::boot_time(), 0);
     match file(fd).map(|f| f.what) {
         Ok(What::Ram(i)) => stat_ram(i, out),
-        Ok(What::Module(d)) => put_stat(out, 100, module_mode(d), d.len() as u64),
-        Ok(What::Null) => put_stat(out, 104, S_IFCHR, 0),
-        Ok(What::Console) => put_stat(out, 102, S_IFCHR, 0),
-        Ok(What::Pipe(i)) => put_stat(out, 200 + i as u64, S_IFIFO, 0),
-        Ok(What::Gone) => put_stat(out, 103, S_IFDIR | 0o755, 0),
+        Ok(What::Module(d)) => put_stat(out, 100, module_mode(d), d.len() as u64, boot),
+        Ok(What::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
+        Ok(What::Console) => put_stat(out, 102, S_IFCHR, 0, boot),
+        Ok(What::Pipe(i)) => put_stat(out, 200 + i as u64, S_IFIFO, 0, boot),
+        Ok(What::Gone) => put_stat(out, 103, S_IFDIR | 0o755, 0, boot),
         Err(e) => e,
     }
 }
 
-pub fn mkdir(path: u64) -> i64 {
+/// umask(2): the bits taken from the mode of what this process creates.
+pub fn umask(new: u64) -> i64 {
+    core::mem::replace(mask(proc::current_pid()), new as u32 & 0o777) as i64
+}
+
+fn set_mode(what: Option<usize>, mode: u64) -> Result<i64, i64> {
+    need(Resource::FsWrite)?;
+    ram()[what.ok_or(EROFS)?].mode = mode as u32 & 0o7777;
+    Ok(0)
+}
+
+/// utimensat(2): sets the one time kept, from times[1]. `path` 0 means `dirfd`.
+pub fn utimens(dirfd: u64, path: u64, times: u64) -> i64 {
+    const UTIME_NOW: u64 = 0x3FFF_FFFF;
+    const UTIME_OMIT: u64 = 0x3FFF_FFFE;
+    ret((|| {
+        need(Resource::FsWrite)?;
+        let i = if path == 0 {
+            match file(dirfd)?.what {
+                What::Ram(i) => i,
+                _ => return Err(EROFS),
+            }
+        } else {
+            let path = path_at(dirfd, path)?;
+            match find(path.bytes()) {
+                Some(Target::Ram(i)) => i,
+                Some(_) => return Err(EROFS),
+                None => return Err(missing(&path)),
+            }
+        };
+        let mut t = [0u8; 16];
+        if times == 0 {
+            t[8..].copy_from_slice(&UTIME_NOW.to_le_bytes());
+        } else {
+            let at = times.checked_add(16).ok_or(EFAULT)?;
+            proc::copy_from_user(at, &mut t).map_err(|_| EFAULT)?;
+        }
+        let word = |b: &[u8]| b.iter().rev().fold(0u64, |v, &x| v << 8 | x as u64);
+        ram()[i].mtime = match (word(&t[..8]), word(&t[8..])) {
+            (_, UTIME_NOW) => proc::realtime_now(),
+            (_, UTIME_OMIT) => return Ok(0),
+            (_, 1_000_000_000..) => return Err(EINVAL),
+            time => time,
+        };
+        Ok(0)
+    })())
+}
+
+pub fn chmod(path: u64, mode: u64) -> i64 {
+    ret((|| {
+        need(Resource::FsWrite)?; // before the answer says whether it exists
+        let path = path_at(AT_FDCWD as u64, path)?;
+        match find(path.bytes()) {
+            Some(Target::Ram(i)) => set_mode(Some(i), mode),
+            Some(_) => set_mode(None, mode),
+            None => Err(missing(&path)),
+        }
+    })())
+}
+
+pub fn fchmod(fd: u64, mode: u64) -> i64 {
+    ret(file(fd).and_then(|f| match f.what {
+        What::Ram(i) => set_mode(Some(i), mode),
+        _ => set_mode(None, mode),
+    }))
+}
+
+pub fn mkdir(path: u64, mode: u64) -> i64 {
     ret((|| {
         need(Resource::FsWrite)?;
         let path = path_at(AT_FDCWD as u64, path)?;
         if find(path.bytes()).is_some() {
             return Err(EEXIST);
         }
-        create(&path, Kind::Dir).map(|_| 0)
+        create(&path, Kind::Dir, mode).map(|_| 0)
     })())
 }
 
@@ -1086,10 +1214,10 @@ pub fn unlinkat(dirfd: u64, path: u64, flags: u64) -> i64 {
                     f.what = What::Gone;
                 }
             }
-        } else if is_open(i) {
-            return Err(EBUSY);
+            ram()[i].remove();
+        } else {
+            ram()[i].unlink(is_open(i));
         }
-        ram()[i].remove();
         Ok(0)
     })())
 }
@@ -1107,8 +1235,7 @@ pub fn rename(from: u64, to: u64) -> i64 {
         match find(to.bytes()) {
             Some(Target::Ram(j)) if j == i => return Ok(0),
             Some(t) if is_dir(t) => return Err(EISDIR),
-            Some(Target::Ram(j)) if is_open(j) => return Err(EBUSY),
-            Some(Target::Ram(j)) => ram()[j].remove(),
+            Some(Target::Ram(j)) => ram()[j].unlink(is_open(j)),
             Some(_) => return Err(EROFS),
             None => match find(to.parent()) {
                 Some(t) if is_dir(t) => {}
@@ -1137,7 +1264,7 @@ pub fn getdents64(fd: u64, buf: u64, count: u64) -> i64 {
                 (0, _) => (b".", true),
                 (_, None) => (b"..", true),
                 (_, Some(n)) => {
-                    if n.kind == Kind::Free || n.path.parent() != dir.bytes() {
+                    if !matches!(n.kind, Kind::File | Kind::Dir) || n.path.parent() != dir.bytes() {
                         f.pos += 1;
                         continue;
                     }
