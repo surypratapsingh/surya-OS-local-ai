@@ -664,12 +664,16 @@ pub fn generate_expression_mutations(expr: &Ast) -> Vec<(Ast, MutationKind)> {
 
     match expr {
         Expr::Integer(n) => {
-            // Change coefficient by 1
-            mutants.push((Expr::Integer(n + 1), MutationKind::ChangeCoefficient));
-            mutants.push((Expr::Integer(n - 1), MutationKind::ChangeCoefficient));
-            // Flip sign if non-zero
-            if *n != 0 {
-                mutants.push((Expr::Integer(-n), MutationKind::FlipSign));
+            // Change coefficient by 1 (checked: i64::MAX + 1 would panic)
+            if let Some(m) = n.checked_add(1) {
+                mutants.push((Expr::Integer(m), MutationKind::ChangeCoefficient));
+            }
+            if let Some(m) = n.checked_sub(1) {
+                mutants.push((Expr::Integer(m), MutationKind::ChangeCoefficient));
+            }
+            // Flip sign if non-zero (-i64::MIN does not fit)
+            if let Some(m) = n.checked_neg().filter(|m| m != n) {
+                mutants.push((Expr::Integer(m), MutationKind::FlipSign));
             }
         }
         Expr::Decimal(f) => {
