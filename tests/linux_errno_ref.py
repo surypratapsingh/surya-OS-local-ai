@@ -24,6 +24,7 @@ CALLS = [
     ("mremap of the kernel", 25, (KERNEL, 4096, 4096, 0)),
     ("mremap to size 0", 25, (0x50_0000, 4096, 0, 0)),
     ("prlimit, answer into the kernel", 302, (0, 3, 0, KERNEL)),
+    ("sysinfo, answer into the kernel", 99, (KERNEL, 0, 0, 0)),
     ("prlimit of limit 16", 302, (0, 16, 0, 0)),
     ("prlimit of another process", 302, (999_999, 3, 0, 0)),
     ("utimensat, path in the kernel", 280, (HERE, KERNEL, 0, 0)),

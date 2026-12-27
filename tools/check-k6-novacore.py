@@ -70,8 +70,9 @@ def make_root(root: Path, modules: Path) -> None:
         (root / name).mkdir(exist_ok=True)
     root.chmod(0o755)
     (root / "tmp").chmod(0o1777)
-    os.mknod(root / "dev/null", 0o666 | 0o020000, os.makedev(1, 3))
-    (root / "dev/null").chmod(0o666)
+    for name, minor in (("null", 3), ("urandom", 9)):
+        os.mknod(root / "dev" / name, 0o666 | 0o020000, os.makedev(1, minor))
+        (root / "dev" / name).chmod(0o666)
 
 
 def linux_run(root: Path, argv: list[str]) -> str:

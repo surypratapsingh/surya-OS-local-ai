@@ -13,6 +13,7 @@ pub mod canonicalizer;
 pub mod card_store;
 pub mod differentiator;
 pub mod evaluator;
+pub mod exact;
 pub mod ledger;
 pub mod parser;
 pub mod verifier;
@@ -26,9 +27,9 @@ pub use ledger::{
 };
 pub use parser::{parse, print, BinOp, Const, Expr, Function, ParseError, UnaryOp};
 pub use verifier::{
-    extract_variables, generate_expression_mutations, verify_equation_solution, verify_equivalence,
-    verify_factorisation, verify_identity, verify_integral, Equation, Evidence, MutationKind,
-    Point, Verdict,
+    extract_variables, generate_expression_mutations, identity_gap, verify_equation_solution,
+    verify_equivalence, verify_factorisation, verify_identity, verify_integral, Equation, Evidence,
+    MutationKind, Point, Verdict,
 };
 
 /// Type alias for the AST expression root type, matching work-order signatures.

@@ -158,6 +158,20 @@ fn on_null(caps: CapSet, nr: u8, at: u64, n: u64, shift: u8, list: [u64; 4]) -> 
 
 const NULL_LIST: u64 = 0x40_0000 + TINY_CODE as u64 + 71;
 
+/// fd = open("/dev/urandom", O_RDONLY); exit(read(fd, to, 8))
+fn read_urandom(caps: CapSet, to: u64) -> ProcessExitReason {
+    let mut b = [0u8; 59];
+    b[..18].copy_from_slice(&[
+        0xB8, 2, 0, 0, 0, 0xBF, 0xA6, 0, 0x40, 0, 0x31, 0xF6, 0x31, 0xD2, 0x0F, 5, 0x89, 0xC7,
+    ]);
+    b[18..20].copy_from_slice(&[0x48, 0xBE]);
+    b[20..28].copy_from_slice(&to.to_le_bytes());
+    b[28..37].copy_from_slice(&[0xBA, 8, 0, 0, 0, 0x31, 0xC0, 0x0F, 5]);
+    b[37..46].copy_from_slice(&EXIT_RAX);
+    b[46..].copy_from_slice(b"/dev/urandom\0");
+    run_code_with(caps, &b)
+}
+
 fn run_hostile() -> (u64, u64) {
     let (mut passed, mut failed) = (0, 0);
     let mut check = |ok: bool, what: &str| {
@@ -457,6 +471,13 @@ fn run_hostile() -> (u64, u64) {
             [0, 3, 0, KERNEL],
             14,
         ),
+        (
+            "sysinfo, answer into the kernel",
+            none,
+            99,
+            [KERNEL, 0, 0, 0],
+            14,
+        ),
         ("prlimit of limit 16", none, 302, [0, 16, 0, 0], 22),
         (
             "prlimit of another process",
@@ -681,6 +702,27 @@ fn run_hostile() -> (u64, u64) {
     ] {
         check(one_call(caps, nr, args) == errno(want), what);
     }
+    // /dev/urandom gives what the CPU's generator gives, or an error; CPUID.01H
+    // ECX bit 30 says whether there is one. (kernel/user/py-probe/probe.py
+    // reads more of it, next to Linux.)
+    let has_rdrand = core::arch::x86_64::__cpuid(1).ecx & (1 << 30) != 0;
+    let or_eio = |with| if has_rdrand { with } else { errno(5) };
+    check(
+        read_urandom(rw, OUT) == or_eio(ProcessExitReason::Exited(8)),
+        "/dev/urandom without weak bytes",
+    );
+    check(
+        read_urandom(rw, 0x50_0000) == or_eio(errno(14)),
+        "/dev/urandom into memory that is not there is -EFAULT",
+    );
+    check(
+        read_urandom(rw, KERNEL) == errno(14),
+        "/dev/urandom into kernel memory is -EFAULT",
+    );
+    check(
+        read_urandom(none, OUT) == errno(9),
+        "/dev/urandom cannot be opened without fs:read",
+    );
     // Lengths whose sum or cast overflows, on /dev/null, which never looks at
     // the bytes. 0x7F is the top of 0x7FFFF000, the most one call moves.
     const LONGEST: u64 = i64::MAX as u64;
@@ -988,7 +1030,8 @@ pub fn run() -> (u64, u64) {
 }
 
 /// The runs of RUNS.TXT, `label<TAB>module<TAB>argument...` per line
-/// (scripts/test-k6-novacore.sh), with every file and process capability.
+/// (tools/gen-k6-novacore.py has the format), with every file and process
+/// capability.
 fn run_listed() {
     let caps = CapSet::from_manifest(&[
         ("fs:read", true),
@@ -1003,11 +1046,17 @@ fn run_listed() {
         let (Some(label), Some(name)) = (parts.next(), parts.next()) else {
             continue;
         };
-        let mut argv = [""; 8];
+        let mut argv = [""; 32];
         let mut n = 0;
-        for (to, arg) in argv.iter_mut().zip(parts) {
-            *to = arg;
+        for arg in parts {
+            if let Some(to) = argv.get_mut(n) {
+                *to = arg;
+            }
             n += 1;
+        }
+        if n > argv.len() {
+            sprintln!("K6_RUN_END {} too many arguments: {}", label, n);
+            continue;
         }
         match module(name) {
             Some(image) => run_one(label, caps, image, &argv[..n]),

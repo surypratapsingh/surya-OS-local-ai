@@ -1,0 +1,87 @@
+mathd: false claims that were Verified (2026-12-27)
+Findings B1, B2, B4 and C1 of docs/reviews/mathd-claude-2026-12-26.log. All of it ran on Linux; Windows (mathd) and
+Nucleus (check 8b) run in CI.
+
+- B1, tolerance. A claim without variables is now one calculation: compared as fractions (checked i128), or, with sqrt, sin,
+  pi and so on, within the rounding error of that calculation. With variables, a difference that rounding does not explain
+  refutes the claim from 1e-9 up, no longer from 1e-9 times the size of the numbers. The same for roots.
+  When a term is too small to show in f64 (2^200 + 1 == 2^200) the verdict is Unverifiable.
+- B2, sample points. After the 16 random points a claim is tried at 0, whole numbers, +-2^20 and wherever a divisor, or the
+  argument of ln, sqrt or abs, is zero (mathd/src/exact.rs, critical_points).
+- A side without a value at SINGLE points, as (x^2-1)/(x-1) == x+1 at x = 1: still Verified, because mathd/fixtures/generate.py
+  counts such claims as true (11 fixture rows). mathd-cli now adds a note that names the point.
+- C1: more than 200 operators in one claim is an error. Before, 60000 terms ended mathd-cli with a stack overflow.
+- B4 is no fault: append_entry refuses any sequence but the last one plus 1, so 2^64 - 1 cannot get in.
+
+NOT DONE. mathd/tests/mutant_kills.rs (M09) wants x + 1/100000000000 == x to be Verified. That claim is false, so I
+think the test is wrong and not the code. AGENTS.md rule 7: left alone, the owner decides. Until then a claim with
+variables whose sides differ by less than 1e-9 at every point tried is Verified.
+B3 (ledger hash without length prefixes) is open too: a fix makes every existing ledger invalid.
+
+$ mathd/target/release/mathd-cli --claim "identity: ..."      (before: all five Verified)
+1000000000 + 1 == 1000000000
+    Verdict: Failed
+    Evidence:
+      counterexample:
+      expected: 1000000000.0000000000
+      got: 1000000001.0000000000
+(x^2-1)/(x-1) == x+1
+    Verdict: Verified
+    Evidence:
+      points_tested: 16
+      max_relative_error: 0.0000000000
+    Note: the lhs has no value at:
+      x = 1
+abs(x - 100) == 100 - x
+    Verdict: Failed
+    Evidence:
+      counterexample:
+        x = 1000.0000000000
+      expected: -900.0000000000
+      got: 900.0000000000
+1000000000000000*x + 1 == 1000000000000000*x
+    Verdict: Failed
+    Evidence:
+      counterexample:
+        x = 0.2498818357
+      expected: 249881835670144.0625000000
+      got: 249881835670145.0625000000
+2^200 + 1 == 2^200
+    Verdict: Unverifiable
+    Reason: a term of the claim is lost in rounding
+
+$ python3 mathd/corpus/generate_edge_claims.py
+61 claims, 32 true, 6 with a gap; SymPy 1.14.0
+
+$ cd mathd && cargo test --release -- --nocapture   (selected lines)
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+edge claims: 32 accepted, 6 of them with a gap, 29 rejected
+B6 corpus: 551 SymPy-confirmed claims accepted
+B6 adversarial arm: 746 SymPy-disproved claims rejected with numeric counterexamples
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+2130 values inside their bounds, 2129 of them with a bound below 1e-9; 150 without a value
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+  True Positives  (TP): 319  (100.0% of valid claims accepted)
+  False Positives (FP): 0  (0.0% false acceptance rate)
+  True Negatives  (TN): 2247  (100.0% of non-equivalent mutants rejected)
+  False Negatives (FN): 0  (0.0% false rejection rate)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+12 FAULTS PLANTED one at a time in a copy, run with --lib and the tests corpus, verifier and evaluator; every one caught.
+Three (lost terms, random points, roots) got through at first; the 2^200, 10^40 and sin(2*pi*x) claims and the test about
+roots were added for them.
+add-rounding-ignored, mul-carried-ignored, exp-carried-ignored: error_bounds_hold_for_the_sympy_fixtures
+library-error-zero: that one, test_verifier_accepts_all_corpus_claims, test_verifier_mutation_testing_rejects_mutants
+decimals-exact-in-f64, zeros-not-looked-at, constants-not-refuted, regions-pass, lost-terms-ignored,
+random-points-old-tolerance: edge_claims_get_the_verdict_sympy_gives
+gaps-refute: that one and the two of tests/verifier.rs
+roots-old-tolerance: a_root_is_judged_by_the_rounding_of_its_own_check

@@ -29,8 +29,11 @@ max_output_chars = 8000
 # timeout_seconds = 30
 # max_output_chars = 2000
 
-# Alternative: a downloaded model through llama.cpp. UNVERIFIED: these flags
-# were read from llama.cpp's source (common/arg.cpp, 2026-10-30 tree), not run.
+# Alternative: a downloaded model through llama.cpp. The flags were run with the
+# llama.cpp that scripts/build-k6-llama.sh builds, on Linux, with a test model of
+# random weights (docs/logs/k6-15-llama.log); UNVERIFIED on Windows and with a
+# real model. A llama-completion without the line that script adds can lose the
+# end of its answer; NovaCore then treats the words as chat.
 # -jf limits the answer to the JSON Schema NovaCore writes to {schema_file}.
 # command = ["C:/tools/llama-completion.exe", "-m", "C:/models/router.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0"]
 # use_stdin = false

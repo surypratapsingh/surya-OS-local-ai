@@ -4,8 +4,8 @@
 //! the B5 numerical verifier; it never trusts a self-reported boolean as proof.
 
 use mathd::verifier::{
-    verify_equation_solution, verify_factorisation, verify_identity, verify_integral, Equation,
-    Side, Verdict,
+    identity_gap, verify_equation_solution, verify_factorisation, verify_identity, verify_integral,
+    Equation, Side, Verdict,
 };
 use mathd::{parse, Ast};
 use std::collections::BTreeMap;
@@ -842,4 +842,61 @@ fn domain_claims_strict_rule_rejects_16_and_verifies_the_control() {
         "V8 domain arm: {rejected}/17 domain claims rejected with recorded counterexample points"
     );
     println!("V8 domain arm: {controls}/17 control verified (domain-015 ln(x^3) = 3*ln(x))");
+}
+
+/// `corpus/edge_claims.jsonl`: false claims that hide from random points and a
+/// fixed tolerance, each next to a true one. SymPy decided which is which
+/// (`corpus/generate_edge_claims.py`). The file is compiled in, so that this
+/// test needs no more files on Nucleus than before.
+#[test]
+fn edge_claims_get_the_verdict_sympy_gives() {
+    let rows: Vec<Json> = include_str!("../corpus/edge_claims.jsonl")
+        .lines()
+        .map(|line| parse_json_line(line).expect("edge_claims.jsonl"))
+        .collect();
+    let (mut accepted, mut rejected, mut gaps) = (0, 0, 0);
+    for row in &rows {
+        let id = field_str(row, "id");
+        let claim = format!("{} == {}", field_str(row, "lhs"), field_str(row, "rhs"));
+        let lhs = parse_expr(field_str(row, "lhs"), id, "lhs");
+        let rhs = parse_expr(field_str(row, "rhs"), id, "rhs");
+        let verdict = verify_identity(&lhs, &rhs, &[]);
+        if row.get("true") == Some(&Json::Bool(true)) {
+            must_verify(verdict, id, &claim);
+            accepted += 1;
+            let side = identity_gap(&lhs, &rhs).map(|(_, side)| match side {
+                Side::Lhs => "lhs",
+                Side::Rhs => "rhs",
+            });
+            assert_eq!(side, row.get("gap").and_then(Json::as_str), "{id}: {claim}");
+            gaps += usize::from(side.is_some());
+        } else {
+            assert!(
+                !verdict.is_verified(),
+                "{id}: false claim Verified: {claim}"
+            );
+            rejected += 1;
+        }
+    }
+    println!("edge claims: {accepted} accepted, {gaps} of them with a gap, {rejected} rejected");
+    assert_eq!((accepted, rejected, gaps), (32, 29, 6));
+}
+
+/// Worked by hand. 1000000001 is not 1000000000, however large the numbers;
+/// the f64 nearest to a root is accepted, although it is not the root:
+/// sqrt(1000000000000000000000) = 31622776601.68379332 to 20 digits.
+#[test]
+fn a_root_is_judged_by_the_rounding_of_its_own_check() {
+    let check = |lhs: &str, rhs: &str, root: f64| {
+        let equation = Equation::new(parse(lhs).unwrap(), parse(rhs).unwrap());
+        verify_equation_solution(&equation, &[root], "x").is_verified()
+    };
+    assert!(check("x", "1000000000", 1000000000.0));
+    assert!(!check("x", "1000000000", 1000000001.0));
+    assert!(!check("x^2", "1000000000000", 1000000.0001));
+    assert!(check("x^2", "10^21", 31622776601.683_792));
+    assert!(!check("x^2", "10^21", 31622776601.683));
+    // With another variable: x = 1000000001 does not solve x*a == 1000000000*a.
+    assert!(check("x*a", "1000000000*a", 1000000000.0));
+    assert!(!check("x*a", "1000000000*a", 1000000001.0));
 }

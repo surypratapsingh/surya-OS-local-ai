@@ -41,7 +41,8 @@
 //!   minus is a `UnaryOp::Neg`); `print` formats integral decimals as `2.0` so
 //!   they re-parse as decimals.
 //! - Recursion depth is capped at [`MAX_DEPTH`]; pathological nesting produces a
-//!   parse error instead of a stack overflow.
+//!   parse error instead of a stack overflow. So is a sum or product of more
+//!   than [`MAX_OPERATORS`] operators: it makes a tree as deep as it is long.
 
 use std::fmt;
 
@@ -49,6 +50,12 @@ use std::fmt;
 /// stack overflow. 500 paren levels recurse through ~6 frames per level,
 /// well inside a default 2 MiB test-thread stack.
 const MAX_DEPTH: usize = 500;
+
+/// At most this many `+ - * /` in one expression. Every function that walks a
+/// tree recurses once per level: 60000 terms ended mathd-cli with a stack
+/// overflow, and on 2 MiB of stack 1000 did. 500 fitted, but the derivative of
+/// 300 factors takes seconds. The longest claim in the corpus has 28.
+const MAX_OPERATORS: usize = 200;
 
 /// A mathematical expression.
 #[derive(Debug, Clone, PartialEq)]
@@ -369,6 +376,7 @@ struct Parser {
     lexer: Lexer,
     current: Token,
     depth: usize,
+    operators: usize,
 }
 
 impl Parser {
@@ -379,6 +387,7 @@ impl Parser {
             lexer,
             current,
             depth: 0,
+            operators: 0,
         })
     }
 
@@ -401,6 +410,18 @@ impl Parser {
         Ok(())
     }
 
+    /// Step over a binary operator of a sum or product.
+    fn operator(&mut self) -> Result<(), ParseError> {
+        self.operators += 1;
+        if self.operators > MAX_OPERATORS {
+            return Err(ParseError {
+                message: format!("expression has more than {} operators", MAX_OPERATORS),
+                position: self.current.pos,
+            });
+        }
+        self.advance()
+    }
+
     fn parse_expr(&mut self) -> Result<Expr, ParseError> {
         self.enter()?;
         let result = self.parse_add();
@@ -416,7 +437,7 @@ impl Parser {
                 TokenKind::Minus => BinOp::Sub,
                 _ => break,
             };
-            self.advance()?;
+            self.operator()?;
             let right = self.parse_mul()?;
             left = Expr::BinOp {
                 op,
@@ -435,7 +456,7 @@ impl Parser {
                 TokenKind::Slash => BinOp::Div,
                 _ => break,
             };
-            self.advance()?;
+            self.operator()?;
             let right = self.parse_unary()?;
             left = Expr::BinOp {
                 op,
