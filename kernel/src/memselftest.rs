@@ -199,6 +199,30 @@ pub fn phase1() {
         "duplicate frame handed out",
     );
 
+    // Freed twice: refused, also with other frames freed in between. A frame in
+    // use whose owner wrote a free frame's mark into it is not free.
+    if let (Some(a), Some(b)) = (pmm::alloc_frame(), pmm::alloc_frame()) {
+        let at = |frame: u64| hhdm + frame + 8;
+        pmm::free_frame(a);
+        let mark = unsafe { pmm::read_va(at(a)) } ^ a;
+        let mut right = pmm::try_free_frame(a) == Err("free already");
+        unsafe { pmm::write_va(at(b), mark ^ b) };
+        right &= pmm::try_free_frame(b) == Ok(());
+        right &= pmm::try_free_frame(a) == Err("free already");
+        right &= pmm::try_free_frame(b + 8) == Err("misaligned");
+        right &= pmm::frames_free() == unsafe { BASELINE_FREE };
+        let (c, d) = (pmm::alloc_frame(), pmm::alloc_frame());
+        right &= c == Some(b) && d == Some(a);
+        for frame in [d, c].into_iter().flatten() {
+            pmm::free_frame(frame);
+        }
+        check(
+            right,
+            "a frame freed twice is refused and not handed out twice",
+            "accepted, or a frame in use taken for a free one",
+        );
+    }
+
     // A 2 MiB run must come back aligned and, once freed, freeable again.
     let run = pmm::alloc_run_2m();
     let run_ok = matches!(run, Some(r) if r != 0 && r % (2 << 20) == 0);
@@ -208,6 +232,14 @@ pub fn phase1() {
         "run None or misaligned",
     );
     if let Some(r) = run {
+        let marked = (0..512)
+            .filter(|i| unsafe { pmm::read_va(hhdm + r + i * 4096 + 8) } != 0)
+            .count();
+        check(
+            marked == 0,
+            "a 2 MiB run handed out has no frame marked free",
+            "marks left: freeing it walks the free list 512 times",
+        );
         pmm::free_run_2m(r);
         let again = pmm::alloc_run_2m();
         check(

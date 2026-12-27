@@ -61,6 +61,9 @@ pub enum FatError {
     BufferTooSmall,
     /// LFN sequence/checksum inconsistency (spec sec 6.2).
     BadLfn,
+    /// The device did not deliver a sector, or the volume names one past the
+    /// end of the device. Never zeros in its place.
+    ReadFailed,
 }
 
 // ---------------------------------------------------------------------------
@@ -91,18 +94,25 @@ const NT_LOWER_EXT: u8 = 0x10; // NTRes: extension lowercase
 
 const EOC_MIN: u32 = 0x0FFF_FFF8; // sec 4.2: F8..FF terminates a chain
 const FREE_CLUSTER: u32 = 0x0000_0000;
+/// sec 4.2: an entry has 28 bits; the high 4 are reserved and ignored on reading.
+const ENTRY_MASK: u32 = 0x0FFF_FFFF;
+/// sec 4.2: 0x0FFFFFF7 marks a bad cluster, so no cluster has that number or a
+/// higher one; the first is number 2.
+const MAX_CLUSTERS: u32 = 0x0FFF_FFF7 - 2;
+/// "Other Notes Relating to FAT Directories": a directory has at most 65,536
+/// entries of 32 bytes.
+const DIR_MAX_BYTES: usize = 65_536 * DIRENT_SIZE;
 
-/// Long names are at most 255 UTF-16 code units (sec 6.1); one spare unit
-/// for the terminator slot arithmetic.
-const LFN_MAX_UNITS: usize = 256;
+/// Long names are at most 255 UTF-16 code units (sec 6.1), which take 20
+/// slots of 13 units.
+const LFN_MAX_CHARS: usize = 255;
+const LFN_MAX_UNITS: usize = LFN_MAX_CHARS.div_ceil(13) * 13;
 
 #[derive(Clone)]
 pub struct FatEntry {
     /// Decoded name: LFN as UTF-8, or the 8.3 name with NTRes case applied
     /// (dot inserted positionally). 255 UTF-16 units encode to at most
-    /// 765 UTF-8 bytes (three bytes each in the BMP range the driver
-    /// accepts); surrogates are rejected outright (BadLfn) rather than
-    /// half-decoded, so the bound holds.
+    /// 765 UTF-8 bytes: three for a unit, or four for a surrogate pair.
     pub name: [u8; 768],
     pub name_len: usize,
     pub attr: u8,
@@ -190,8 +200,35 @@ pub enum FatStorage {
     },
 }
 
+impl FatStorage {
+    fn byte(&self, off: usize) -> Result<u8, FatError> {
+        match self {
+            FatStorage::Memory { img, len } if off < *len => Ok(unsafe { *(*img).add(off) }),
+            FatStorage::BlockDevice {
+                read_sector,
+                total_len,
+            } if off < *total_len => {
+                let lba = (off / 512) as u64;
+                let (cached_lba, cache_buf) = unsafe { &mut *SECTOR_CACHE.0.get() };
+                if *cached_lba != lba {
+                    // A failed read may leave part of the new sector there.
+                    *cached_lba = u64::MAX;
+                    if !read_sector(lba, cache_buf) {
+                        return Err(FatError::ReadFailed);
+                    }
+                    *cached_lba = lba;
+                }
+                Ok(cache_buf[off % 512])
+            }
+            _ => Err(FatError::ReadFailed),
+        }
+    }
+}
+
 pub struct FatVolume {
     storage: FatStorage,
+    /// A byte could not be read since `for_each_cluster` last looked.
+    read_failed: core::cell::Cell<bool>,
     bytes_per_sector: u32,
     sec_per_clus: u32,
     num_fats: u32,
@@ -232,39 +269,14 @@ impl FatVolume {
             FatStorage::Memory { len, .. } => *len,
             FatStorage::BlockDevice { total_len, .. } => *total_len,
         };
-        let rd = |off: usize| -> u8 {
-            match &storage {
-                FatStorage::Memory { img, len } => {
-                    if off >= *len {
-                        return 0;
-                    }
-                    unsafe { *(*img).add(off) }
-                }
-                FatStorage::BlockDevice {
-                    read_sector,
-                    total_len,
-                } => {
-                    if off >= *total_len {
-                        return 0;
-                    }
-                    let lba = (off / 512) as u64;
-                    let sector_off = off % 512;
-                    unsafe {
-                        let (cached_lba, cache_buf) = &mut *SECTOR_CACHE.0.get();
-                        if *cached_lba != lba {
-                            if !read_sector(lba, cache_buf) {
-                                return 0;
-                            }
-                            *cached_lba = lba;
-                        }
-                        cache_buf[sector_off]
-                    }
-                }
-            }
-        };
+        // All fields are in the first sector, whose end is read first.
+        let rd = |off: usize| -> u8 { storage.byte(off).unwrap_or(0) };
         let rd16 = |off: usize| -> u32 { rd(off) as u32 | (rd(off + 1) as u32) << 8 };
         let rd32 = |off: usize| -> u32 { rd16(off) | rd16(off + 2) << 16 };
 
+        if img_len >= 512 {
+            storage.byte(OFF_TRAIL_SIG)?;
+        }
         if img_len < 512 || rd(OFF_TRAIL_SIG) != 0x55 || rd(OFF_TRAIL_SIG + 1) != 0xAA {
             return Err(FatError::NotFat32);
         }
@@ -310,7 +322,7 @@ impl FatVolume {
             .ok_or(FatError::NotFat32)? as u32;
         let count_of_clusters = data_sectors / sec_per_clus;
         // sec 3.4.1: fewer than 65525 clusters is FAT12/16, not FAT32.
-        if count_of_clusters < 65525 {
+        if !(65525..=MAX_CLUSTERS).contains(&count_of_clusters) {
             return Err(FatError::NotFat32);
         }
         // sec 4.2: one 4-byte entry per cluster, plus FAT[0] and FAT[1].
@@ -326,6 +338,7 @@ impl FatVolume {
         }
         Ok(FatVolume {
             storage,
+            read_failed: core::cell::Cell::new(false),
             bytes_per_sector,
             sec_per_clus,
             num_fats,
@@ -353,36 +366,14 @@ impl FatVolume {
         }
     }
 
+    /// 0 for a byte that cannot be read: `for_each_cluster`, inside which all
+    /// of these are, then ends with `ReadFailed`.
     #[inline]
     fn u8_at(&self, off: usize) -> u8 {
-        match &self.storage {
-            FatStorage::Memory { img, len } => {
-                if off >= *len {
-                    return 0;
-                }
-                unsafe { *(*img).add(off) }
-            }
-            FatStorage::BlockDevice {
-                read_sector,
-                total_len,
-            } => {
-                if off >= *total_len {
-                    return 0;
-                }
-                let lba = (off / 512) as u64;
-                let sector_off = off % 512;
-                unsafe {
-                    let (cached_lba, cache_buf) = &mut *SECTOR_CACHE.0.get();
-                    if *cached_lba != lba {
-                        if !read_sector(lba, cache_buf) {
-                            return 0;
-                        }
-                        *cached_lba = lba;
-                    }
-                    cache_buf[sector_off]
-                }
-            }
-        }
+        self.storage.byte(off).unwrap_or_else(|_| {
+            self.read_failed.set(true);
+            0
+        })
     }
     #[inline]
     fn u16_at(&self, off: usize) -> u16 {
@@ -400,7 +391,7 @@ impl FatVolume {
         if cluster < 2 || cluster >= self.count_of_clusters + 2 {
             return 0x0FFF_FFFF;
         }
-        self.u32_at(self.fat_offset + cluster as usize * 4)
+        self.u32_at(self.fat_offset + cluster as usize * 4) & ENTRY_MASK
     }
 
     /// Byte offset of `cluster`'s first byte in the image.
@@ -420,9 +411,17 @@ impl FatVolume {
         self.sec_per_clus as usize * self.bytes_per_sector as usize
     }
 
+    /// `r`, or `ReadFailed` if a byte it was made from could not be read.
+    fn checked<T>(&self, r: Result<T, FatError>) -> Result<T, FatError> {
+        if self.read_failed.take() {
+            return Err(FatError::ReadFailed);
+        }
+        r
+    }
+
     /// Walk a FAT chain, calling `f` with the byte offset of each cluster.
-    /// The step budget (count_of_clusters + 2) makes an infinite chain
-    /// impossible: a loop or runaway chain is `ChainLoop`, never a hang.
+    /// At most `bytes` of it are walked, rounded up to clusters: a loop or
+    /// runaway chain is `ChainLoop`, never a hang.
     /// `f` returns `Ok(true)` to stop the whole walk. (A plain early return
     /// inside `f` only ended one cluster: read_dir then resumed in the next
     /// cluster, mid LFN run, and failed with BadLfn. It showed once the
@@ -430,23 +429,20 @@ impl FatVolume {
     fn for_each_cluster(
         &self,
         first: u32,
+        bytes: usize,
         mut f: impl FnMut(usize) -> Result<bool, FatError>,
     ) -> Result<(), FatError> {
+        self.read_failed.set(false);
         let mut c = first;
-        let budget = self.count_of_clusters + 2;
-        let mut steps = 0u32;
-        loop {
-            if steps > budget {
-                return Err(FatError::ChainLoop);
-            }
+        for _ in 0..bytes.div_ceil(self.cluster_bytes()) {
             if c < 2 || c >= self.count_of_clusters + 2 {
                 return Err(FatError::ClusterOutOfRange);
             }
             let off = self.cluster_offset(c)?;
-            if f(off)? {
+            if self.checked(f(off))? {
                 return Ok(());
             }
-            let next = self.fat_entry(c);
+            let next = self.checked(Ok(self.fat_entry(c)))?;
             if next >= EOC_MIN {
                 return Ok(());
             }
@@ -454,8 +450,8 @@ impl FatVolume {
                 return Err(FatError::ChainLoop);
             }
             c = next;
-            steps += 1;
         }
+        Err(FatError::ChainLoop)
     }
 
     /// Read a whole file (bounded by its directory size field, sec 5). The
@@ -469,15 +465,18 @@ impl FatVolume {
         if size > out.len() {
             return Err(FatError::BufferTooSmall);
         }
+        if size == 0 {
+            return Ok(0); // sec 5: an empty file has no cluster
+        }
         let cb = self.cluster_bytes();
         let mut written = 0usize;
-        self.for_each_cluster(e.first_cluster, |off| {
+        self.for_each_cluster(e.first_cluster, size, |off| {
             let take = core::cmp::min(cb, size - written);
             for i in 0..take {
                 out[written + i] = self.u8_at(off + i);
             }
             written += take;
-            Ok(false)
+            Ok(written == size)
         })?;
         if written < size {
             return Err(FatError::ChainLoop);
@@ -505,7 +504,7 @@ impl FatVolume {
         let to_read = core::cmp::min(out.len(), size - offset);
         let mut read_bytes = 0usize;
         let mut file_pos = 0usize;
-        self.for_each_cluster(first_cluster, |off| {
+        self.for_each_cluster(first_cluster, size, |off| {
             let clus_start = file_pos;
             let clus_end = file_pos + cb;
             let target_start = offset + read_bytes;
@@ -523,6 +522,9 @@ impl FatVolume {
             file_pos += cb;
             Ok(read_bytes >= to_read)
         })?;
+        if read_bytes < to_read {
+            return Err(FatError::ChainLoop); // not an early end of the file
+        }
         Ok(read_bytes)
     }
 
@@ -550,7 +552,7 @@ impl FatVolume {
         let mut lfn_seq_expected = 0u8;
         let mut lfn_checksum = 0u8;
 
-        self.for_each_cluster(cluster, |base| {
+        self.for_each_cluster(cluster, DIR_MAX_BYTES, |base| {
             for slot in 0..self.cluster_bytes() / DIRENT_SIZE {
                 let off = base + slot * DIRENT_SIZE;
                 let first = self.u8_at(off);
@@ -638,31 +640,18 @@ impl FatVolume {
                     // the misplaced LFN checksum byte. fsck.fat caught it,
                     // CI 37941316726.)
                     // Assemble the LFN: units up to the 0x0000 terminator
-                    // (sec 6.2), encoded as UTF-8. BMP only in this corpus;
-                    // surrogate units are rejected rather than half-decoded.
+                    // (sec 6.2), encoded as UTF-8. Half a surrogate pair is
+                    // no character: BadLfn.
+                    let units = &lfn_units[..lfn_have];
+                    let len = units.iter().position(|u| matches!(u, 0x0000 | 0xFFFF));
+                    let units = &units[..len.unwrap_or(lfn_have)];
+                    if units.len() > LFN_MAX_CHARS {
+                        return Err(FatError::NameTooLong);
+                    }
                     let mut w = 0usize;
-                    for &u in lfn_units.iter().take(lfn_have) {
-                        match u {
-                            0x0000 | 0xFFFF => break,
-                            0..=0x7F => {
-                                e.name[w] = u as u8;
-                                w += 1;
-                            }
-                            0x80..=0x7FF => {
-                                e.name[w] = 0xC0 | (u >> 6) as u8;
-                                e.name[w + 1] = 0x80 | (u & 0x3F) as u8;
-                                w += 2;
-                            }
-                            _ => {
-                                if (0xD800..0xE000).contains(&u) {
-                                    return Err(FatError::BadLfn);
-                                }
-                                e.name[w] = 0xE0 | (u >> 12) as u8;
-                                e.name[w + 1] = 0x80 | ((u >> 6) & 0x3F) as u8;
-                                e.name[w + 2] = 0x80 | (u & 0x3F) as u8;
-                                w += 3;
-                            }
-                        }
+                    for c in char::decode_utf16(units.iter().copied()) {
+                        let c = c.map_err(|_| FatError::BadLfn)?;
+                        w += c.encode_utf8(&mut e.name[w..]).len();
                     }
                     e.name_len = w;
                     e.had_lfn = true;
@@ -714,7 +703,8 @@ impl FatVolume {
     pub fn lookup(&self, cluster: u32, name: &str) -> Result<FatEntry, FatError> {
         let mut found = None;
         self.read_dir(cluster, &mut |e| {
-            if e.name_str() == name || e.name_str().eq_ignore_ascii_case(name) {
+            // The volume label is not a file (sec 5).
+            if !e.is_volume_label() && e.name_str().eq_ignore_ascii_case(name) {
                 found = Some(e.clone());
                 true
             } else {
@@ -736,7 +726,11 @@ impl FatVolume {
         while let Some(comp) = comps.next() {
             let entry = self.lookup(cur_cluster, comp)?;
             if entry.is_dir() {
-                cur_cluster = entry.first_cluster;
+                // sec 6.4: 0 in ".." means the root directory.
+                cur_cluster = match entry.first_cluster {
+                    0 if comp == ".." => self.root_cluster(),
+                    c => c,
+                };
             } else if comps.clone().next().is_some() {
                 return Err(FatError::NotADir);
             }
@@ -755,10 +749,18 @@ impl FatVolume {
     //   %2d:%02d " " [" " longname]
     // "." and ".." are listed and counted. Summary:
     //   "      " %3d " file" ('s' | ' ') "       " dotted_num(13) " bytes"
+    // `BufferTooSmall` when the listing does not fit in `out`.
     pub fn list_dir_mdir(&self, cluster: u32, out: &mut [u8]) -> Result<usize, FatError> {
         let mut w = 0usize;
         let mut files = 0u32;
         let mut bytes_total = 0u64;
+        // The longest line without a long name: 8 + 1 + 3 + 1, a size of up to
+        // 1 + 10, 1, a date of 10, 2, a time of 6, and 1 + 1 (long name, '\n').
+        const ROW_MAX: usize = 45;
+        // 6 + a count of up to 10 + 6 + 7, 20 digits in groups with 6 spaces,
+        // and 7.
+        const SUMMARY_MAX: usize = 62;
+        let mut fits = true;
         self.read_dir(cluster, &mut |e| {
             // Volume labels appear only in the "Volume in drive" header
             // (dir.c print_volume_label), never as file rows.
@@ -768,6 +770,10 @@ impl FatVolume {
             // dir.c list_file: "if(!all && (entry->dir.attr & 0x6)) return 0;"
             if e.is_hidden_or_system() {
                 return false;
+            }
+            if out.len() - w < ROW_MAX + e.name_len {
+                fits = false;
+                return true;
             }
             files += 1;
             let (base, ext) = e.short_display();
@@ -833,25 +839,24 @@ impl FatVolume {
             w += 1;
             false
         })?;
+        if !fits || out.len() - w < SUMMARY_MAX {
+            return Err(FatError::BufferTooSmall);
+        }
         // Summary, as real mdir prints it: 6 spaces, %3d (SPACE-padded),
         // " file" + 's' or ' ', 7 spaces, dotted_num width 13, " bytes".
         out[w..w + 6].copy_from_slice(b"      ");
         w += 6;
-        let mut num = [b' '; 3];
-        {
-            let mut v = files;
-            let mut i = 2usize;
-            loop {
-                num[i] = b'0' + (v % 10) as u8;
-                v /= 10;
-                if v == 0 || i == 0 {
-                    break;
-                }
-                i -= 1;
-            }
+        let mut num = [b' '; 10];
+        let mut at = num.len();
+        let mut v = files;
+        while v > 0 || at == num.len() {
+            at -= 1;
+            num[at] = b'0' + (v % 10) as u8;
+            v /= 10;
         }
-        out[w..w + 3].copy_from_slice(&num);
-        w += 3;
+        let num = &num[at.min(num.len() - 3)..];
+        out[w..w + num.len()].copy_from_slice(num);
+        w += num.len();
         out[w..w + 5].copy_from_slice(b" file");
         w += 5;
         out[w] = if files == 1 { b' ' } else { b's' };

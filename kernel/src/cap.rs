@@ -73,8 +73,8 @@ pub(crate) enum Resource {
     /// What it actually gates today: GATING NOTHING (Intel HDA tone driver planned for K5c).
     Audio,
     /// Read from the filesystem (the K3 read-only FAT32 path).
-    /// What it actually gates today: GATES TOKEN ONLY (in-kernel FAT16/FAT32 readers exist;
-    /// ring 3 user fd read syscalls are deferred to K6-0).
+    /// What it actually gates today: a ring 3 process opening and reading files
+    /// (`sys_open`, `sys_read` in proc.rs).
     FsRead,
     /// Write to the filesystem.
     /// What it actually gates today: a Linux program's private RAM files

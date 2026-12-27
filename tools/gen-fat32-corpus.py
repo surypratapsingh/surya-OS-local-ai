@@ -409,8 +409,9 @@ def build_image() -> tuple[bytes, list[dict]]:
     v.add(root, "projects", pack_83("PROJECTS", ""), ATTR_DIR, first=sub)
     cases.append({"case": "10-subdir", "kind": "dir", "lfn": "projects",
                   "short": "PROJECTS   "})
-    # nested: two levels deep
-    deep = v.new_dir(sub)
+    # nested: two levels deep. 1 KiB = 32 slots; 30 are used: 2 dot entries,
+    # 3 + 1 for case 12, 2 + 1 for case 15 and 20 + 1 for case 16.
+    deep = v.new_dir(sub, nbytes=1024)
     v.add(sub, "2026 january notes", pack_83("2026~1", ""), ATTR_DIR,
           first=deep)
     cases.append({"case": "11-nested-dir", "kind": "dir",
@@ -421,6 +422,18 @@ def build_image() -> tuple[bytes, list[dict]]:
                   "lfn": "nested file with a long name.txt",
                   "short": "NESTED~1 TXT", "size": 13,
                   **content_fields(b"deep content\n")})
+    # an empty file has first cluster 0 and size 0 (spec sec 5)
+    v.add(deep, "empty file.txt", pack_83("EMPTYF~1", "TXT"), 0)
+    cases.append({"case": "15-empty-file", "kind": "file",
+                  "lfn": "empty file.txt", "short": "EMPTYF~1 TXT",
+                  "size": 0, **content_fields(b"")})
+    # the longest name sec 6.1 allows, 255 characters: all 20 LFN slots
+    longest = "-".join(f"{i:03d}" for i in range(63)) + ".txt"
+    assert len(longest) == 255
+    v.add(deep, longest, pack_83("000-00~1", "TXT"), 0, b"longest name\n")
+    cases.append({"case": "16-lfn-255-chars", "kind": "file",
+                  "lfn": longest, "short": "000-00~1 TXT", "size": 13,
+                  **content_fields(b"longest name\n")})
     # empty directory (only dot entries)
     empty = v.new_dir(root)
     v.add(root, "empty directory", pack_83("EMPTY~1", ""), ATTR_DIR,

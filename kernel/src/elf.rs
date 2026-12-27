@@ -104,6 +104,8 @@ pub enum ElfError {
     EntryOutsideLoad,
     /// No PT_LOAD at all.
     NoLoadSegments,
+    /// `load` only: the segment does not fit in its staging slot.
+    SegmentTooLarge,
 }
 
 impl ElfError {
@@ -126,6 +128,7 @@ impl ElfError {
             ElfError::HasInterp => "has-interp",
             ElfError::EntryOutsideLoad => "entry-outside-load",
             ElfError::NoLoadSegments => "no-load-segments",
+            ElfError::SegmentTooLarge => "segment-too-large",
         }
     }
 }
@@ -281,12 +284,23 @@ pub fn parse(image: &[u8]) -> Result<(u64, ParseTables, usize), ElfError> {
     Ok((e_entry, loads, n_load))
 }
 
+/// Pages that a segment of `memsz` bytes at `vaddr` touches, or None if it
+/// does not fit in a staging slot.
+pub fn slot_pages(vaddr: u64, memsz: u64) -> Option<u64> {
+    let end = (vaddr % PAGE).checked_add(memsz)?;
+    (end <= SEGMENT_SLOT).then_some(end.div_ceil(PAGE))
+}
+
 /// Stage a validated image: for each PT_LOAD (sorted by p_vaddr), map the
 /// segment's slot page into the kernel-managed private area and copy file
 /// bytes + zero fill. Returns the evidence table. The image buffer must
 /// stay valid for the duration of the call (it is read, not retained).
 pub fn load(image: &[u8]) -> Result<LoadedImage, ElfError> {
     let (entry, loads, n) = parse(image)?;
+    // Before anything is mapped, so that a refusal leaves nothing behind.
+    for l in &loads[..n] {
+        slot_pages(l.1, l.4).ok_or(ElfError::SegmentTooLarge)?;
+    }
     let window = crate::paging::private_base() + LOAD_WINDOW;
     let mut out = LoadedImage {
         entry,
@@ -296,11 +310,7 @@ pub fn load(image: &[u8]) -> Result<LoadedImage, ElfError> {
     for (i, &(_, vaddr, foff, filesz, memsz, flags)) in loads.iter().enumerate().take(n) {
         let page_base = window + (i as u64) * SEGMENT_SLOT;
         let delta = vaddr % PAGE;
-        // One 4 KiB page per segment slot is mapped (segments in this
-        // slice's fixtures are < 1 page); larger segments would need
-        // consecutive pages, handled by the same loop below.
-        let pages = memsz.div_ceil(PAGE);
-        for p in 0..pages {
+        for p in 0..slot_pages(vaddr, memsz).unwrap_or(0) {
             let frame = pmm::alloc_frame().expect("elf: out of frames staging segment");
             pmm::zero_frame(frame);
             paging::map_page(page_base + p * PAGE, frame);

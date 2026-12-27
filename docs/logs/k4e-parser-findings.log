@@ -1,0 +1,66 @@
+K4e: the rest of the kernel parser review: frames freed twice, the segment loader, manifests (2026-12-27)
+Findings F5, F10, S1 and S2 of docs/reviews/kernel-parsers-claude-2026-12-26.log.
+
+- F10 (pmm.rs): a frame freed twice was put on the free list twice and then handed out to two owners. A free frame now
+  carries a mark. With the mark there, the list itself decides, because an owner can write the same bytes. Refused
+  loudly (panic), as the other misuses of free_frame are. No caller that does it was found.
+  Also the review's frame at physical 0: address 0 ends the list, so if the memory map called that frame usable, the count
+  of free frames was one too high. It is left out now. NOT TESTED: QEMU's map does not call it usable.
+- F5 (elf.rs load, used by the self-test only; programs are started by linux.rs, which refuses overlapping segments and
+  those outside the program area): a segment's pages are counted from its first byte to its last, and one that does not
+  fit in its slot is refused before memory is taken. Left: write+execute segments are accepted, as Linux does.
+- S1 (trust.rs): the fields of a signed manifest were taken from their first place in the text and the package was
+  called novad whatever its id. A manifest for another package, or for two, is refused (WrongPackage). The two new
+  fixtures are signed with the TEST key by tools/gen-test-key.py (OpenSSL through python's cryptography). The kernel
+  still has a STUB root key.
+- S2 (cap.rs): the comment of FsRead said that it gates nothing yet; it gates sys_open and sys_read.
+
+MISTAKE FOUND ON THE WAY: the first version left the marks on in a 2 MiB run handed out, so freeing one walked the whole
+free list 512 times. Every check passed; the boot just got slow (24 of 191 programs in 112 s). Fixed: 58 s for all, and
+a self-test row for it.
+
+$ qemu-system-x86_64 -M q35 -m 512M ... build/nova-selftest.hdd   (SeaBIOS; exit 33 = clean)
+exc gate:   54 checks passed, 0 failed, 1 SKIPPED (skips are not passes)
+mem gate:   42 checks passed, 0 failed
+fat gate:   40 checks passed, 0 failed
+rtc gate:   6 checks passed, 0 failed
+cap gate:   22 checks passed, 0 failed
+trust gate:  83 checks passed, 0 failed
+linux gate:  100 checks passed, 0 failed
+  ok    a frame freed twice is refused and not handed out twice
+  ok    a 2 MiB run handed out has no frame marked free
+  ok    load: a segment's pages counted from its first byte to its last
+  ok    negative: a segment of 1 TiB refused as segment-too-large, no memory used
+  ok    k4-t: signed manifest of another package does not start as novad
+  ok    k4-t: signed manifest of two packages refused
+
+$ python3 tools/check-k6-run.py build/k6 build/serial-k4e-selftest.log
+serial-k4e-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 104 tests, one test thread
+serial-k4e-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 104 tests, four test threads
+serial-k4e-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+
+8 FAULTS PLANTED one at a time, each built and booted; every one caught:
+twice: CAUGHT |   FAIL  a frame freed twice is refused and not handed out twice - accepted, or a frame in use taken for a free one
+;
+mark-only: CAUGHT |   FAIL  a frame freed twice is refused and not handed out twice - accepted, or a frame in use taken for a free one
+;  FAIL  frame count exactly restored after all phase-1 traffic - count drift at end of phase 1
+no-mark: CAUGHT |   FAIL  a frame freed twice is refused and not handed out twice - accepted, or a frame in use taken for a free one
+;
+run-marks: CAUGHT |   FAIL  a 2 MiB run handed out has no frame marked free - marks left: freeing it walks the free list 512 times
+;mem gate:   41 checks passed, 1 failed
+;
+pages: CAUGHT |   FAIL  load: a segment's pages counted from its first byte to its last - [Some(1), Some(1), Some(1), Some(2), Some(512), Some(512), None]
+;
+slot: CAUGHT | NOVA_FAULT: vector 14 at rip=0xffffffff80029565
+;
+other-pkg: CAUGHT |   FAIL  k4-t: signed manifest of another package does not start as novad - accepted, or refused for another reason
+;trust gate:  82 checks passed, 1 failed
+;
+two-pkg: CAUGHT |   FAIL  k4-t: signed manifest of two packages refused - accepted, or refused for another reason
+;trust gate:  82 checks passed, 1 failed
+;
+;mem gate:   41 checks passed, 1 failed
+;
+;
+("slot": the loader then writes to memory that is not mapped, vector 14, and the kernel halts.)

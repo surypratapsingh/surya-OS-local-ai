@@ -866,6 +866,8 @@ pub enum TrustError {
     SignatureRejected,
     DigestMismatch,
     UnknownCapability,
+    /// Signed, but not for `novad` alone.
+    WrongPackage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -993,6 +995,22 @@ pub fn verify_and_authenticate_package(
             return Err(TrustError::InvalidJson);
         }
     };
+
+    // The fields are taken from their first place in the text, which is right
+    // only with one package. A quote inside a JSON string is escaped, so this
+    // text is always a key.
+    let ids = manifest_json
+        .windows(5)
+        .filter(|key| *key == b"\"id\":")
+        .count();
+    if pkg_id != "novad" || ids != 1 {
+        sprintln!(
+            "trust: REJECTED package '{}': manifest names {} package(s), the kernel starts novad alone",
+            pkg_id,
+            ids
+        );
+        return Err(TrustError::WrongPackage);
+    }
 
     let sequence = match extract_json_u64(manifest_json, b"\"sequence\":") {
         Some(seq) => seq,

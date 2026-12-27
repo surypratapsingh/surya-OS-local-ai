@@ -102,6 +102,14 @@ class HandCountedTests(unittest.TestCase):
         self.assertEqual({"apps.open": (1, 2), "chat": (1, 4), "docs.create": (0, 1), "files.find": (2, 2),
                           "files.open": (0, 1), "time.now": (1, 1)}, result["per_capability"])
 
+    def test_an_empty_set_or_a_zero_limit_measures_nothing_and_is_not_a_pass(self) -> None:
+        empty = self.base / "empty.jsonl"
+        empty.write_text("", encoding="utf-8")
+        for extra in (["--set", str(empty)], ["--set", str(self.set), "--limit", "0"]):
+            args = ["--config", str(self.config), "--apps", str(self.apps)] + ([] if "--set" in extra else ["--set", str(self.set)]) + extra
+            status, text = _main(args)
+            self.assertEqual((2, True), (status, "no lines to score" in text))
+
     def test_report_exit_status_partial_runs_and_transcripts(self) -> None:
         transcript = self.base / "t.jsonl"
         status, text = _main(["--config", str(self.config), "--set", str(self.set), "--apps", str(self.apps),

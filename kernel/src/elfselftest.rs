@@ -346,6 +346,40 @@ pub fn run() {
         );
     }
 
+    // Pages counted by hand: from the page of the first byte to that of the last.
+    {
+        let cases: [(u64, u64, Option<u64>); 7] = [
+            (0x40_0000, 0x1000, Some(1)),
+            (0x40_0100, 0x1000, Some(2)),
+            (0x40_0FFF, 0x0001, Some(1)),
+            (0x40_0FFF, 0x1002, Some(3)),
+            (0x40_0000, 2 << 20, Some(512)),
+            (0x40_0001, 2 << 20, None),
+            (0x40_0001, u64::MAX, None),
+        ];
+        checkf!(
+            cases
+                .iter()
+                .all(|&(at, size, want)| elf::slot_pages(at, size) == want),
+            "load: a segment's pages counted from its first byte to its last",
+            "{:?}",
+            cases.map(|(at, size, _)| elf::slot_pages(at, size))
+        );
+        // p_memsz of the first segment, header at 64, field at +40.
+        let mut img = [0u8; 512];
+        let n = mini.len().min(img.len());
+        img[..n].copy_from_slice(&mini[..n]);
+        img[104..112].copy_from_slice(&(1u64 << 40).to_le_bytes());
+        let free = crate::pmm::frames_free();
+        let got = elf::load(&img[..n]).err();
+        checkf!(
+            got == Some(ElfError::SegmentTooLarge) && crate::pmm::frames_free() == free,
+            "negative: a segment of 1 TiB refused as segment-too-large, no memory used",
+            "got {:?}",
+            got
+        );
+    }
+
     // -- load + staged readback ----------------------------------------------
     match elf::load(mini) {
         Ok(img) => {

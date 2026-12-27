@@ -56,6 +56,12 @@ decay to a tenth, batch 32, 12 epochs, gradient norm clipped at 1, seed
 20261031. Training uses only +, -, *, / and square root (its own `exp`, see
 `src/math.rs`), so the same code and data give the same file on any machine.
 
+**Leak, removed 2026-12-27.** Until then `train.tsv` held lines that differ from hand-written ones only in
+case or punctuation ("launch steam?"): 79 of the 227 lines of `test.jsonl`, 28 of `test2`, 16 of `test3`,
+14 of `test4`, 6 of `test5`, 11 of the 57 of `dev-hand`, 3 of the 120 of `novacore/eval/commands.jsonl`, 0 of
+`test6`. The generator now compares tokens. Both files were made again and v6 was trained once more; that model
+replaced the old one by a rule written before its scores were seen (`docs/logs/n4g-leak-retrain.log`).
+
     python3 intent/data/generate.py
     cargo run --release --manifest-path intent/Cargo.toml --bin intent-train -- \
         train --train intent/data/train.tsv --dev intent/data/dev.tsv --out intent/model/nova-intent.bin
@@ -124,7 +130,7 @@ its changes, because a scored set becomes development data:
 | v1 | N4 | `data/test.jsonl` (gate not met) | `data/dev.tsv` (generated) |
 | v2 | N4b | `data/test2.jsonl` (gate not met) | `data/dev.tsv` (generated) |
 | v3 | N4c | `data/test3.jsonl` | `data/dev-hand.jsonl` (hand-written), smallest of 0.5 ... 0.95 with no chat line read as an action |
-| v6 | N4g | `data/test6.jsonl` (gate not met: 85 right, 2 wrong, 2 false actions) | `data/test3.jsonl`, `test4.jsonl`, `test5.jsonl` and `dev-hand.jsonl`, same rule |
+| v6 | N4g | `data/test6.jsonl` (gate not met: 85 right, 2 wrong, 2 false actions; the model without the leak, with the set already used: 81, 2, 2) | `data/test3.jsonl`, `test4.jsonl`, `test5.jsonl` and `dev-hand.jsonl`, same rule |
 
 v3 also draws half of all slot values from random words (`data/words.txt`,
 written once by `data/make_words.py` from Python's standard library sources)

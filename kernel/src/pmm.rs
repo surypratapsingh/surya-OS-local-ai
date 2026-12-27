@@ -15,6 +15,8 @@
 //! Structure: an intrusive LIFO free list. The 8-byte next pointer of each
 //! free frame is stored in the frame itself, accessed through the Limine
 //! higher-half direct map (HHDM) — no metadata allocation, O(1) alloc/free.
+//! The next 8 bytes say that the frame is free, so that one freed twice is
+//! noticed: on the list twice, it would be handed out to two owners.
 //!
 //! Concurrency: a plain spinlock. No interrupt sources are enabled yet (no
 //! PIC/APIC driver exists), so lock contention is impossible today; the lock
@@ -34,6 +36,9 @@ static mut USABLE_FRAMES: u64 = 0;
 static mut INITED: bool = false;
 static mut HHDM: u64 = 0;
 static LOCK: AtomicBool = AtomicBool::new(false);
+
+/// XOR the frame's address: the mark of a free frame, at its byte 8.
+const FREE_MARK: u64 = u64::from_le_bytes(*b"NOVAFREE");
 
 struct LockGuard;
 
@@ -72,6 +77,27 @@ unsafe fn ptr_write(va: u64, v: u64) {
 
 use core::ptr;
 
+/// Put `frame` at the head of the free list. The caller holds the lock and
+/// counts.
+unsafe fn push(frame: u64) {
+    phys_write(frame, FREE_HEAD);
+    phys_write(frame + 8, FREE_MARK ^ frame);
+    FREE_HEAD = frame;
+}
+
+/// Whether `frame` is on the free list. Its owner may have written the mark
+/// itself, so with the mark the list decides. The caller holds the lock.
+unsafe fn is_free(frame: u64) -> bool {
+    let mut at = FREE_HEAD;
+    if phys_read(frame + 8) != FREE_MARK ^ frame {
+        return false;
+    }
+    while at != 0 && at != frame {
+        at = phys_read(at);
+    }
+    at == frame
+}
+
 /// Scan the Limine memory map and chain every usable frame.
 pub fn init() {
     let hhdm = match limine::hhdm_offset() {
@@ -109,10 +135,11 @@ pub fn init() {
             let end = e.base + e.length;
             // A region that starts mid-frame: round up to the next frame.
             base += (FRAME_SIZE - (base % FRAME_SIZE)) % FRAME_SIZE;
+            // Address 0 is the end of the list, so that frame stays unused. (Up
+            // to base revision 2 Limine never calls it usable; we ask for 3.)
+            base = base.max(FRAME_SIZE);
             while base + FRAME_SIZE <= end {
-                // Store the old head INSIDE the frame being pushed.
-                phys_write(base, FREE_HEAD);
-                FREE_HEAD = base;
+                push(base);
                 n += 1;
                 base += FRAME_SIZE;
             }
@@ -138,33 +165,40 @@ pub fn alloc_frame() -> Option<u64> {
         }
         let frame = FREE_HEAD;
         FREE_HEAD = phys_read(frame);
+        phys_write(frame + 8, 0);
         FREE_COUNT -= 1;
         Some(frame)
     }
 }
 
-/// Return one frame to the free list. Misaligned or out-of-map frames are a
-/// caller bug: refuse loudly instead of corrupting the list.
+/// Return one frame to the free list. A misaligned frame, or one that is
+/// free already, is a caller bug: refuse loudly instead of corrupting the list.
 pub fn free_frame(frame: u64) {
+    if let Err(why) = try_free_frame(frame) {
+        panic!("pmm: free_frame {:#x}: {}", frame, why);
+    }
+}
+
+/// `free_frame` that says why not. Only the selftest calls it directly.
+pub fn try_free_frame(frame: u64) -> Result<(), &'static str> {
     let _g = LockGuard::new();
     unsafe {
-        assert!(INITED, "pmm: free_frame before init");
-        assert!(
-            frame.is_multiple_of(FRAME_SIZE) && frame != 0,
-            "pmm: free_frame misaligned {:#x}",
-            frame
-        );
-        let (cnt, cap) = (FREE_COUNT, USABLE_FRAMES);
-        assert!(
-            FREE_COUNT < USABLE_FRAMES,
-            "pmm: free_frame over-free (count {} of {})",
-            cnt,
-            cap
-        );
-        phys_write(frame, FREE_HEAD);
-        FREE_HEAD = frame;
+        if !INITED {
+            return Err("before init");
+        }
+        if !frame.is_multiple_of(FRAME_SIZE) || frame == 0 {
+            return Err("misaligned");
+        }
+        if FREE_COUNT >= USABLE_FRAMES {
+            return Err("more frees than frames");
+        }
+        if is_free(frame) {
+            return Err("free already");
+        }
+        push(frame);
         FREE_COUNT += 1;
     }
+    Ok(())
 }
 
 /// Allocate a contiguous, 2 MiB-aligned physical run of 512 frames, for
@@ -206,6 +240,11 @@ pub fn alloc_run_2m() -> Option<u64> {
                     } else {
                         phys_write(prev, after);
                     }
+                    // Their marks go, as in `alloc_frame`: `is_free` would walk
+                    // the whole list for each of them later.
+                    for i in 0..RUN {
+                        phys_write(low + i * FRAME_SIZE + 8, 0);
+                    }
                     FREE_COUNT -= RUN;
                     return Some(low);
                 }
@@ -237,8 +276,8 @@ pub fn free_run_2m(low: u64) {
         for i in 0..RUN {
             let f = low + i * FRAME_SIZE;
             assert!(FREE_COUNT < USABLE_FRAMES, "pmm: free_run_2m over-free");
-            phys_write(f, FREE_HEAD);
-            FREE_HEAD = f;
+            assert!(!is_free(f), "pmm: free_run_2m {:#x}: free already", f);
+            push(f);
             FREE_COUNT += 1;
         }
     }
