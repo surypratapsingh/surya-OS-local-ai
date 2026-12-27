@@ -1,0 +1,61 @@
+{"id": "edge-001", "lhs": "1000000000 + 1", "rhs": "1000000000", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-002", "lhs": "1000000000 + 1", "rhs": "1000000001", "true": true}
+{"id": "edge-003", "lhs": "1000000 + 0.0005", "rhs": "1000000", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-004", "lhs": "1000000 + 0.0005", "rhs": "1000000.0005", "true": true}
+{"id": "edge-005", "lhs": "9007199254740993", "rhs": "9007199254740992", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-006", "lhs": "9007199254740992 + 1", "rhs": "9007199254740993", "true": true}
+{"id": "edge-007", "lhs": "0.1 + 0.2", "rhs": "0.3", "true": true}
+{"id": "edge-008", "lhs": "0.1 + 0.2", "rhs": "0.30000000001", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-009", "lhs": "1/3", "rhs": "0.333333333333", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-010", "lhs": "1/3 + 1/6", "rhs": "1/2", "true": true}
+{"id": "edge-011", "lhs": "10^18 + 1", "rhs": "10^18", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-012", "lhs": "10^18 * 10", "rhs": "10^19", "true": true}
+{"id": "edge-013", "lhs": "2^200 + 1", "rhs": "2^200", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-014", "lhs": "2^200 * 2", "rhs": "2^201", "true": true}
+{"id": "edge-015", "lhs": "2^0.5 * 2^0.5", "rhs": "2", "true": true}
+{"id": "edge-016", "lhs": "sqrt(2)^2", "rhs": "2", "true": true}
+{"id": "edge-017", "lhs": "sqrt(2)", "rhs": "1.4142135624", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-018", "lhs": "pi", "rhs": "3.1415926536", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-019", "lhs": "sin(pi)", "rhs": "0", "true": true}
+{"id": "edge-020", "lhs": "sin(pi)", "rhs": "0.0000000000001", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-021", "lhs": "exp(1)", "rhs": "e", "true": true}
+{"id": "edge-022", "lhs": "ln(e^5)", "rhs": "5", "true": true}
+{"id": "edge-023", "lhs": "ln(e^5)", "rhs": "5.00000000001", "true": false, "counterexample": {}, "kind": "differ"}
+{"id": "edge-024", "lhs": "sqrt(10^10)", "rhs": "100000", "true": true}
+{"id": "edge-025", "lhs": "(-8)^3", "rhs": "-512", "true": true}
+{"id": "edge-026", "lhs": "2^(-3)", "rhs": "0.125", "true": true}
+{"id": "edge-027", "lhs": "1000000000000000*x + 1", "rhs": "1000000000000000*x", "true": false, "counterexample": {"x": "0"}, "kind": "differ"}
+{"id": "edge-028", "lhs": "1000000000000000*x + 1", "rhs": "1 + 1000000000000000*x", "true": true}
+{"id": "edge-029", "lhs": "100000000000000000*x + 1", "rhs": "100000000000000000*x", "true": false, "counterexample": {"x": "0"}, "kind": "differ"}
+{"id": "edge-030", "lhs": "10000000000*cos(x) + 1", "rhs": "10000000000*cos(x)", "true": false, "counterexample": {"x": "0"}, "kind": "differ"}
+{"id": "edge-031", "lhs": "10000000000*cos(x) + 1", "rhs": "1 + 10000000000*cos(x)", "true": true}
+{"id": "edge-032", "lhs": "100000000000000000*sin(x) + 1", "rhs": "100000000000000000*sin(x)", "true": false, "counterexample": {"x": "0"}, "kind": "differ"}
+{"id": "edge-033", "lhs": "10^40*cos(x) + 1", "rhs": "10^40*cos(x)", "true": false, "counterexample": {"x": "0"}, "kind": "differ"}
+{"id": "edge-034", "lhs": "10^40*cos(x)*2", "rhs": "2*10^40*cos(x)", "true": true}
+{"id": "edge-035", "lhs": "10000000000*exp(x) + sin(2*pi*x)", "rhs": "10000000000*exp(x)", "true": false, "counterexample": {"x": "7/3"}, "kind": "differ"}
+{"id": "edge-036", "lhs": "0.0000000001*x", "rhs": "0", "true": false, "counterexample": {"x": "1"}, "kind": "differ"}
+{"id": "edge-037", "lhs": "0.0000000001*x*10000000000", "rhs": "x", "true": true}
+{"id": "edge-038", "lhs": "x*y*1000000000000 + y", "rhs": "x*y*1000000000000", "true": false, "counterexample": {"x": "0", "y": "1"}, "kind": "differ"}
+{"id": "edge-039", "lhs": "x^2 + 0.0000001*x", "rhs": "x^2", "true": false, "counterexample": {"x": "1"}, "kind": "differ"}
+{"id": "edge-040", "lhs": "abs(x - 100)", "rhs": "100 - x", "true": false, "counterexample": {"x": "400"}, "kind": "differ"}
+{"id": "edge-041", "lhs": "abs(x - 100)", "rhs": "abs(100 - x)", "true": true}
+{"id": "edge-042", "lhs": "abs(x + 5000)", "rhs": "x + 5000", "true": false, "counterexample": {"x": "-6000"}, "kind": "differ"}
+{"id": "edge-043", "lhs": "abs(x^2 + 100)", "rhs": "x^2 + 100", "true": true}
+{"id": "edge-044", "lhs": "sqrt((x - 30)^2)", "rhs": "30 - x", "true": false, "counterexample": {"x": "49"}, "kind": "differ"}
+{"id": "edge-045", "lhs": "sqrt((x - 30)^2)", "rhs": "abs(x - 30)", "true": true}
+{"id": "edge-046", "lhs": "sqrt(x + 50)^2", "rhs": "x + 50", "true": false, "counterexample": {"x": "-400"}, "kind": "lhs"}
+{"id": "edge-047", "lhs": "sqrt(x^2 + 50)^2", "rhs": "x^2 + 50", "true": true}
+{"id": "edge-048", "lhs": "ln((x + 40)^2)", "rhs": "2*ln(x + 40)", "true": false, "counterexample": {"x": "-400"}, "kind": "rhs"}
+{"id": "edge-049", "lhs": "ln((x + 40)^2)", "rhs": "ln(abs(x + 40)^2)", "true": true}
+{"id": "edge-050", "lhs": "sqrt(300 - x)^2", "rhs": "300 - x", "true": false, "counterexample": {"x": "400"}, "kind": "lhs"}
+{"id": "edge-051", "lhs": "abs(x*y + 200)", "rhs": "x*y + 200", "true": false, "counterexample": {"x": "1", "y": "-400"}, "kind": "differ"}
+{"id": "edge-052", "lhs": "abs(3*x - 70)", "rhs": "70 - 3*x", "true": false, "counterexample": {"x": "49"}, "kind": "differ"}
+{"id": "edge-053", "lhs": "abs(x - y - 90)", "rhs": "90 + y - x", "true": false, "counterexample": {"x": "0", "y": "-400"}, "kind": "differ"}
+{"id": "edge-054", "lhs": "abs(x - y - 90)", "rhs": "abs(y - x + 90)", "true": true}
+{"id": "edge-055", "lhs": "(x^2 - 1)/(x - 1)", "rhs": "x + 1", "true": true, "gap": "lhs"}
+{"id": "edge-056", "lhs": "x/x", "rhs": "1", "true": true, "gap": "lhs"}
+{"id": "edge-057", "lhs": "(x^2 - y^2)/(x - y)", "rhs": "x + y", "true": true, "gap": "lhs"}
+{"id": "edge-058", "lhs": "(x^2 - 2401)/(x - 49)", "rhs": "x + 49", "true": true, "gap": "lhs"}
+{"id": "edge-059", "lhs": "(6*x^2 - 11*x - 7)/(3*x - 7)", "rhs": "2*x + 1", "true": true, "gap": "lhs"}
+{"id": "edge-060", "lhs": "1/(1/x)", "rhs": "x", "true": true, "gap": "lhs"}
+{"id": "edge-061", "lhs": "x^2 - x + x", "rhs": "x^2", "true": true}

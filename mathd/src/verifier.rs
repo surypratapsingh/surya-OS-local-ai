@@ -18,11 +18,21 @@
 //! side does not, the claim is Failed at that point. If neither side is
 //! defined, the point is skipped as before. The NOVA meaning of "true" is
 //! "equal at every real point where either side is defined".
+//!
+//! What is checked of that: 16 sample points, then the points of
+//! `exact::critical_points`. A claim without variables is compared as
+//! fractions, or within the rounding error of its own calculation. Not refuted:
+//! a side without a value at single points only (`identity_gap` finds those that
+//! are fractions), and for a claim with variables a difference below
+//! `VERIFIER_TOLERANCE` at every point tried.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::differentiator::differentiate;
 use crate::evaluator::eval_at;
+use crate::exact::{
+    bounded, critical_points, exact, has_long_decimal, Bounded, Exact, NoValue, Ratio,
+};
 use crate::parser::{BinOp, Expr, Function, UnaryOp};
 
 pub type Ast = Expr;
@@ -180,6 +190,12 @@ impl VerifierRng {
 /// Verify that two expressions `lhs` and `rhs` evaluate to identical values
 /// across at least `MIN_TEST_POINTS` random points drawn from sensible domains.
 pub fn verify_equivalence(lhs: &Ast, rhs: &Ast, vars: &[&str]) -> Verdict {
+    check_equivalence(lhs, rhs, vars, None)
+}
+
+/// `verify_equivalence`; for an integral, `lhs` is the derivative and
+/// `antiderivative` what it is the derivative of.
+fn check_equivalence(lhs: &Ast, rhs: &Ast, vars: &[&str], antiderivative: Option<&Ast>) -> Verdict {
     let mut rng = VerifierRng::new(0x9172_6305_4b5e_1101);
     let mut points_tested = 0;
     let mut max_relative_error: f64 = 0.0;
@@ -231,6 +247,9 @@ pub fn verify_equivalence(lhs: &Ast, rhs: &Ast, vars: &[&str]) -> Verdict {
                         expected: e,
                         got: g,
                     };
+                }
+                if let Some(refuted) = refute_constant(lhs, rhs) {
+                    return refuted;
                 }
                 return Verdict::Verified {
                     evidence: Evidence {
@@ -309,6 +328,9 @@ pub fn verify_equivalence(lhs: &Ast, rhs: &Ast, vars: &[&str]) -> Verdict {
         candidate_pool.push(pt);
     }
 
+    // Sample points at which a false claim of this kind would have shown.
+    let mut clear_points = 0;
+
     // Evaluate candidates
     for pt in candidate_pool {
         let eval_l = eval_at(lhs, &pt);
@@ -348,6 +370,20 @@ pub fn verify_equivalence(lhs: &Ast, rhs: &Ast, vars: &[&str]) -> Verdict {
                     };
                 }
 
+                let at = surely(&pt);
+                if let (Ok(l), Ok(r)) = (bounded(lhs, &at), bounded(rhs, &at)) {
+                    if certainly_differ(l, r) {
+                        return Verdict::Failed {
+                            counterexample: pt,
+                            expected: e,
+                            got: g,
+                        };
+                    }
+                    if is_clear(l, r) {
+                        clear_points += 1;
+                    }
+                }
+
                 points_tested += 1;
                 max_relative_error = max_relative_error.max(rel_err);
 
@@ -380,6 +416,16 @@ pub fn verify_equivalence(lhs: &Ast, rhs: &Ast, vars: &[&str]) -> Verdict {
     }
 
     if points_tested >= MIN_TEST_POINTS {
+        match refute(lhs, rhs, vars, antiderivative) {
+            Err(refuted) => return refuted,
+            Ok(passed) if clear_points + passed.agreeing < MIN_TEST_POINTS => {
+                return Verdict::Unverifiable {
+                    reason: "a term of the claim is lost in rounding at the points tested"
+                        .to_string(),
+                }
+            }
+            Ok(_) => {}
+        }
         Verdict::Verified {
             evidence: Evidence {
                 points_tested,
@@ -394,6 +440,214 @@ pub fn verify_equivalence(lhs: &Ast, rhs: &Ast, vars: &[&str]) -> Verdict {
             ),
         }
     }
+}
+
+// ---------------------------------------------------------------- A second look at claims that passed
+
+/// `pt` with every value taken as exact.
+fn surely(pt: &Point) -> HashMap<String, Bounded> {
+    pt.iter()
+        .map(|(name, v)| (name.clone(), Bounded::sure(*v)))
+        .collect()
+}
+
+/// The two values differ by more than rounding explains. Differences up to
+/// `VERIFIER_TOLERANCE` are let through: `tests/mutant_kills.rs` (M09) asks for
+/// `x + 1 / 100000000000 == x` to be Verified.
+fn certainly_differ(l: Bounded, r: Bounded) -> bool {
+    let diff = (l.value - r.value).abs() * (1.0 - 1e-9);
+    diff > l.error + r.error && diff > VERIFIER_TOLERANCE
+}
+
+/// Agreement here is evidence: no term was lost, and rounding is small.
+fn is_clear(l: Bounded, r: Bounded) -> bool {
+    let scale = r.value.abs().max(1.0);
+    !l.lost_a_term && !r.lost_a_term && l.error + r.error <= VERIFIER_TOLERANCE * scale
+}
+
+/// One side of a claim at a point given as fractions.
+enum Look {
+    Exact(Ratio),
+    Rounded(Bounded),
+    Undefined,
+    Unsure,
+}
+
+fn look(expr: &Ast, at: &BTreeMap<String, Ratio>) -> Look {
+    match exact(expr, at) {
+        Exact::Value(v) => return Look::Exact(v),
+        Exact::Undefined => return Look::Undefined,
+        Exact::Unknown => {}
+    }
+    let at = at
+        .iter()
+        .map(|(name, v)| (name.clone(), Bounded::of(*v)))
+        .collect();
+    match bounded(expr, &at) {
+        Ok(v) => Look::Rounded(v),
+        Err(NoValue::Undefined) => Look::Undefined,
+        Err(NoValue::Unsure) => Look::Unsure,
+    }
+}
+
+impl Look {
+    fn value(&self) -> Option<Bounded> {
+        match self {
+            Look::Exact(v) => Some(Bounded::of(*v)),
+            Look::Rounded(v) => Some(*v),
+            Look::Undefined | Look::Unsure => None,
+        }
+    }
+}
+
+/// What the critical points say about a claim they do not refute.
+struct Passed {
+    /// Different points at which both sides are the same fraction.
+    agreeing: usize,
+    /// A single point at which one side has no value and the other has.
+    gap: Option<(Point, Side)>,
+}
+
+/// The side without a value and the value of the other, if exactly one side
+/// certainly has none. An integral claims that F' = f where f is defined, so a
+/// point without f does not count, nor one where only the formula for F' has no
+/// value although F has one (x*sqrt(x) at 0).
+fn one_sided(
+    l: &Look,
+    r: &Look,
+    at: &BTreeMap<String, Ratio>,
+    antiderivative: Option<&Ast>,
+) -> Option<(Side, Bounded)> {
+    match (l, r) {
+        (Look::Undefined, _) => {
+            let counts = antiderivative.is_none_or(|f| matches!(look(f, at), Look::Undefined));
+            r.value().filter(|_| counts).map(|v| (Side::Lhs, v))
+        }
+        (_, Look::Undefined) => l
+            .value()
+            .filter(|_| antiderivative.is_none())
+            .map(|v| (Side::Rhs, v)),
+        _ => None,
+    }
+}
+
+/// Tries to refute a claim at its critical points; `Err` is the refutation.
+///
+/// One side without a value refutes a claim if it has none just next to the
+/// point either. At a single point, as x = 1 for (x^2 - 1)/(x - 1) == x + 1, it
+/// is reported as a gap: `fixtures/generate.py` (`_strict_counterexample`)
+/// counts such claims as true.
+fn refute(
+    lhs: &Ast,
+    rhs: &Ast,
+    vars: &[&str],
+    antiderivative: Option<&Ast>,
+) -> Result<Passed, Verdict> {
+    let mut agreeing = BTreeSet::new();
+    let mut gap = None;
+    for at in critical_points(&[lhs, rhs], vars) {
+        let (l, r) = (look(lhs, &at), look(rhs, &at));
+        let point = || -> Point { at.iter().map(|(n, v)| (n.clone(), v.to_f64())).collect() };
+        if let Some((undefined, defined)) = one_sided(&l, &r, &at, antiderivative) {
+            let wide = [1, -1].iter().any(|&sign| {
+                next_to(&at, sign).is_some_and(|near| {
+                    let (l, r) = (look(lhs, &near), look(rhs, &near));
+                    one_sided(&l, &r, &near, antiderivative).map(|(side, _)| side)
+                        == Some(undefined)
+                })
+            });
+            if wide {
+                return Err(Verdict::FailedDomain {
+                    counterexample: point(),
+                    undefined,
+                    defined_value: defined.value,
+                });
+            }
+            gap.get_or_insert((point(), undefined));
+            continue;
+        }
+        let differ = match (&l, &r) {
+            (Look::Exact(a), Look::Exact(b)) if a == b => {
+                agreeing.insert(at);
+                continue;
+            }
+            (Look::Exact(a), Look::Exact(b)) => match a.minus(*b) {
+                Some(d) => d.to_f64().abs() > VERIFIER_TOLERANCE,
+                None => certainly_differ(Bounded::of(*a), Bounded::of(*b)),
+            },
+            _ => match (l.value(), r.value()) {
+                (Some(a), Some(b)) => certainly_differ(a, b),
+                _ => false,
+            },
+        };
+        if let (true, Some(got), Some(expected)) = (differ, l.value(), r.value()) {
+            return Err(Verdict::Failed {
+                counterexample: point(),
+                expected: expected.value,
+                got: got.value,
+            });
+        }
+    }
+    Ok(Passed {
+        agreeing: agreeing.len(),
+        gap,
+    })
+}
+
+/// A point close to `at`, every variable moved by a different amount, so that
+/// it leaves any line or curve that `at` is on.
+fn next_to(at: &BTreeMap<String, Ratio>, sign: i128) -> Option<BTreeMap<String, Ratio>> {
+    at.iter()
+        .zip(0i128..)
+        .map(|((name, v), i)| Some((name.clone(), v.plus(Ratio::new(sign, 61 + 7 * i)?)?)))
+        .collect()
+}
+
+/// A single point at which one side of an identity has no value and the other
+/// has, for a claim that is Verified all the same.
+pub fn identity_gap(lhs: &Ast, rhs: &Ast) -> Option<(Point, Side)> {
+    let mut vars = BTreeSet::new();
+    extract_variables(lhs, &mut vars);
+    extract_variables(rhs, &mut vars);
+    let vars: Vec<&str> = vars.iter().map(|s| s.as_str()).collect();
+    refute(lhs, rhs, &vars, None).ok()?.gap
+}
+
+/// A claim without variables is one calculation, so nothing but its own
+/// rounding error excuses a difference. `None`: the claim stands.
+fn refute_constant(lhs: &Ast, rhs: &Ast) -> Option<Verdict> {
+    let nowhere = BTreeMap::new();
+    let (l, r) = (look(lhs, &nowhere), look(rhs, &nowhere));
+    let same = match (&l, &r) {
+        (Look::Exact(a), Look::Exact(b)) => Some(a == b),
+        _ => None,
+    };
+    if same == Some(true) {
+        return None;
+    }
+    let unverifiable = |reason: &str| {
+        Some(Verdict::Unverifiable {
+            reason: reason.to_string(),
+        })
+    };
+    let (Some(got), Some(expected)) = (l.value(), r.value()) else {
+        return unverifiable("the calculation is too close to the edge of a domain");
+    };
+    let diff = (got.value - expected.value).abs() * (1.0 - 1e-9);
+    if same == Some(false) || diff > got.error + expected.error {
+        return Some(Verdict::Failed {
+            counterexample: Point::new(),
+            expected: expected.value,
+            got: got.value,
+        });
+    }
+    if has_long_decimal(lhs) || has_long_decimal(rhs) {
+        return unverifiable("a decimal in the claim has more digits than can be kept");
+    }
+    if !is_clear(got, expected) {
+        return unverifiable("a term of the claim is lost in rounding");
+    }
+    None
 }
 
 // ---------------------------------------------------------------- The 4 verifiers
@@ -412,7 +666,7 @@ pub fn verify_integral(integrand: &Ast, claimed_antiderivative: &Ast, var: &str)
 
     let vars_vec: Vec<&str> = vars_set.iter().map(|s| s.as_str()).collect();
     // LHS: derivative of claimed antiderivative, RHS: integrand
-    verify_equivalence(&deriv, integrand, &vars_vec)
+    check_equivalence(&deriv, integrand, &vars_vec, Some(claimed_antiderivative))
 }
 
 /// Verify that `lhs` and `rhs` are algebraically equivalent across all named `vars`.
@@ -524,6 +778,14 @@ pub fn verify_equation_solution(equation: &Equation, claimed_roots: &[f64], var:
                         };
                     }
 
+                    if root_certainly_wrong(equation, &pt) {
+                        return Verdict::Failed {
+                            counterexample: pt,
+                            expected: rhs_val,
+                            got: lhs_val,
+                        };
+                    }
+
                     total_points_tested += 1;
                     max_relative_error = max_relative_error.max(rel_err);
                 }
@@ -602,6 +864,14 @@ pub fn verify_equation_solution(equation: &Equation, claimed_roots: &[f64], var:
                             };
                         }
 
+                        if root_certainly_wrong(equation, &pt) {
+                            return Verdict::Failed {
+                                counterexample: pt,
+                                expected: rhs_val,
+                                got: lhs_val,
+                            };
+                        }
+
                         root_points_tested += 1;
                         max_relative_error = max_relative_error.max(rel_err);
                         if root_points_tested >= MIN_TEST_POINTS {
@@ -643,6 +913,20 @@ pub fn verify_equation_solution(equation: &Equation, claimed_roots: &[f64], var:
             points_tested: total_points_tested,
             max_relative_error,
         },
+    }
+}
+
+/// The sides differ at `pt` by more than rounding explains, the rounding of the
+/// root itself included. Differences up to `VERIFIER_TOLERANCE` are let through,
+/// because roots are often given as decimals.
+fn root_certainly_wrong(equation: &Equation, pt: &Point) -> bool {
+    let at = pt
+        .iter()
+        .map(|(name, v)| (name.clone(), Bounded::rounded(*v)))
+        .collect();
+    match (bounded(&equation.lhs, &at), bounded(&equation.rhs, &at)) {
+        (Ok(l), Ok(r)) => certainly_differ(l, r),
+        _ => false,
     }
 }
 

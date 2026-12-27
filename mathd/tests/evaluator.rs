@@ -15,6 +15,7 @@
 //! evaluate using f64::consts::PI and match the oracle evaluated at
 //! float(math.pi) within the relative gate.
 
+use mathd::exact::{bounded, Bounded, NoValue};
 use mathd::{eval_at, parse, EvalError};
 use std::collections::HashMap;
 use std::fs;
@@ -498,4 +499,50 @@ fn json_reader_behaves() {
     ] {
         assert!(parse_json(bad).is_err(), "{:?} should not parse", bad);
     }
+}
+
+/// `exact::bounded` promises that the true value is within `error` of `value`.
+/// The true values are mpmath's, at 35 digits, rounded once to f64 by the
+/// fixture (hence the one extra ulp). The bounds must be useful as well: a
+/// bound of 1 everywhere would also be true.
+#[test]
+fn error_bounds_hold_for_the_sympy_fixtures() {
+    let mut inside = 0usize;
+    let mut tight = 0usize;
+    let mut without_value = 0usize;
+    for c in load_cases() {
+        let ast = parse(&c.expr).expect("fixture parses");
+        let at = c
+            .bindings
+            .iter()
+            .map(|(name, v)| (name.clone(), Bounded::sure(*v)))
+            .collect();
+        match (bounded(&ast, &at), c.expected) {
+            (Ok(b), Some(want)) => {
+                let off = (b.value - want).abs();
+                assert!(
+                    off <= b.error + want.abs() * f64::EPSILON,
+                    "{:?} at {:?}: {:e} is off by {off:e}, the bound says {:e}",
+                    c.expr,
+                    c.bindings,
+                    b.value,
+                    b.error
+                );
+                inside += 1;
+                tight += usize::from(b.error <= 1e-9 * want.abs().max(1.0));
+            }
+            (Ok(b), None) => panic!("{:?} has no value, got {b:?}", c.expr),
+            (Err(_), None) => without_value += 1,
+            (Err(e), Some(want)) => {
+                // Allowed only as "cannot tell", never as "has no value".
+                assert_eq!(e, NoValue::Unsure, "{:?} is {want}", c.expr);
+            }
+        }
+    }
+    println!("{inside} values inside their bounds, {tight} of them with a bound below 1e-9; {without_value} without a value");
+    assert!(
+        inside >= 2100 && tight * 100 >= inside * 95,
+        "{inside} {tight}"
+    );
+    assert!(without_value >= 140, "{without_value}");
 }

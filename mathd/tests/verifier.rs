@@ -1355,3 +1355,33 @@ fn integer_mutations_do_not_overflow_at_the_i64_limit() {
     let max = parse("9223372036854775807").unwrap();
     assert_eq!(generate_expression_mutations(&max).len(), 2);
 }
+
+/// A sum is a tree as deep as it is long, and everything that walks it recurses.
+/// The longest one the parser takes is verified on the 2 MiB of stack that a
+/// thread gets; one term more is an error with a message.
+#[test]
+fn long_sums_are_an_error_not_a_crash() {
+    let chain = |op: &str, operators: usize| vec!["x"; operators + 1].join(op);
+    let on_a_small_stack = move || {
+        for op in ["+", "-", "*", "/"] {
+            let longest = parse(&chain(op, 200)).unwrap();
+            // What it adds up to does not matter here, only that it comes back.
+            verify_identity(&longest, &longest, &[]);
+            let e = parse(&chain(op, 201)).unwrap_err();
+            assert!(e.message.contains("operators"), "{}", e.message);
+            // Derivatives of long products are slow, so a shorter one.
+            let half = parse(&chain(op, 100)).unwrap();
+            verify_integral(&half, &half, "x");
+        }
+        let sum = parse(&chain("+", 200)).unwrap();
+        let times = |n: &str| verify_identity(&sum, &parse(n).unwrap(), &[]);
+        assert!(times("201*x").is_verified());
+        assert!(!times("200*x").is_verified());
+    };
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(on_a_small_stack)
+        .unwrap()
+        .join()
+        .unwrap();
+}

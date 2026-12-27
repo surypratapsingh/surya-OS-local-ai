@@ -23,8 +23,8 @@ use mathd::ledger::{
 };
 use mathd::parse;
 use mathd::verifier::{
-    verify_equation_solution, verify_factorisation, verify_identity, verify_integral, Equation,
-    Verdict,
+    identity_gap, verify_equation_solution, verify_factorisation, verify_identity, verify_integral,
+    Equation, Side, Verdict,
 };
 
 // ---------------------------------------------------------------------------
@@ -518,6 +518,13 @@ pub fn append_ledger_entry<P: AsRef<Path>>(path: P, entry: &LedgerEntry) -> io::
 // Printing & Reporting
 // ---------------------------------------------------------------------------
 
+fn side_name(side: Side) -> &'static str {
+    match side {
+        Side::Lhs => "lhs",
+        Side::Rhs => "rhs",
+    }
+}
+
 pub fn print_verdict(verdict: &Verdict) {
     match verdict {
         Verdict::Verified { evidence } => {
@@ -551,11 +558,7 @@ pub fn print_verdict(verdict: &Verdict) {
             for (k, v) in counterexample {
                 println!("    {} = {:.10}", k, v);
             }
-            let side = match undefined {
-                mathd::verifier::Side::Lhs => "lhs",
-                mathd::verifier::Side::Rhs => "rhs",
-            };
-            println!("  undefined: {}", side);
+            println!("  undefined: {}", side_name(*undefined));
             println!("  defined_value: {:.10}", defined_value);
         }
         Verdict::Unverifiable { reason } => {
@@ -1394,6 +1397,14 @@ fn main() {
         });
         let verdict = verify_identity(&lhs, &rhs, &[]);
         print_verdict(&verdict);
+        if verdict.is_verified() {
+            if let Some((point, side)) = identity_gap(&lhs, &rhs) {
+                println!("Note: the {} has no value at:", side_name(side));
+                for (name, v) in point {
+                    println!("  {} = {}", name, v);
+                }
+            }
+        }
         match verdict {
             Verdict::Verified { .. } => std::process::exit(0),
             Verdict::Failed { .. } | Verdict::FailedDomain { .. } => std::process::exit(2),
