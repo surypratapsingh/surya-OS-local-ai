@@ -93,8 +93,30 @@ fn has_line(buf: &[u8], want: &[u8]) -> bool {
     buf.split(|&b| b == b'\n').any(|l| l == want)
 }
 
+/// A BPB whose FAT area (num_fats * fat_sectors) exceeds u32 must be
+/// refused, not halt the kernel in the geometry arithmetic.
+fn check_attach_overflow() {
+    let mut bpb = [0u8; 512];
+    bpb[510] = 0x55;
+    bpb[511] = 0xAA;
+    bpb[11..13].copy_from_slice(&512u16.to_le_bytes());
+    bpb[13] = 1; // sectors per cluster
+    bpb[14..16].copy_from_slice(&32u16.to_le_bytes());
+    bpb[16] = 4; // FATs
+    bpb[32..36].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // TotSec32
+    bpb[36..40].copy_from_slice(&0x4000_0000u32.to_le_bytes()); // FATSz32
+    bpb[44..48].copy_from_slice(&2u32.to_le_bytes()); // RootClus
+    let r = FatVolume::attach(bpb.as_ptr(), bpb.len());
+    check(
+        matches!(r, Err(FatError::NotFat32)),
+        "attach: 4 FATs of 0x40000000 sectors refused (u32 overflow), no halt",
+        "attach did not return NotFat32",
+    );
+}
+
 pub fn run() {
     sprintln!("fat gate:   mounting the embedded FAT32 corpus (limine module)");
+    check_attach_overflow();
 
     let v = match mount() {
         Some(v) => v,
