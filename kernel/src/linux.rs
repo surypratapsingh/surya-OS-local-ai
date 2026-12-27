@@ -82,6 +82,9 @@ pub const ESPIPE: i64 = -29;
 pub const ENOTEMPTY: i64 = -39;
 pub const ENOSYS: i64 = -38;
 const EOPNOTSUPP: i64 = -95;
+pub const ELOOP: i64 = -40;
+pub const ENXIO: i64 = -6;
+const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
 
 const PF_X: u32 = 1;
 const PF_W: u32 = 2;
@@ -221,8 +224,20 @@ extern "C" fn linux_dispatch(
         0 => fs::read(a1, a2, a3),
         2 => fs::openat(AT_FDCWD, a1, a2, a3),
         3 => fs::close(a1),
-        4 | 6 => fs::stat(AT_FDCWD, a1, a2),
-        262 => fs::stat(a1, a2, a3),
+        4 => fs::stat(AT_FDCWD, a1, a2, 0),
+        6 => fs::stat(AT_FDCWD, a1, a2, AT_SYMLINK_NOFOLLOW),
+        262 => fs::stat(a1, a2, a3, a4),
+        21 => fs::access(AT_FDCWD, a1, a2),
+        269 => fs::access(a1, a2, a3),
+        73 => fs::flock(a1, a2),
+        88 => fs::symlink(a1, AT_FDCWD, a2),
+        266 => fs::symlink(a1, a2, a3),
+        133 => fs::mknod(AT_FDCWD, a1, a2),
+        259 => fs::mknod(a1, a2, a3),
+        92 | 94 => fs::chown(Some(a1), 0, a2, a3),
+        93 => fs::chown(None, a1, a2, a3),
+        137 => fs::statfs(Some(a1), 0, a2),
+        138 => fs::statfs(None, a1, a2),
         5 => fs::fstat(a1, a2),
         7 => sys_poll(a1, a2, a3),
         8 => fs::lseek(a1, a2, a3),
@@ -246,11 +261,12 @@ extern "C" fn linux_dispatch(
         82 => fs::rename(a1, a2),
         83 => fs::mkdir(a1, a2),
         90 => fs::chmod(a1, a2),
-        280 => fs::utimens(a1, a2, a3),
+        280 => fs::utimens(a1, a2, a3, a4),
         91 => fs::fchmod(a1, a2),
         95 => fs::umask(a1),
         84 => fs::unlinkat(AT_FDCWD, a1, AT_REMOVEDIR),
-        89 => fs::readlink(a1, a2, a3),
+        89 => fs::readlink(AT_FDCWD, a1, a2, a3),
+        267 => fs::readlink(a1, a2, a3, a4),
         // The same user as in the auxiliary vector (proc.rs).
         102 | 104 | 107 | 108 => 1000,
         // sendfile and epoll_create1: callers fall back to read and poll.
@@ -264,6 +280,9 @@ extern "C" fn linux_dispatch(
         25 => sys_mremap(a1, a2, a3),
         97 => sys_prlimit(0, a1, 0, a2), // getrlimit
         302 => sys_prlimit(a1, a2, a3, a4),
+        // The owner is sovereign: no program has a network.
+        41 | 53 => EACCES,     // socket, socketpair
+        112 => cur.pid as i64, // setsid: there is no terminal to leave
         39 => cur.pid as i64,
         56 => threads::clone(a1, a2, a3, a4, a5),
         58 => threads::vfork(0),

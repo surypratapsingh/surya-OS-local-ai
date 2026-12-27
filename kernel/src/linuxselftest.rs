@@ -468,7 +468,77 @@ fn run_hostile() -> (u64, u64) {
             [KERNEL, 0, 8, 0],
             14,
         ),
-        // These three are rules of Nucleus, not of Linux.
+        (
+            "symlink, text in the kernel",
+            rw,
+            88,
+            [KERNEL, 0x40_0000, 0, 0],
+            14,
+        ),
+        (
+            "symlink, name in the kernel",
+            rw,
+            88,
+            [0x40_0000, KERNEL, 0, 0],
+            14,
+        ),
+        (
+            "mkfifo, name in the kernel",
+            rw,
+            133,
+            [KERNEL, 0o010600, 0, 0],
+            14,
+        ),
+        ("access, path in the kernel", rw, 21, [KERNEL, 0, 0, 0], 14),
+        ("access, mode 8", rw, 21, [0x40_0000, 8, 0, 0], 22),
+        (
+            "readlink into 0 bytes",
+            rw,
+            89,
+            [0x40_0000, 0x40_0000, 0, 0],
+            22,
+        ),
+        (
+            "fstatfs, answer into the kernel",
+            rw,
+            138,
+            [1, KERNEL, 0, 0],
+            14,
+        ),
+        ("flock of a closed descriptor", rw, 73, [9999, 2, 0, 0], 9),
+        ("flock, no such operation", rw, 73, [1, 3, 0, 0], 22),
+        // The rest are rules of Nucleus, not of Linux.
+        (
+            "symlink without fs:write",
+            none,
+            88,
+            [0x40_0000, 0x40_0000, 0, 0],
+            13,
+        ),
+        (
+            "mkfifo without fs:write",
+            none,
+            133,
+            [0x40_0000, 0o010600, 0, 0],
+            13,
+        ),
+        (
+            "chown without fs:write",
+            none,
+            92,
+            [0x40_0000, 1000, 1000, 0],
+            13,
+        ),
+        ("access without fs:read", none, 21, [0x40_0000, 0, 0, 0], 13),
+        (
+            "statfs without fs:read",
+            none,
+            137,
+            [0x40_0000, 0, 0, 0],
+            13,
+        ),
+        ("a device file", rw, 133, [0x40_0000, 0o020600, 0x103, 0], 1),
+        ("a network socket", rw, 41, [2, 1, 0, 0], 13),
         ("chmod without fs:write", none, 90, [0x40_0000, 0, 0, 0], 13),
         (
             "utimensat without fs:write",
@@ -481,6 +551,19 @@ fn run_hostile() -> (u64, u64) {
     ] {
         check(one_call(caps, nr, args) == errno(want), what);
     }
+
+    // fd = open(0x400000, O_CREAT | O_RDWR); lseek(fd, 16 MiB); write 1 byte
+    let r = run_code_with(
+        rw,
+        &with_exit(&[
+            0xbf, 0x0, 0x0, 0x40, 0x0, 0xbe, 0x42, 0x0, 0x0, 0x0, 0xba, 0xff, 0x1, 0x0, 0x0, 0xb8,
+            0x2, 0x0, 0x0, 0x0, 0xf, 0x5, 0x89, 0xc7, 0xbe, 0x0, 0x0, 0x0, 0x1, 0x31, 0xd2, 0xb8,
+            0x8, 0x0, 0x0, 0x0, 0xf, 0x5, 0xbe, 0x0, 0x0, 0x40, 0x0, 0xba, 0x1, 0x0, 0x0, 0x0,
+            0xb8, 0x1, 0x0, 0x0, 0x0, 0xf, 0x5,
+        ])
+        .0,
+    );
+    check(r == errno(27), "a file above 16 MiB is -EFBIG");
 
     // Child processes (K6-11). mov eax, 58; syscall (vfork)
     const VFORK: [u8; 7] = [0xB8, 58, 0, 0, 0, 0x0F, 0x05];
@@ -678,12 +761,48 @@ pub fn run() -> (u64, u64) {
     sprintln!("linux gate:  static Linux programs in ring 3 (K6-8)");
     let (passed, failed) = run_hostile();
     sprintln!("linux gate:  {} checks passed, {} failed", passed, failed);
-    if module("PYTHON.ELF").is_some() {
+    if module("RUNS.TXT").is_some() {
+        run_listed();
+    } else if module("PYTHON.ELF").is_some() {
         run_python();
     } else {
         run_programs();
     }
     (passed, failed)
+}
+
+/// The runs of RUNS.TXT, `label<TAB>module<TAB>argument...` per line
+/// (scripts/test-k6-novacore.sh), with every file and process capability.
+fn run_listed() {
+    let caps = CapSet::from_manifest(&[
+        ("fs:read", true),
+        ("fs:write", true),
+        ("process:spawn", true),
+    ])
+    .unwrap_or(CapSet::new());
+    let free_before = pmm::frames_free();
+    let list = module("RUNS.TXT").and_then(|t| core::str::from_utf8(t).ok());
+    for line in list.unwrap_or("").lines() {
+        let mut parts = line.split('\t');
+        let (Some(label), Some(name)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let mut argv = [""; 8];
+        let mut n = 0;
+        for (to, arg) in argv.iter_mut().zip(parts) {
+            *to = arg;
+            n += 1;
+        }
+        match module(name) {
+            Some(image) => run_one(label, caps, image, &argv[..n]),
+            None => sprintln!("K6_RUN_END {} no module {}", label, name),
+        }
+    }
+    sprintln!(
+        "K6_LISTED_DONE frames_free_before={} frames_free_after={}",
+        free_before,
+        pmm::frames_free()
+    );
 }
 
 /// The Python image (kernel/limine-python.conf); tools/check-k6-python.py has

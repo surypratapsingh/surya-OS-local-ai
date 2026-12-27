@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""What Linux answers to the K6-12 misuse calls in kernel/src/linuxselftest.rs.
+"""What Linux answers to the K6-12 and K6-13 misuse calls in kernel/src/linuxselftest.rs.
 
 Run on x86-64 Linux; it prints `name errno` lines and judges nothing. The
 expected numbers in the kernel's list were read from this output, saved in
-docs/logs/k6-12-python.log. The last three rows of the kernel's list are
-Nucleus rules and not here.
+docs/logs/k6-12-python.log and docs/logs/k6-13-novacore.log. The last rows of
+the kernel's list are Nucleus rules and not here.
 """
 
 import ctypes
@@ -12,6 +12,8 @@ import os
 
 KERNEL = 0xFFFF_8000_0000_0000
 HERE = -100  # AT_FDCWD
+TEXT = ctypes.create_string_buffer(b"no-such-name")
+NAME = ctypes.addressof(TEXT)
 CALLS = [
     ("writev, list in the kernel", 20, (1, KERNEL, 1, 0)),
     ("writev, more than 1024 parts", 20, (1, 0, 1025, 0)),
@@ -24,6 +26,15 @@ CALLS = [
     ("utimensat of a closed descriptor", 280, (9999, 0, 0, 0)),
     ("chmod, path in the kernel", 90, (KERNEL, 0o600, 0, 0)),
     ("readlink, path in the kernel", 89, (KERNEL, 0, 8, 0)),
+    ("symlink, text in the kernel", 88, (KERNEL, NAME, 0, 0)),
+    ("symlink, name in the kernel", 88, (NAME, KERNEL, 0, 0)),
+    ("mkfifo, name in the kernel", 133, (KERNEL, 0o010600, 0, 0)),
+    ("access, path in the kernel", 21, (KERNEL, 0, 0, 0)),
+    ("access, mode 8", 21, (NAME, 8, 0, 0)),
+    ("readlink into 0 bytes", 89, (NAME, NAME, 0, 0)),
+    ("fstatfs, answer into the kernel", 138, (1, KERNEL, 0, 0)),
+    ("flock of a closed descriptor", 73, (9999, 2, 0, 0)),
+    ("flock, no such operation", 73, (1, 3, 0, 0)),
 ]
 
 if __name__ == "__main__":

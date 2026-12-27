@@ -354,6 +354,8 @@ def main() -> int:
     programs = [name for name in modules if name != "fat32-corpus.img"]
     if programs:
         set_image_sectors(131072)
+    if "TREE.BIN" in programs:  # K6-13: NovaCore's files and Python, 96 MiB
+        set_image_sectors(196608)
 
     fat = Fat16(ESP_SECTORS)
 

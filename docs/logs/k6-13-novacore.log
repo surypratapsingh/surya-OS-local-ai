@@ -1,0 +1,125 @@
+K6-13: NovaCore's own tests on Nucleus (2026-12-27)
+The 38 files novacore/tests/test_*.py, unchanged, run by the static CPython of K6-12 on images that carry the
+committed files below novacore/, intent/ and tools/ (tools/gen-k6-novacore.py). tools/check-k6-novacore.py runs the
+same on Linux in a chroot with the same paths as user 1000, and compares the verdict of every test.
+New in the kernel (linuxfs.rs, linux.rs): symbolic links, named pipes that exist but cannot be opened, listing
+directories of the boot image, many files in one boot module, flock, access, statfs, chown, setsid, files up to
+16 MiB (was 512 KiB), 256 files (was 64). socket is -EACCES: Nucleus has no network.
+
+THE 9 TESTS THAT ARE NOT OK are listed in the check with their reasons; it fails if any other test is not ok, or if
+one of these becomes ok. Eight are not ok in the bare Linux root either.
+THE 20 SKIPPED skip on Linux there too: they need programs that are not on the image (QEMU with a NOVA OS disk,
+pdftotext, pandoc, LibreOffice, free, df, sleep), a display, or Windows.
+NOT COVERED: a language model (tests use stand-ins), the microphone and speaker, the real desktop. The intent model
+(intent/model/nova-intent.bin) does run. Host paths are shortened to <repo> below.
+NOT IN CHECK OR CI, for the reason in docs/logs/k6-12-python.log; check.sh prints SKIP.
+NOT RUN: OVMF and real hardware for these images. Slow under emulation: test_eval alone takes over 4 minutes.
+
+RESULT:
+$ bash scripts/test-k6-novacore.sh
+build-k6-python: already built: <repo>/build/k6-python
+gen-k6-novacore: 173 files, 9584828 bytes, 38 test files in 3 lanes
+novacore image 1: QEMU exit=33 (33 = clean)
+novacore image 2: QEMU exit=33 (33 = clean)
+novacore image 3: QEMU exit=33 (33 = clean)
+NovaCore on Nucleus: 537 tests from 38 of 38 files: 508 ok, 20 skipped, 9 not ok; 536 have the same verdict on Linux
+  1 not ok on Linux either: Word files need zlib, which this Python was built without
+  7 not ok on Linux either: its stand-in for mathd-cli is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+PASS: K6-13
+
+On Nucleus, per file:
+MODULE test_agent ran=16 skipped=3 failed=0 seconds=3
+MODULE test_assistant ran=12 skipped=0 failed=0 seconds=9
+MODULE test_capabilities ran=7 skipped=0 failed=0 seconds=1
+MODULE test_casememory ran=14 skipped=0 failed=0 seconds=1
+MODULE test_chainlog ran=13 skipped=0 failed=0 seconds=0
+MODULE test_cli_errors ran=2 skipped=0 failed=0 seconds=3
+MODULE test_cli_extra ran=31 skipped=0 failed=0 seconds=5
+MODULE test_cli_study ran=8 skipped=0 failed=0 seconds=3
+MODULE test_companion ran=5 skipped=0 failed=0 seconds=1
+MODULE test_config_and_llm ran=3 skipped=0 failed=0 seconds=1
+MODULE test_config_loader ran=7 skipped=0 failed=0 seconds=1
+MODULE test_demand ran=7 skipped=0 failed=0 seconds=0
+MODULE test_desktop ran=42 skipped=0 failed=1 seconds=5
+MODULE test_documents ran=8 skipped=5 failed=0 seconds=0
+MODULE test_eval ran=7 skipped=0 failed=0 seconds=256
+MODULE test_intent ran=24 skipped=0 failed=0 seconds=33
+MODULE test_llm_extra ran=24 skipped=0 failed=0 seconds=13
+MODULE test_llm_privacy ran=12 skipped=0 failed=0 seconds=11
+MODULE test_mcp ran=8 skipped=0 failed=0 seconds=23
+MODULE test_memory ran=20 skipped=0 failed=0 seconds=1
+MODULE test_metamorph ran=18 skipped=0 failed=0 seconds=3
+MODULE test_no_sockets ran=5 skipped=0 failed=1 seconds=5
+MODULE test_novaos ran=26 skipped=6 failed=0 seconds=3
+MODULE test_outbox ran=9 skipped=0 failed=0 seconds=1
+MODULE test_pccontrol ran=24 skipped=3 failed=0 seconds=3
+MODULE test_prompts ran=8 skipped=0 failed=0 seconds=1
+MODULE test_router ran=13 skipped=0 failed=0 seconds=1
+MODULE test_shellgui ran=2 skipped=1 failed=0 seconds=1
+MODULE test_shellmodel ran=10 skipped=1 failed=0 seconds=1
+MODULE test_shuttle ran=7 skipped=0 failed=0 seconds=1
+MODULE test_skills ran=14 skipped=0 failed=0 seconds=2
+MODULE test_study ran=5 skipped=0 failed=1 seconds=1
+MODULE test_study_extra ran=29 skipped=1 failed=6 seconds=1
+MODULE test_teaching ran=29 skipped=0 failed=0 seconds=21
+MODULE test_thrift ran=20 skipped=0 failed=0 seconds=1
+MODULE test_uiauto ran=28 skipped=0 failed=0 seconds=2
+MODULE test_updates ran=5 skipped=0 failed=0 seconds=0
+MODULE test_voice ran=15 skipped=0 failed=0 seconds=22
+
+Not ok on Nucleus:
+RESULT test_desktop.DocumentTests.test_the_broker_checks_the_format FAIL
+RESULT test_no_sockets.NoSocketsTests.test_audit_hook_detects_socket_events_when_recording ERROR
+RESULT test_study.TestStudySession.test_missing_points_or_error_marks_unverifiable_without_inventing_values FAIL
+RESULT test_study_extra.TestCaseMemoryGate.test_verified_answer_is_remembered FAIL
+RESULT test_study_extra.TestSessionApi.test_summary_counts_each_verdict FAIL
+RESULT test_study_extra.TestVerdicts.test_failed_verdict FAIL
+RESULT test_study_extra.TestVerdicts.test_unverifiable_verdict ERROR
+RESULT test_study_extra.TestVerdicts.test_verdict_read_from_stderr_too FAIL
+RESULT test_study_extra.TestVerdicts.test_verified_with_evidence_is_parsed FAIL
+
+The Python image (its probe now covers the calls above) and the normal image, same kernel:
+python image: QEMU exit=33 (33 = clean)
+serial-python.log: 3 of 3 Python runs identical to Linux (96 lines of output)
+PASS: K6-12
+PASS (SeaBIOS/selftest)
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 101 tests, one test thread
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 101 tests, four test threads
+serial-SeaBIOS-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+linux gate:  72 checks passed, 0 failed
+
+$ python3 tests/linux_errno_ref.py | tail -9     (Linux, reference for the misuse checks)
+symlink, text in the kernel -> 14 Bad address
+symlink, name in the kernel -> 14 Bad address
+mkfifo, name in the kernel -> 14 Bad address
+access, path in the kernel -> 14 Bad address
+access, mode 8 -> 22 Invalid argument
+readlink into 0 bytes -> 22 Invalid argument
+fstatfs, answer into the kernel -> 14 Bad address
+flock of a closed descriptor -> 9 Bad file descriptor
+flock, no such operation -> 22 Invalid argument
+
+PLANTED FAULTS (one at a time in a copy, scripts/test-k6-python.sh run for each; first 160 characters):
+lstat-follows CAUGHT ['FAIL: run python-probe differs at line 35', "Nucleus: ['dir False /dir 16877 True', 'dir/ False /dir 16877 True', 'dir/file False /dir/fi
+link-relative-to-root CAUGHT ['FAIL: run python-probe differs at line 35', "Nucleus: ['dir FileNotFoundError 2', 'dir/ FileNotFoundError 2', 'dir/file FileNotFo
+slash-ignored CAUGHT ['FAIL: run python-probe differs at line 36', "Nucleus: ['dir/ True /d/e 16877 True', 'dir/file False /d/e/file 33188 text', 'twice True /d
+rest-dropped CAUGHT ['FAIL: run python-probe differs at line 37', "Nucleus: ['dir/file False /d/e/file 16877 True', 'twice True /d/e/file 16877 True', 'd/e/up T
+loop-is-enoent CAUGHT ['FAIL: run python-probe differs at line 43', 'Nucleus: [\'loop1 FileNotFoundError 2\', \'twice/x NotADirectoryError 20\', "dir/file 8 0o1
+nofollow-ignored CAUGHT ['FAIL: run python-probe differs at line 51', "Nucleus: ['3', 'OSError 22', 'NotADirectoryError 20']"]
+unlink-follows CAUGHT ['FAIL: run python-probe differs at line 53', "Nucleus: ['OSError 39', 'FileNotFoundError 2', 'Traceback (most recent call last):']"]
+list-repeats CAUGHT ['FAIL: run python-probe differs at line 62', 'Nucleus: ["[\'bin\', \'lib\', \'lib\'] [(\'python3.13\', True), (\'python313.zip\', False)]",
+flock-always CAUGHT ['FAIL: run python-probe differs at line 59', "Nucleus: ['None', 'None', 'waited for the lock False']"]
+flock-shared-clash CAUGHT ['FAIL: run python-probe differs at line 59', 'Nucleus: [\'Traceback (most recent call last):\', \'  File "/probe.py", line 279, in <m
+flock-no-wake CAUGHT ['FAIL: run python-probe differs at line 14', "Nucleus: ['linux: every thread waits for ever; ending the program', 'exit=137']"]
+tables-leak CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 72 linux-gate checks failed']
+second-table CAUGHT ['FAIL: run python-probe differs at line 34', "Nucleus: ['3000003 31bd4aa160310efa', 'dir True /d/e 16877 True', 'dir/ False /d/e 16877 True
+access-always CAUGHT ['FAIL: run python-probe differs at line 57', "Nucleus: ['[True, True, True, True] False', 'True', 'BlockingIOError 11']"]
+symlink-nocap CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 72 linux-gate checks failed']
+access-nocap CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 72 linux-gate checks failed']
+socket-enosys CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 72 linux-gate checks failed']
+device-node CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 72 linux-gate checks failed']
+no-size-limit CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 72 linux-gate checks failed']
+excl-follows CAUGHT ['FAIL: run python-probe differs at line 48', "Nucleus: ['3', 'FileExistsError 17', 'FileExistsError 17']"]
+same-inode CAUGHT ['FAIL: run python-probe differs at line 64', "Nucleus: ['False True True', 'left False', '== programs']"]
+excl-follows and same-inode got through first; the probe was extended until they failed.

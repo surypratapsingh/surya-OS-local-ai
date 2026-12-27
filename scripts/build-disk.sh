@@ -20,6 +20,9 @@ if [ "${NOVA_TEST:-0}" != "0" ]; then
   if [ "$NOVA_TEST" = "python" ]; then # K6-12, scripts/test-k6-python.sh
     CONF="$KERNEL_DIR/limine-python.conf"
     OUT="$REPO_ROOT/build/nova-python.hdd"
+  elif [ "$NOVA_TEST" = "novacore" ]; then # K6-13, scripts/test-k6-novacore.sh put the files in build/k6
+    CONF="$KERNEL_DIR/limine-novacore.conf"
+    OUT="$REPO_ROOT/build/nova-novacore-${NOVA_LANE:-1}.hdd"
   fi
   KERNEL_ELF="$KERNEL_DIR/target/selftest/x86_64-unknown-none/$PROFILE/nucleus"
   if [ ! -f "$KERNEL_ELF" ]; then

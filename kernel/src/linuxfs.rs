@@ -2,14 +2,16 @@
 //!
 //! Two kinds. Boot modules are read-only; the module FILES.TXT gives the
 //! working directory on its first line, then one `absolute path<TAB>module`
-//! per line. Everything a program creates lives in RAM: 64 files and
-//! directories of at most 512 KiB, seen by it and the programs it started, and
+//! per line, or `path<TAB>module<TAB>offset<TAB>length` for a part of a module
+//! that holds many files. Everything a program creates lives in RAM: 256 files and
+//! directories of at most 16 MiB, seen by it and the programs it started, and
 //! gone when it ends. Nothing here ever reaches a disk. K6-11 added pipes,
 //! descriptors that a child inherits, and a working directory per process.
 //!
 //! Reading needs `fs:read`, creating, writing and removing need `fs:write`.
-//! There are no links or owners, and one time per file. One answer differs from
-//! Linux and is meant to be loud: renaming a directory is -EPERM.
+//! There are no hard links or owners, and one time per file. Two answers differ
+//! from Linux and are meant to be loud: renaming a directory is -EPERM and
+//! opening a named pipe is -ENXIO.
 //!
 //! Reference for calls, structures and error numbers: the Linux man-pages
 //! project, section 2 (open, stat, getdents64, mkdir, rmdir, unlink, rename, pipe, dup, fcntl,
@@ -17,8 +19,9 @@
 
 use crate::cap::Resource;
 use crate::linux::{
-    EACCES, EAGAIN, EBADF, EEXIST, EFAULT, EFBIG, EINVAL, EISDIR, EMFILE, ENAMETOOLONG, ENFILE,
-    ENOENT, ENOMEM, ENOSPC, ENOTDIR, ENOTEMPTY, ENOTTY, EPERM, EPIPE, ERANGE, EROFS, ESPIPE, PAGE,
+    EACCES, EAGAIN, EBADF, EEXIST, EFAULT, EFBIG, EINVAL, EISDIR, ELOOP, EMFILE, ENAMETOOLONG,
+    ENFILE, ENOENT, ENOMEM, ENOSPC, ENOTDIR, ENOTEMPTY, ENOTTY, ENXIO, EPERM, EPIPE, ERANGE, EROFS,
+    ESPIPE, PAGE,
 };
 use crate::linuxthread as threads;
 use crate::{pmm, proc};
@@ -28,14 +31,21 @@ use core::ptr::addr_of_mut;
 pub const MAX_FILES: usize = 32;
 const MAX_OPEN: usize = 64;
 const PATH_MAX: usize = 256;
-const NODES: usize = 64;
-const NODE_PAGES: usize = 128;
+const NODES: usize = 256;
+/// A file's pages are named in tables of 512, one page each.
+const PER_TABLE: usize = PAGE as usize / 8;
+const NODE_TABLES: usize = 8;
+const NODE_PAGES: usize = NODE_TABLES * PER_TABLE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Free,
     File,
     Dir,
+    /// A symbolic link; `target` is what it says.
+    Link,
+    /// A named pipe. It has a name and a type and cannot be opened.
+    Fifo,
     /// A file that was removed while open: no name, freed by the last close.
     Nameless,
 }
@@ -43,14 +53,15 @@ enum Kind {
 struct Node {
     kind: Kind,
     path: Path,
+    target: Path,
     /// Permission bits. They are kept and reported; what a program may do is
     /// decided by its capabilities.
     mode: u32,
     /// Last change of the contents: seconds since 1970, nanoseconds.
     mtime: (u64, u64),
     size: usize,
-    /// 0 = never written, reads as zeros.
-    frames: [u64; NODE_PAGES],
+    /// Frames that hold the tables. In both, 0 = never written, reads as zeros.
+    tables: [u64; NODE_TABLES],
 }
 
 /// An absolute path without ".", ".." or empty components; "" is the root.
@@ -75,8 +86,7 @@ impl Path {
         &self.b[..cut]
     }
 
-    /// Append the components of `rest`. There are no links, so ".." is simply
-    /// the component before.
+    /// Append the components of `rest` without looking at links.
     fn join(&mut self, rest: &[u8]) -> Result<(), i64> {
         for part in rest.split(|&c| c == b'/') {
             match part {
@@ -101,10 +111,11 @@ static mut RAM: [Node; NODES] = [const {
     Node {
         kind: Kind::Free,
         path: Path::EMPTY,
+        target: Path::EMPTY,
         mode: 0,
         mtime: (0, 0),
         size: 0,
-        frames: [0; NODE_PAGES],
+        tables: [0; NODE_TABLES],
     }
 }; NODES];
 
@@ -112,11 +123,50 @@ fn ram() -> &'static mut [Node; NODES] {
     unsafe { &mut *addr_of_mut!(RAM) }
 }
 
+/// The entries of a table frame. Only called for a frame a node owns.
+fn table_at(frame: u64) -> &'static mut [u64; PER_TABLE] {
+    let hhdm = crate::limine::hhdm_offset().unwrap_or(0);
+    unsafe { &mut *((hhdm + frame) as *mut [u64; PER_TABLE]) }
+}
+
 impl Node {
+    /// The frame of a page; 0 if it was never written.
+    fn frame(&self, page: usize) -> u64 {
+        match self.tables[page / PER_TABLE] {
+            0 => 0,
+            t => table_at(t)[page % PER_TABLE],
+        }
+    }
+
+    /// The same for writing: makes what is missing.
+    fn frame_to_write(&mut self, page: usize) -> Result<u64, i64> {
+        let new = || {
+            let frame = pmm::alloc_frame().ok_or(ENOSPC)?;
+            pmm::zero_frame(frame);
+            Ok::<u64, i64>(frame)
+        };
+        let table = &mut self.tables[page / PER_TABLE];
+        if *table == 0 {
+            *table = new()?;
+        }
+        let slot = &mut table_at(*table)[page % PER_TABLE];
+        if *slot == 0 {
+            *slot = new()?;
+        }
+        Ok(*slot)
+    }
+
+    fn named(&self) -> bool {
+        !matches!(self.kind, Kind::Free | Kind::Nameless)
+    }
+
     fn free_data(&mut self) {
-        for f in self.frames.iter_mut().filter(|f| **f != 0) {
-            pmm::free_frame(*f);
-            *f = 0;
+        for t in self.tables.iter_mut().filter(|t| **t != 0) {
+            for &f in table_at(*t).iter().filter(|f| **f != 0) {
+                pmm::free_frame(f);
+            }
+            pmm::free_frame(*t);
+            *t = 0;
         }
         self.size = 0;
     }
@@ -146,6 +196,8 @@ enum What {
     Null,
     Module(&'static [u8]),
     Ram(usize),
+    /// A directory of the boot image.
+    ModuleDir(&'static [u8]),
     /// An open directory that has since been removed.
     Gone,
     Pipe(usize),
@@ -163,7 +215,13 @@ struct File {
     write: bool,
     append: bool,
     nonblock: bool,
+    /// flock(2): UNLOCKED, SHARED or EXCLUSIVE.
+    lock: u64,
 }
+
+const UNLOCKED: u64 = 0;
+const SHARED: u64 = 1;
+const EXCLUSIVE: u64 = 2;
 
 const NO_FILE: File = File {
     what: What::Gone,
@@ -173,6 +231,7 @@ const NO_FILE: File = File {
     write: false,
     append: false,
     nonblock: false,
+    lock: UNLOCKED,
 };
 
 #[derive(Clone, Copy)]
@@ -303,6 +362,9 @@ fn drop_descriptor(d: &mut Option<Descriptor>) {
         return;
     }
     if let What::Ram(i) = f.what {
+        if f.lock != UNLOCKED {
+            threads::wake(threads::ON_LOCKS, 0, u32::MAX, u32::MAX);
+        }
         if ram()[i].kind == Kind::Nameless && !is_open(i) {
             ram()[i].remove();
         }
@@ -351,8 +413,8 @@ enum Target {
     Null,
     Module(&'static [u8]),
     Ram(usize),
-    /// A directory that exists because a module file is below it.
-    ModuleDir,
+    /// A directory that exists because a module file is below it: its path.
+    ModuleDir(&'static [u8]),
 }
 
 fn module_bytes(needle: &str) -> Option<&'static [u8]> {
@@ -378,7 +440,7 @@ fn is_below(path: &[u8], dir: &[u8]) -> bool {
 fn find(path: &[u8]) -> Option<Target> {
     let hit = ram()
         .iter()
-        .position(|n| matches!(n.kind, Kind::File | Kind::Dir) && n.path.bytes() == path);
+        .position(|n| n.named() && n.path.bytes() == path);
     if let Some(i) = hit {
         return Some(Target::Ram(i));
     }
@@ -389,28 +451,76 @@ fn find(path: &[u8]) -> Option<Target> {
     if path == SELF_EXE && !image.is_empty() {
         return Some(Target::Module(image));
     }
-    if path.is_empty() || path == b"/dev" || path == b"/tmp" || path == home() {
-        return Some(Target::ModuleDir);
+    if path.is_empty() {
+        return Some(Target::ModuleDir(b""));
     }
-    for line in table().split(|&b| b == b'\n').skip(1) {
-        let mut parts = line.split(|&b| b == b'\t');
-        if let (Some(full), Some(name)) = (parts.next(), parts.next()) {
-            if full == path {
-                let name = core::str::from_utf8(name).ok()?;
-                return module_bytes(name).map(Target::Module);
-            }
-            if is_below(full, path) {
-                return Some(Target::ModuleDir);
-            }
+    if path == home() {
+        return Some(Target::ModuleDir(home()));
+    }
+    for (full, rest) in entries() {
+        if full == path {
+            return module_file(rest).map(Target::Module);
+        }
+        if is_below(full, path) {
+            return Some(Target::ModuleDir(&full[..path.len()]));
         }
     }
     None
 }
 
+/// The rows of the table, path and what follows it. The first two are there
+/// always, the second only for its directory.
+fn entries() -> impl Iterator<Item = (&'static [u8], &'static [u8])> {
+    let rows = table().split(|&b| b == b'\n').skip(1).filter_map(|line| {
+        let tab = line.iter().position(|&b| b == b'\t')?;
+        Some((&line[..tab], &line[tab + 1..]))
+    });
+    [(&b"/dev/null"[..], &b""[..]), (&b"/tmp/"[..], &b""[..])]
+        .into_iter()
+        .chain(rows)
+}
+
+/// `module` or `module<TAB>offset<TAB>length`.
+fn module_file(row: &[u8]) -> Option<&'static [u8]> {
+    let mut parts = row.split(|&b| b == b'\t');
+    let data = module_bytes(core::str::from_utf8(parts.next()?).ok()?)?;
+    let mut number = || {
+        let part = core::str::from_utf8(parts.next()?).ok()?;
+        part.parse::<usize>().ok()
+    };
+    match number() {
+        None => Some(data),
+        Some(from) => data.get(from..from.checked_add(number()?)?),
+    }
+}
+
+/// The entry of `dir` that the path `full` goes through.
+fn child_of<'a>(full: &'a [u8], dir: &[u8]) -> Option<(&'a [u8], bool)> {
+    if !is_below(full, dir) {
+        return None;
+    }
+    let rest = &full[dir.len() + 1..];
+    let end = rest.iter().position(|&c| c == b'/');
+    let name = &rest[..end.unwrap_or(rest.len())];
+    (!name.is_empty()).then_some((name, end.is_some()))
+}
+
+/// Inode numbers only have to differ: RAM files have the small ones.
+fn module_ino(data: &[u8]) -> u64 {
+    data.as_ptr() as u64
+}
+
+/// FNV-1a over the path.
+fn dir_ino(path: &[u8]) -> u64 {
+    path.iter().fold(0xcbf2_9ce4_8422_2325, |h, &c| {
+        (h ^ c as u64).wrapping_mul(0x100_0000_01b3)
+    }) | 1 << 63
+}
+
 fn is_dir(t: Target) -> bool {
     match t {
         Target::Module(_) | Target::Null => false,
-        Target::ModuleDir => true,
+        Target::ModuleDir(_) => true,
         Target::Ram(i) => ram()[i].kind == Kind::Dir,
     }
 }
@@ -432,11 +542,21 @@ fn need(r: Resource) -> Result<(), i64> {
 }
 
 const AT_FDCWD: i32 = -100;
+const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
 const O_NONBLOCK: u64 = 0x800;
 const O_CLOEXEC: u64 = 0x8_0000;
 
-/// Copy a path in from user memory and make it absolute.
+/// A path from user memory, made absolute, with every link followed.
 fn path_at(dirfd: u64, ptr: u64) -> Result<Path, i64> {
+    path_from(dirfd, ptr, true)
+}
+
+/// The same; a link in the last place is itself what is named.
+fn link_at(dirfd: u64, ptr: u64) -> Result<Path, i64> {
+    path_from(dirfd, ptr, false)
+}
+
+fn text(ptr: u64) -> Result<([u8; PATH_MAX], usize), i64> {
     let mut raw = [0u8; PATH_MAX];
     let mut n = 0;
     loop {
@@ -455,6 +575,11 @@ fn path_at(dirfd: u64, ptr: u64) -> Result<Path, i64> {
     if n == 0 {
         return Err(ENOENT);
     }
+    Ok((raw, n))
+}
+
+fn path_from(dirfd: u64, ptr: u64, follow: bool) -> Result<Path, i64> {
+    let (raw, n) = text(ptr)?;
     let mut path = Path::EMPTY;
     if raw[0] != b'/' {
         if dirfd as i32 == AT_FDCWD {
@@ -462,12 +587,58 @@ fn path_at(dirfd: u64, ptr: u64) -> Result<Path, i64> {
         } else {
             match file(dirfd)?.what {
                 What::Ram(i) if ram()[i].kind == Kind::Dir => path = ram()[i].path,
+                What::ModuleDir(dir) => path.join(dir)?,
                 What::Gone => return Err(ENOENT),
                 _ => return Err(ENOTDIR),
             }
         }
     }
-    path.join(&raw[..n])?;
+    walk(path, &raw[..n], follow)
+}
+
+/// `path` and then the components of `raw` (path_resolution(7)).
+fn walk(mut path: Path, raw: &[u8], follow: bool) -> Result<Path, i64> {
+    const MAX_LINKS: usize = 40;
+    let mut rest = [0u8; 2 * PATH_MAX + 1];
+    let mut end = raw.len();
+    rest[..end].copy_from_slice(raw);
+    let (mut at, mut links) = (0, 0);
+    while at < end {
+        let len = rest[at..end].iter().position(|&c| c == b'/');
+        let next = at + len.unwrap_or(end - at);
+        path.join(&rest[at..next])?;
+        at = next + 1;
+        let last = next == end;
+        let link = ram()
+            .iter()
+            .find(|n| n.kind == Kind::Link && n.path.bytes() == path.bytes());
+        let Some(link) = link.filter(|_| follow || !last) else {
+            continue;
+        };
+        links += 1;
+        if links > MAX_LINKS {
+            return Err(ELOOP);
+        }
+        // Go on with the link's text, then what was left.
+        let text = link.target.bytes();
+        let left = end.saturating_sub(at);
+        if left > PATH_MAX {
+            return Err(ENAMETOOLONG);
+        }
+        path.n = match text[0] {
+            b'/' => 0,
+            _ => path.parent().len(),
+        };
+        if last {
+            end = text.len();
+        } else {
+            rest.copy_within(at..end, text.len() + 1);
+            rest[text.len()] = b'/';
+            end = text.len() + 1 + left;
+        }
+        rest[..text.len()].copy_from_slice(text);
+        at = 0;
+    }
     Ok(path)
 }
 
@@ -521,6 +692,7 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
     const O_TRUNC: u64 = 0x200;
     const O_APPEND: u64 = 0x400;
     const O_DIRECTORY: u64 = 0x1_0000;
+    const O_NOFOLLOW: u64 = 0x2_0000;
     let (read, write) = match flags & 3 {
         0 => (true, false),
         1 => (false, true),
@@ -533,7 +705,9 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
     if write || flags & (O_CREAT | O_TRUNC) != 0 {
         need(Resource::FsWrite)?;
     }
-    let path = path_at(dirfd, ptr)?;
+    let new = flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL;
+    let follow = flags & O_NOFOLLOW == 0 && !new;
+    let path = path_from(dirfd, ptr, follow)?;
     // Before anything is created or emptied.
     if my_fds().iter().all(|d| d.is_some()) {
         return Err(EMFILE);
@@ -542,18 +716,20 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
         return Err(ENFILE);
     }
     let what = match find(path.bytes()) {
-        Some(_) if flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL => return Err(EEXIST),
+        Some(_) if new => return Err(EEXIST),
+        Some(Target::Ram(i)) if ram()[i].kind == Kind::Link => return Err(ELOOP),
         Some(t) if is_dir(t) => {
             if write || flags & (O_CREAT | O_TRUNC) != 0 {
                 return Err(EISDIR);
             }
             match t {
                 Target::Ram(i) => What::Ram(i),
-                // Listing one would have to mix modules and RAM files.
-                _ => return Err(EACCES),
+                Target::ModuleDir(p) => What::ModuleDir(p),
+                _ => return Err(ENOTDIR), // is_dir knows only these two
             }
         }
         Some(_) if flags & O_DIRECTORY != 0 => return Err(ENOTDIR),
+        Some(Target::Ram(i)) if ram()[i].kind == Kind::Fifo => return Err(ENXIO),
         Some(Target::Ram(i)) => {
             if flags & O_TRUNC != 0 {
                 ram()[i].free_data();
@@ -568,7 +744,7 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
             What::Module(data)
         }
         Some(Target::Null) => What::Null,
-        Some(Target::ModuleDir) => return Err(EACCES),
+        Some(Target::ModuleDir(_)) => return Err(EISDIR), // is_dir, above
         None if flags & O_CREAT != 0 && flags & O_DIRECTORY == 0 => {
             What::Ram(create(&path, Kind::File, mode)?)
         }
@@ -829,12 +1005,21 @@ pub fn getcwd(buf: u64, size: u64) -> i64 {
     })())
 }
 
-/// There are no links but /proc/self/exe, which nothing has needed to read.
-pub fn readlink(path: u64, _buf: u64, _size: u64) -> i64 {
+/// /proc/self/exe is not shown as a link, which nothing has needed.
+pub fn readlink(dirfd: u64, path: u64, buf: u64, size: u64) -> i64 {
     ret((|| {
         need(Resource::FsRead)?;
-        let path = path_at(AT_FDCWD as u64, path)?;
+        if size as i32 <= 0 {
+            return Err(EINVAL);
+        }
+        let path = link_at(dirfd, path)?;
         match find(path.bytes()) {
+            Some(Target::Ram(i)) if ram()[i].kind == Kind::Link => {
+                let text = ram()[i].target.bytes();
+                let n = text.len().min(size as usize);
+                proc::copy_to_user(buf, &text[..n]).map_err(|_| EFAULT)?;
+                Ok(n as i64)
+            }
             Some(_) => Err(EINVAL),
             None => Err(missing(&path)),
         }
@@ -842,8 +1027,7 @@ pub fn readlink(path: u64, _buf: u64, _size: u64) -> i64 {
 }
 
 /// The program file at a path in user memory. Only boot modules can be run:
-/// running what a program wrote is
-/// -EACCES, whatever its permission bits.
+/// running what a program wrote is -EACCES, whatever its permission bits.
 pub fn program(ptr: u64) -> Result<&'static [u8], i64> {
     need(Resource::FsRead)?;
     let path = path_at(AT_FDCWD as u64, ptr)?;
@@ -892,8 +1076,9 @@ fn read_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
             each_page(f.pos, n, |page, off, done, len| {
                 let zeros = [0u8; 256];
                 let to = buf.checked_add(done as u64).ok_or(EFAULT)?;
-                if node.frames[page] != 0 {
-                    let src = frame_bytes(node.frames[page], off, len)?;
+                let frame = node.frame(page);
+                if frame != 0 {
+                    let src = frame_bytes(frame, off, len)?;
                     return proc::copy_to_user(to, src).map_err(|_| EFAULT);
                 }
                 for at in (0..len).step_by(zeros.len()) {
@@ -904,7 +1089,7 @@ fn read_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
             })?;
             n
         }
-        What::Gone => return Err(EISDIR),
+        What::Gone | What::ModuleDir(_) => return Err(EISDIR),
     };
     f.pos += n;
     Ok(n as i64)
@@ -958,13 +1143,8 @@ fn write_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
         return Err(EFBIG);
     }
     each_page(f.pos, n, |page, off, done, len| {
-        if node.frames[page] == 0 {
-            let frame = pmm::alloc_frame().ok_or(ENOSPC)?;
-            pmm::zero_frame(frame);
-            node.frames[page] = frame;
-        }
         let from = buf.checked_add(done as u64).ok_or(EFAULT)?;
-        let to = frame_bytes(node.frames[page], off, len)?;
+        let to = frame_bytes(node.frame_to_write(page)?, off, len)?;
         proc::copy_from_user(from, to).map_err(|_| EFAULT)
     })?;
     f.pos += n;
@@ -977,7 +1157,7 @@ fn size_of(f: &File) -> usize {
     match f.what {
         What::Module(data) => data.len(),
         What::Ram(i) => ram()[i].size,
-        What::Gone | What::Null | What::Console | What::Pipe(_) => 0,
+        What::Gone | What::ModuleDir(_) | What::Null | What::Console | What::Pipe(_) => 0,
     }
 }
 
@@ -1033,9 +1213,12 @@ pub fn fcntl(fd: u64, cmd: u64, arg: u64) -> i64 {
 }
 
 const S_IFREG: u32 = 0o100000;
+const DT_DIR: u8 = 4;
+const DT_REG: u8 = 8;
+const S_IFLNK: u32 = 0o120000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFCHR: u32 = 0o020620;
-const S_IFIFO: u32 = 0o010600;
+const S_IFIFO: u32 = 0o010000;
 
 /// struct stat for x86-64 (144 bytes): st_ino at 8, st_nlink at 16, st_mode at
 /// 24, st_uid at 28, st_gid at 32, st_size at 48, st_blksize at 56, st_blocks at
@@ -1069,27 +1252,31 @@ fn stat_ram(i: usize, out: u64) -> i64 {
     let node = &ram()[i];
     let mode = match node.kind {
         Kind::Dir => S_IFDIR | node.mode,
+        Kind::Link => S_IFLNK | 0o777,
+        Kind::Fifo => S_IFIFO | node.mode,
         _ => S_IFREG | node.mode,
     };
     let links = (node.kind != Kind::Nameless) as u8;
     put_stat_links(out, links, i as u64 + 1, mode, node.size as u64, node.mtime)
 }
 
-/// stat, lstat and newfstatat: the same, as there are no links.
-pub fn stat(dirfd: u64, path: u64, out: u64) -> i64 {
+/// stat, lstat and newfstatat.
+pub fn stat(dirfd: u64, path: u64, out: u64, flags: u64) -> i64 {
     let boot = (proc::boot_time(), 0);
     if let Err(e) = need(Resource::FsRead) {
         return e;
     }
-    let path = match path_at(dirfd, path) {
+    let path = match path_from(dirfd, path, flags & AT_SYMLINK_NOFOLLOW == 0) {
         Ok(p) => p,
         Err(e) => return e,
     };
     match find(path.bytes()) {
         Some(Target::Ram(i)) => stat_ram(i, out),
-        Some(Target::Module(d)) => put_stat(out, 100, module_mode(d), d.len() as u64, boot),
+        Some(Target::Module(d)) => {
+            put_stat(out, module_ino(d), module_mode(d), d.len() as u64, boot)
+        }
         Some(Target::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
-        Some(Target::ModuleDir) => put_stat(out, 101, S_IFDIR | 0o755, 0, boot),
+        Some(Target::ModuleDir(p)) => put_stat(out, dir_ino(p), S_IFDIR | 0o755, 0, boot),
         None => missing(&path),
     }
 }
@@ -1098,10 +1285,11 @@ pub fn fstat(fd: u64, out: u64) -> i64 {
     let boot = (proc::boot_time(), 0);
     match file(fd).map(|f| f.what) {
         Ok(What::Ram(i)) => stat_ram(i, out),
-        Ok(What::Module(d)) => put_stat(out, 100, module_mode(d), d.len() as u64, boot),
+        Ok(What::Module(d)) => put_stat(out, module_ino(d), module_mode(d), d.len() as u64, boot),
+        Ok(What::ModuleDir(p)) => put_stat(out, dir_ino(p), S_IFDIR | 0o755, 0, boot),
         Ok(What::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
         Ok(What::Console) => put_stat(out, 102, S_IFCHR, 0, boot),
-        Ok(What::Pipe(i)) => put_stat(out, 200 + i as u64, S_IFIFO, 0, boot),
+        Ok(What::Pipe(i)) => put_stat(out, 200 + i as u64, S_IFIFO | 0o600, 0, boot),
         Ok(What::Gone) => put_stat(out, 103, S_IFDIR | 0o755, 0, boot),
         Err(e) => e,
     }
@@ -1118,8 +1306,157 @@ fn set_mode(what: Option<usize>, mode: u64) -> Result<i64, i64> {
     Ok(0)
 }
 
+/// access and faccessat. The mode bits answer for RAM files, as every file is
+/// the program's own; nothing on the boot image can be written.
+pub fn access(dirfd: u64, path: u64, want: u64) -> i64 {
+    ret((|| {
+        need(Resource::FsRead)?;
+        if want > 7 {
+            return Err(EINVAL);
+        }
+        let path = path_at(dirfd, path)?;
+        let (mode, no) = match find(path.bytes()).ok_or_else(|| missing(&path))? {
+            Target::Ram(i) => (ram()[i].mode >> 6, EACCES),
+            Target::Null => (6, EACCES),
+            Target::ModuleDir(_) => (5, EROFS),
+            Target::Module(d) => (module_mode(d) >> 6, EROFS),
+        };
+        match want & !(mode as u64) {
+            0 => Ok(0),
+            2 => Err(no),
+            _ => Err(EACCES),
+        }
+    })())
+}
+
+/// statfs and fstatfs: free memory, as on tmpfs (statfs(2), struct statfs).
+pub fn statfs(path: Option<u64>, fd: u64, out: u64) -> i64 {
+    const TMPFS_MAGIC: u64 = 0x0102_1994;
+    ret((|| {
+        need(Resource::FsRead)?;
+        match path {
+            Some(ptr) => {
+                let path = path_at(AT_FDCWD as u64, ptr)?;
+                find(path.bytes()).ok_or_else(|| missing(&path))?;
+            }
+            None => {
+                file(fd)?;
+            }
+        }
+        let free = pmm::frames_free();
+        let nodes = ram().iter().filter(|n| n.kind == Kind::Free).count() as u64;
+        // type, bsize, blocks, bfree, bavail, files, ffree, fsid, namelen, frsize
+        let words = [
+            TMPFS_MAGIC,
+            PAGE,
+            pmm::frames_usable(),
+            free,
+            free,
+            NODES as u64,
+            nodes,
+            0,
+            PATH_MAX as u64 - 1,
+            PAGE,
+        ];
+        let mut b = [0u8; 120];
+        for (to, word) in b.as_chunks_mut::<8>().0.iter_mut().zip(words) {
+            *to = word.to_le_bytes();
+        }
+        proc::copy_to_user(out, &b).map_err(|_| EFAULT)?;
+        Ok(0)
+    })())
+}
+
+/// flock(2). The lock belongs to the open file, so a child shares it.
+pub fn flock(fd: u64, op: u64) -> i64 {
+    const LOCK_NB: u64 = 4;
+    const LOCK_UN: u64 = 8;
+    ret((|| {
+        let want = match op & !LOCK_NB {
+            LOCK_UN => UNLOCKED,
+            l @ (SHARED | EXCLUSIVE) => l,
+            _ => return Err(EINVAL),
+        };
+        loop {
+            let open = descriptor(fd)?.open;
+            let node = match opened()[open].what {
+                What::Ram(i) => i,
+                _ => return Ok(0), // read-only or not a file: nobody to keep out
+            };
+            let taken = opened().iter().enumerate().any(|(i, f)| {
+                i != open
+                    && f.refs > 0
+                    && matches!(f.what, What::Ram(n) if n == node)
+                    && (f.lock == EXCLUSIVE || f.lock == SHARED && want == EXCLUSIVE)
+            });
+            if want == UNLOCKED || !taken {
+                opened()[open].lock = want;
+                threads::wake(threads::ON_LOCKS, 0, u32::MAX, u32::MAX);
+                return Ok(0);
+            }
+            if op & LOCK_NB != 0 {
+                return Err(EAGAIN);
+            }
+            threads::wait(threads::ON_LOCKS, 0, u32::MAX, threads::NEVER);
+        }
+    })())
+}
+
+/// chown(2): every file is user 1000's, who may give none away.
+pub fn chown(path: Option<u64>, fd: u64, user: u64, group: u64) -> i64 {
+    ret((|| {
+        need(Resource::FsWrite)?;
+        match path {
+            Some(ptr) => {
+                let path = path_at(AT_FDCWD as u64, ptr)?;
+                find(path.bytes()).ok_or_else(|| missing(&path))?;
+            }
+            None => {
+                file(fd)?;
+            }
+        }
+        let own = |id: u64| matches!(id as u32, 1000 | u32::MAX);
+        if own(user) && own(group) {
+            Ok(0)
+        } else {
+            Err(EPERM)
+        }
+    })())
+}
+
+/// symlink and symlinkat: `text` is kept as it is.
+pub fn symlink(target: u64, dirfd: u64, path: u64) -> i64 {
+    ret((|| {
+        need(Resource::FsWrite)?;
+        let (b, n) = text(target)?;
+        let path = link_at(dirfd, path)?;
+        if find(path.bytes()).is_some() {
+            return Err(EEXIST);
+        }
+        let i = create(&path, Kind::Link, 0o777)?;
+        ram()[i].target = Path { b, n };
+        ram()[i].size = n;
+        Ok(0)
+    })())
+}
+
+/// mknod and mknodat, for named pipes only.
+pub fn mknod(dirfd: u64, path: u64, mode: u64) -> i64 {
+    ret((|| {
+        need(Resource::FsWrite)?;
+        if mode as u32 & 0o170000 != S_IFIFO {
+            return Err(EPERM);
+        }
+        let path = link_at(dirfd, path)?;
+        if find(path.bytes()).is_some() {
+            return Err(EEXIST);
+        }
+        create(&path, Kind::Fifo, mode).map(|_| 0)
+    })())
+}
+
 /// utimensat(2): sets the one time kept, from times[1]. `path` 0 means `dirfd`.
-pub fn utimens(dirfd: u64, path: u64, times: u64) -> i64 {
+pub fn utimens(dirfd: u64, path: u64, times: u64, flags: u64) -> i64 {
     const UTIME_NOW: u64 = 0x3FFF_FFFF;
     const UTIME_OMIT: u64 = 0x3FFF_FFFE;
     ret((|| {
@@ -1130,7 +1467,7 @@ pub fn utimens(dirfd: u64, path: u64, times: u64) -> i64 {
                 _ => return Err(EROFS),
             }
         } else {
-            let path = path_at(dirfd, path)?;
+            let path = path_from(dirfd, path, flags & AT_SYMLINK_NOFOLLOW == 0)?;
             match find(path.bytes()) {
                 Some(Target::Ram(i)) => i,
                 Some(_) => return Err(EROFS),
@@ -1177,7 +1514,7 @@ pub fn fchmod(fd: u64, mode: u64) -> i64 {
 pub fn mkdir(path: u64, mode: u64) -> i64 {
     ret((|| {
         need(Resource::FsWrite)?;
-        let path = path_at(AT_FDCWD as u64, path)?;
+        let path = link_at(AT_FDCWD as u64, path)?;
         if find(path.bytes()).is_some() {
             return Err(EEXIST);
         }
@@ -1190,7 +1527,7 @@ pub fn unlinkat(dirfd: u64, path: u64, flags: u64) -> i64 {
     const AT_REMOVEDIR: u64 = 0x200;
     ret((|| {
         need(Resource::FsWrite)?;
-        let path = path_at(dirfd, path)?;
+        let path = link_at(dirfd, path)?;
         let want_dir = flags & AT_REMOVEDIR != 0;
         let t = find(path.bytes()).ok_or_else(|| missing(&path))?;
         match (want_dir, is_dir(t)) {
@@ -1225,10 +1562,10 @@ pub fn unlinkat(dirfd: u64, path: u64, flags: u64) -> i64 {
 pub fn rename(from: u64, to: u64) -> i64 {
     ret((|| {
         need(Resource::FsWrite)?;
-        let from = path_at(AT_FDCWD as u64, from)?;
-        let to = path_at(AT_FDCWD as u64, to)?;
+        let from = link_at(AT_FDCWD as u64, from)?;
+        let to = link_at(AT_FDCWD as u64, to)?;
         let i = match find(from.bytes()).ok_or_else(|| missing(&from))? {
-            Target::Ram(i) if ram()[i].kind == Kind::File => i,
+            Target::Ram(i) if ram()[i].kind != Kind::Dir => i,
             Target::Ram(_) => return Err(EPERM),
             _ => return Err(EROFS),
         };
@@ -1252,24 +1589,49 @@ pub fn getdents64(fd: u64, buf: u64, count: u64) -> i64 {
     ret((|| {
         let f = file(fd)?;
         let dir = match f.what {
-            What::Ram(i) if ram()[i].kind == Kind::Dir => ram()[i].path,
+            What::Ram(i) if ram()[i].kind == Kind::Dir => ram()[i].path.bytes(),
+            What::ModuleDir(path) => path,
             What::Gone => return Err(ENOENT),
             _ => return Err(ENOTDIR),
         };
-        // Entries 0 and 1 are "." and "..", then the nodes in table order.
+        // "." and "..", then the nodes, then the rows of the table (none of
+        // them is below a directory in RAM).
         let mut done = 0u64;
-        while f.pos < NODES + 2 {
-            let node = f.pos.checked_sub(2).map(|i| &ram()[i]);
-            let (name, is_dir): (&[u8], bool) = match (f.pos, node) {
-                (0, _) => (b".", true),
-                (_, None) => (b"..", true),
-                (_, Some(n)) => {
-                    if !matches!(n.kind, Kind::File | Kind::Dir) || n.path.parent() != dir.bytes() {
-                        f.pos += 1;
-                        continue;
-                    }
-                    (&n.path.bytes()[dir.n + 1..], n.kind == Kind::Dir)
+        loop {
+            const ROWS: usize = NODES + 2;
+            let found: Option<(&[u8], u8)> = match f.pos {
+                0 => Some((b".", DT_DIR)),
+                1 => Some((b"..", DT_DIR)),
+                2..ROWS => {
+                    let n = &ram()[f.pos - 2];
+                    let kind = match n.kind {
+                        Kind::Dir => DT_DIR,
+                        Kind::Link => 10,
+                        Kind::Fifo => 1,
+                        _ => DT_REG,
+                    };
+                    (n.named() && n.path.n > 0 && n.path.parent() == dir)
+                        .then(|| (&n.path.bytes()[dir.len() + 1..], kind))
                 }
+                _ => {
+                    let row = f.pos - ROWS;
+                    let Some((full, _)) = entries().nth(row) else {
+                        break;
+                    };
+                    let child = child_of(full, dir);
+                    // A directory is in many rows and listed for the first.
+                    child
+                        .filter(|(name, _)| {
+                            !entries().take(row).any(|(earlier, _)| {
+                                child_of(earlier, dir).is_some_and(|c| c.0 == *name)
+                            })
+                        })
+                        .map(|(name, below)| (name, if below { DT_DIR } else { DT_REG }))
+                }
+            };
+            let Some((name, kind)) = found else {
+                f.pos += 1;
+                continue;
             };
             let len = (19 + name.len() + 1).next_multiple_of(8);
             if done + len as u64 > count {
@@ -1282,7 +1644,7 @@ pub fn getdents64(fd: u64, buf: u64, count: u64) -> i64 {
             e[..8].copy_from_slice(&(f.pos as u64 + 1).to_le_bytes());
             e[8..16].copy_from_slice(&(f.pos as u64 + 1).to_le_bytes());
             e[16..18].copy_from_slice(&(len as u16).to_le_bytes());
-            e[18] = if is_dir { 4 } else { 8 }; // DT_DIR, DT_REG
+            e[18] = kind;
             e[19..19 + name.len()].copy_from_slice(name);
             let to = buf.checked_add(done).ok_or(EFAULT)?;
             proc::copy_to_user(to, &e[..len]).map_err(|_| EFAULT)?;
