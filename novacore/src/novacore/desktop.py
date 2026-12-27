@@ -37,6 +37,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from typing import Protocol
 
 from urllib.parse import quote
@@ -325,14 +326,21 @@ class WindowsPlatform:
         self._press(self._VK["down"], 50)
         self._press(self._VK["up"], round(int(level) / 2))
 
+    @staticmethod
+    def _tool_run(argv: list[str]) -> subprocess.CompletedProcess:
+        # A hang or a failure to start is the owner's answer, not an exception out of the bridge.
+        try:
+            return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired as error:
+            raise PlatformError(f"{Path(argv[0]).name} did not finish within 10 seconds") from error
+        except OSError as error:
+            raise PlatformError(f"could not run {Path(argv[0]).name}: {error.strerror or error}") from error
+
     def _tasklist(self, image: str) -> int:
         tool = shutil.which("tasklist")
         if not tool:
             raise PlatformError("tasklist is not available on this computer")
-        done = subprocess.run(
-            [tool, "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
-        )
+        done = self._tool_run([tool, "/FI", f"IMAGENAME eq {image}", "/FO", "CSV", "/NH"])
         rows = done.stdout.decode("utf-8", "replace").splitlines()
         return sum(1 for row in rows if row.casefold().startswith(f'"{image.casefold()}"'))
 
@@ -347,7 +355,7 @@ class WindowsPlatform:
             if not tool:
                 raise PlatformError("taskkill is not available on this computer")
             # Without /F, taskkill asks each window to close, as its own X button would.
-            subprocess.run([tool, "/IM", image], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            self._tool_run([tool, "/IM", image])
         return count
 
 
@@ -363,6 +371,11 @@ def host_platform() -> Platform | None:
 
 def _canonical(path: str | Path) -> str:
     return os.path.normcase(os.path.realpath(path))
+
+
+def _folded(text: str) -> str:
+    """Composed and case-folded, so "é" typed as one character finds a name stored as e plus accent."""
+    return unicodedata.normalize("NFC", text).casefold()
 
 
 def _local_now() -> datetime:
@@ -715,7 +728,7 @@ class DesktopBridge:
         cut short. Hidden files and folders are skipped; symlinked folders
         are not entered; every hit must resolve inside a listed folder.
         """
-        words = query.casefold().split()
+        words = _folded(query).split()
         if not words:
             return [], False
         found: list[tuple[str, str]] = []
@@ -731,7 +744,7 @@ class DesktopBridge:
                         return found, True
                     full = os.path.join(directory, filename)
                     relative = os.path.relpath(full, root)
-                    haystack = relative.replace(os.sep, " ").casefold()
+                    haystack = _folded(relative.replace(os.sep, " "))
                     if all(word in haystack for word in words):
                         real = self._confined(full)
                         if real is None:
@@ -768,7 +781,7 @@ class DesktopBridge:
                 )
             return ActionResult(False, f'No document or media file in your folders matches "{query}".')
         if len(openable) > 1:
-            exact = [item for item in openable if Path(item[0]).stem.casefold() == query.casefold()]
+            exact = [item for item in openable if _folded(Path(item[0]).stem) == _folded(query)]
             if len(exact) != 1:
                 return ActionResult(
                     False, f"Several files match: {self._listing(openable)}. Say more of the name or its folder."
@@ -845,7 +858,7 @@ class DesktopBridge:
         query = str(arguments["query"])
         matches = [m for m in self._search(query)[0] if Path(m[0]).suffix.casefold() in AUDIO_SUFFIXES]
         if len(matches) > 1:
-            exact = [m for m in matches if Path(m[0]).stem.casefold() == query.casefold()]
+            exact = [m for m in matches if _folded(Path(m[0]).stem) == _folded(query)]
             if len(exact) != 1:
                 return ActionResult(False, f"Several songs match: {self._listing(matches)}. Say more of the name.")
             matches = exact

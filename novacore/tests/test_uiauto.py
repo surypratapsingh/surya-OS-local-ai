@@ -72,6 +72,12 @@ class RiskyWordTests(unittest.TestCase):
         for value in (None, 3, ["Bold"], b"Bold"):
             self.assertTrue(risky_click(value), value)
 
+    def test_names_outside_ascii_ask_because_the_list_cannot_read_them(self) -> None:
+        # The list is English. A Hindi, Russian or accented name has no English
+        # word to match, so it must ask; a curly apostrophe is no plain "don't".
+        for name in ("\u0939\u091f\u093e\u090f\u0902", "\u0423\u0434\u0430\u043b\u0438\u0442\u044c", "Don\u2019t", "Enregistrer\u00e9"):
+            self.assertTrue(risky_click(name), name)
+
 
 class SentenceTests(unittest.TestCase):
     def test_hand_written_table(self) -> None:

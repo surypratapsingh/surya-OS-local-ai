@@ -44,7 +44,10 @@ run on the owner's computer, under these rules:
   verify.
 - **Confirmation comes from the owner's next typed line,** never from model
   output. `memory.save` always needs it; with `confirm_all_actions = true`
-  (the default) every action needs it.
+  (the default) every action needs it, except the `[agent]` model's own steps
+  inside NOVA OS (owner's decision, 2026-12-26): those run at once, and only the
+  ones that always need a yes, such as deleting notes or shutting NOVA OS down,
+  stop and wait.
 - **The bridge has no ambient authority.** No shell. Applications are names the
   owner listed, each with a fixed argv and an absolute program path. Files are
   found by words inside owner-listed folders; every hit is resolved through

@@ -147,6 +147,16 @@ class SwapAndCliTests(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 1)
             self.assertEqual(ptr.read_bytes(), initial)
 
+    def test_refuses_to_swap_onto_the_slot_already_active(self):
+        initial = build_spec_block(active_slot=1, sequence=3, manifest_path="v3.json")
+        with tempfile.TemporaryDirectory(prefix="aps-same-") as tmpdir:
+            ptr = Path(tmpdir) / "pointer.bin"
+            ptr.write_bytes(initial)
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                aps.atomic_pointer_swap(ptr, 0, 1, 4, "v4.json")
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertEqual(ptr.read_bytes(), initial)
+
     def test_cli_succeeds_under_cp1252_stdout(self):
         initial = build_spec_block(active_slot=0, sequence=1, manifest_path="r1.manifest")
         with tempfile.TemporaryDirectory(prefix="aps-cli-") as tmpdir:

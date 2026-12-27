@@ -22,6 +22,10 @@ class TestDemandStore(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp_dir.cleanup()
 
+    def test_line_separator_in_a_description_does_not_break_the_store(self) -> None:
+        self.store.add("Pack", "line one\u2028line two", urls=["https://example.org/p.pkg"], instructions=["Copy it."])
+        self.assertEqual(["line one\u2028line two"], [entry.description for entry in self.store.list()])
+
     def test_add_and_list_demand(self) -> None:
         entry = self.store.add(
             title="Class 11 Matrices study pack",

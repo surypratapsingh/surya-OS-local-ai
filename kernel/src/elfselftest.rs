@@ -326,6 +326,26 @@ pub fn run() {
         }
     }
 
+    // -- vaddr wrap: p_vaddr + p_filesz would overflow u64 (halts with
+    // overflow-checks); patch a copy of the fixture in place: e_entry at 24,
+    // first phdr (offset 64) p_vaddr at +16, p_align at +48 (0 skips the
+    // congruence rule, so only the wrap can refuse it).
+    {
+        let mut img = [0u8; 512];
+        let n = mini.len().min(img.len());
+        img[..n].copy_from_slice(&mini[..n]);
+        img[24..32].copy_from_slice(&0xFFFF_FFFF_FFFF_FFF8u64.to_le_bytes());
+        img[80..88].copy_from_slice(&0xFFFF_FFFF_FFFF_FFF8u64.to_le_bytes());
+        img[112..120].copy_from_slice(&0u64.to_le_bytes());
+        let got = elf::parse(&img[..n]).err();
+        checkf!(
+            got == Some(ElfError::VaddrWraps),
+            "negative: wrapping p_vaddr refused as vaddr-wraps",
+            "got {:?}",
+            got
+        );
+    }
+
     // -- load + staged readback ----------------------------------------------
     match elf::load(mini) {
         Ok(img) => {

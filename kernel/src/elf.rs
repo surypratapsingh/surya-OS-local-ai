@@ -90,6 +90,9 @@ pub enum ElfError {
     RangePastEof,
     /// p_memsz < p_filesz (gABI: undefined; loader refuses).
     MemszLtFilesz,
+    /// p_vaddr + p_memsz wraps past 2^64 (an overflow-checked build would
+    /// otherwise halt in the entry test below).
+    VaddrWraps,
     /// p_align set and p_vaddr not congruent to p_offset mod p_align.
     BadAlign,
     /// More PT_LOAD segments than MAX_SEGMENTS.
@@ -117,6 +120,7 @@ impl ElfError {
             ElfError::NoPhdrs => "no-phdrs",
             ElfError::RangePastEof => "range-past-eof",
             ElfError::MemszLtFilesz => "memsz-lt-filesz",
+            ElfError::VaddrWraps => "vaddr-wraps",
             ElfError::BadAlign => "bad-align",
             ElfError::TooManySegments => "too-many-segments",
             ElfError::HasInterp => "has-interp",
@@ -239,6 +243,9 @@ pub fn parse(image: &[u8]) -> Result<(u64, ParseTables, usize), ElfError> {
         }
         if p_memsz < p_filesz {
             return Err(ElfError::MemszLtFilesz);
+        }
+        if p_vaddr.checked_add(p_memsz).is_none() {
+            return Err(ElfError::VaddrWraps);
         }
         if p_align > 1 && (p_align & (p_align - 1)) != 0 {
             return Err(ElfError::BadAlign);
