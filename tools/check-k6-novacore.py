@@ -20,10 +20,14 @@ import sys
 import tempfile
 
 # Not ok on either side.
-NO_SHELL = "its stand-in for mathd-cli is a shell script, and there is no /bin/sh"
+NO_SHELL = "its stand-in program is a shell script, and there is no /bin/sh"
 NO_ZLIB = "Word files need zlib, which this Python was built without"
 FAILS_ON_BOTH = {
     "test_desktop.DocumentTests.test_the_broker_checks_the_format": NO_ZLIB,
+    "test_documents.FolderTests.test_docx_with_control_characters_is_still_well_formed_xml": NO_ZLIB,
+    "test_llm_extra.TestProcessGroup.test_keyboard_interrupt_stops_the_grandchild_too": NO_SHELL,
+    "test_llm_extra.TestProcessGroup.test_terminating_an_exited_runner_is_harmless": NO_SHELL,
+    "test_llm_extra.TestProcessGroup.test_timeout_stops_the_grandchild_too": NO_SHELL,
     "test_study.TestStudySession.test_missing_points_or_error_marks_unverifiable_without_inventing_values": NO_SHELL,
     "test_study_extra.TestCaseMemoryGate.test_verified_answer_is_remembered": NO_SHELL,
     "test_study_extra.TestSessionApi.test_summary_counts_each_verdict": NO_SHELL,

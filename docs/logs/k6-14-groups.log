@@ -1,0 +1,102 @@
+K6-14: process groups and sessions, and eight reviewed fix branches together (2026-12-27)
+WHY: novacore/src/novacore/llm.py (PR 45) now stops a hung model runner with killpg, so that programs it started end too.
+Nucleus answered ESRCH to every group, and llm.py takes that as "already gone": the runner would have gone on running.
+No test noticed. Now in the kernel (linuxthread.rs, linux.rs, proc.rs): setsid, setpgid, getpgid, getpgrp, getsid; kill
+and wait4 for groups; a PID that names a living group is not given out again.
+
+Branches merged and run together here: PRs 41, 42, 43, 44, 45, 47, 48, 49. PR 47 (kernel) and 48 (mathd) had never been
+compiled by their authors; 48 needed cargo fmt.
+
+TESTS CHANGED, and why
+- linuxselftest.rs, "kill reaches no kernel process, group or unused PID": it wanted ESRCH for kill(0, 9), true only as
+  long as there were no groups. kill(2): 0 is the caller's own group, so the caller ends (128 + 9). The other two
+  targets are as before.
+- test_novaos.py, FakeShell: opens its pipe when started, as Popen does, and not before. Fakes that were never started
+  left it open; Python's warning about it landed in the stderr that another test reads (test_cli_extra).
+- check-k6-novacore.py: four new tests are not ok in the bare Linux root either: one needs zlib, three /bin/sh. So the
+  three tests of PR 45 for this very killpg do not run on Nucleus; the probe's "groups" part does the same there.
+
+TWO TESTS CAN FAIL BY TIMING, NOT CHANGED, for the owner to decide. Each failed once on Nucleus, passed on the next run:
+- test_metamorph test_snapshot_id_collision_raises: see docs/logs/k6-13-review-fixes.log.
+- test_mcp test_a_client_session_as_the_official_sdk_runs_it: waits until a file exists, then wants its text; the program
+  creates it a moment before it writes. On Linux: as it is, OK; with 0.3 s between open and write,
+  AssertionError: Lists differ: ['ran'] != []
+
+NOT DONE: kill(-1) finds nobody (-ESRCH). No signal but 6, 9 and 15 can be sent. Nothing about terminals.
+NOT RUN: OVMF and real hardware for the Python and NovaCore images.
+
+$ bash scripts/test-k6-python.sh
+python image: QEMU exit=33 (33 = clean)
+serial-python.log: 3 of 3 Python runs identical to Linux (124 lines of output)
+PASS: K6-12
+linux gate:  100 checks passed, 0 failed
+
+The probe's part on Nucleus, equal to Linux:
+== groups
+True True
+leader True [1, 1] True
+b'' -9 True
+leader True [1, 1] True
+b'' -15 True
+-9 None
+True True
+b'' None
+-9
+[True, True] True True (0, 0) (0, 0)
+not of that group (0, 0)
+True
+[15, 15]
+['no such group 1 True', 'own group True True', 'back True']
+kill an ended group 3
+wait for an ended group 10
+join an ended group 1
+move a child after execve 13
+
+Normal image (SeaBIOS), mathd of PR 48:
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 104 tests, one test thread
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 104 tests, four test threads
+serial-SeaBIOS-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+  ok    attach: 4 FATs of 0x40000000 sectors refused (u32 overflow), no halt
+  ok    negative: wrapping p_vaddr refused as vaddr-wraps
+
+$ python3 tests/linux_errno_ref.py     (Linux, the new rows)
+getpgid of nobody -> 3 No such process
+getsid of nobody -> 3 No such process
+setpgid of nobody -> 3 No such process
+setpgid to group -1 -> 22 Invalid argument
+kill of an empty group -> 3 No such process
+wait4 for an empty group -> 10 No child processes
+wait4 for the own group, no children -> 10 No child processes
+
+PLANTED FAULTS, one each time in a copy, through scripts/test-k6-python.sh:
+group-kills-one CAUGHT ['python image: QEMU exit=124 (33 = clean)']
+setsid-noop CAUGHT ['FAIL: run python-probe differs at line 93', 'Nucleus: [\'leader False [1] False\', \'Traceback (most recent call last):\', \'  File "/probe.py", line 367, in <module>\']
+child-no-group CAUGHT ['FAIL: run python-probe differs at line 93', 'Nucleus: [\'Traceback (most recent call last):\', \'  File "/probe.py", line 367, in <module>\', \'    part()\']']
+setsid-leader-ok CAUGHT ['FAIL: run python-probe differs at line 93', 'Nucleus: [\'leader True [1] True\', "b\'\' -9 True", \'leader True [1] True\']']
+setpgid-after-exec CAUGHT ['FAIL: run python-probe differs at line 103', "Nucleus: ['== threads', '40 1948292 1', 'False True']"]
+wait-any-group CAUGHT ['FAIL: run python-probe differs at line 98', "Nucleus: ['not of that group (9, 9)', 'False', 'Traceback (most recent call last):']"]
+setpgid-any CAUGHT ['FAIL: run python-probe differs at line 101', 'Nucleus: ["[\'own group True True\', \'back True\']", \'kill an ended group 3\', \'wait for an ended group 10\']']
+pid-reused CAUGHT ['FAIL: run python-probe differs at line 98', 'Nucleus: [\'Traceback (most recent call last):\', \'  File "/probe.py", line 393, in <module>\', \'    part()\']']
+wait-any-group and setpgid-any first came through; the probe was made stronger ("not of that group", "regroup").
+
+mathd, each fix undone in a copy, cargo test:
+src/bin/mathd-cli.rs undone: test claim_tests::a_factor_product_is_checked_as_written ... FAILED
+src/ledger.rs undone: test ledger::tests::point_variables_named_like_ledger_keys_round_trip ... FAILED
+src/verifier.rs undone: test integer_mutations_do_not_overflow_at_the_i64_limit ... FAILED
+
+$ PYTHONPATH=novacore/src python3 -m unittest discover -s novacore/tests
+Ran 566 tests in 40.424s
+OK (skipped=12)
+
+$ bash scripts/test-k6-novacore.sh
+build-k6-python: already built: <repo>/build/k6-python
+gen-k6-novacore: 175 files, 9620001 bytes, 38 test files in 3 lanes
+novacore image 1: QEMU exit=33 (33 = clean)
+novacore image 2: QEMU exit=33 (33 = clean)
+novacore image 3: QEMU exit=33 (33 = clean)
+NovaCore on Nucleus: 566 tests from 38 of 38 files: 533 ok, 20 skipped, 13 not ok; 565 have the same verdict on Linux
+  2 not ok on Linux either: Word files need zlib, which this Python was built without
+  10 not ok on Linux either: its stand-in program is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+PASS: K6-13

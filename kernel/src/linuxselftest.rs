@@ -423,6 +423,7 @@ fn run_hostile() -> (u64, u64) {
     // tests/linux_errno_ref.py asks Linux for the same calls.
     const KERNEL: u64 = 0xFFFF_8000_0000_0000;
     const HERE: u64 = -100i64 as u64; // AT_FDCWD
+    const NOBODY: u64 = 0x3FFF_FFFF; // no such PID
     const EMPTY: u64 = 0x40_0007; // a zero byte in the ELF header: ""
     const OUT: u64 = 0x7FFF_FFFE_0000; // in the stack
     let none = CapSet::new();
@@ -588,6 +589,31 @@ fn run_hostile() -> (u64, u64) {
             302,
             [0, 16, 0x40_0000, 0],
             22,
+        ),
+        ("getpgid of nobody", none, 121, [NOBODY, 0, 0, 0], 3),
+        ("getsid of nobody", none, 124, [NOBODY, 0, 0, 0], 3),
+        ("setpgid of nobody", none, 109, [NOBODY, 0, 0, 0], 3),
+        ("setpgid to group -1", none, 109, [0, u64::MAX, 0, 0], 22),
+        (
+            "kill of an empty group",
+            none,
+            62,
+            [NOBODY.wrapping_neg(), 9, 0, 0],
+            3,
+        ),
+        (
+            "wait4 for an empty group",
+            none,
+            61,
+            [NOBODY.wrapping_neg(), 0, 0, 0],
+            10,
+        ),
+        (
+            "wait4 for the own group, no children",
+            none,
+            61,
+            [0, 0, 0, 0],
+            10,
         ),
         // The rest are rules of Nucleus, not of Linux.
         (
@@ -876,15 +902,20 @@ fn run_hostile() -> (u64, u64) {
         "a child cannot kill a process whose memory it runs in",
     );
 
-    // kill(target, SIGKILL): the kernel's own PID or group, everybody, nobody
+    // kill(target, SIGKILL): everybody, nobody, and 0, which is not the
+    // kernel's PID but the caller's own group (kill(2)): the caller ends.
     let mut quiet = true;
-    for target in [0u32, u32::MAX, 0x7FFF_FFFF] {
+    for (target, want) in [
+        (0u32, ProcessExitReason::Exited(128 + 9)),
+        (u32::MAX, errno(3)),
+        (0x7FFF_FFFF, errno(3)),
+    ] {
         // mov edi, target; mov esi, 9; mov eax, 62; syscall
         let mut code = [
             0xBF, 0, 0, 0, 0, 0xBE, 9, 0, 0, 0, 0xB8, 62, 0, 0, 0, 0x0F, 5,
         ];
         code[1..5].copy_from_slice(&target.to_le_bytes());
-        quiet &= run_code_with(spawn, &with_exit(&code).0) == errno(3);
+        quiet &= run_code_with(spawn, &with_exit(&code).0) == want;
     }
     check(quiet, "kill reaches no kernel process, group or unused PID");
 

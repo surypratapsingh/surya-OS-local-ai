@@ -35,6 +35,18 @@ def child(what: str) -> None:
     if what == "talk":
         for line in sys.stdin:
             print("heard", line.strip().upper(), flush=True)
+    elif what == "regroup":  # not the leader of its session, unlike the first program on Nucleus
+        own = os.getpgid(0)
+        try:
+            os.setpgid(0, 0x3FFF_FFFF)
+        except OSError as error:
+            print("no such group", error.errno, os.getpgid(0) == own)
+        os.setpgid(0, 0)
+        print("own group", os.getpgid(0) == os.getpid(), os.getsid(0) != os.getpid())
+        os.setpgid(0, own)
+        print("back", os.getpgid(0) == own)
+    elif what.startswith("group"):
+        group_leader(what == "group-ends-itself")
     elif what == "sleep":
         time.sleep(30)
     elif what == "abort":
@@ -263,6 +275,85 @@ def programs() -> None:
             print(name if name != __file__ else "probe", type(error).__name__, error.errno)
 
 
+def groups() -> None:
+    own = os.getpgid(0)
+    print(own == os.getpgrp(), os.getsid(0) == os.getsid(os.getpid()))
+    # A program and one it started, both in a new session. The end of the
+    # output says that both have ended: each holds the pipe.
+    for what in ("group", "group-ends-itself"):
+        leader = subprocess.Popen([*ME, what], stdout=subprocess.PIPE, stdin=subprocess.PIPE, start_new_session=True)
+        print(leader.stdout.readline().decode().strip(), os.getpgid(leader.pid) == leader.pid == os.getsid(leader.pid))
+        os.killpg(leader.pid, 0)
+        if what == "group":
+            os.killpg(leader.pid, signal.SIGKILL)
+        else:
+            leader.stdin.write(b"go\n")
+            leader.stdin.flush()
+        print(repr(leader.stdout.read()), leader.wait(), own == os.getpgid(0))
+        leader.stdout.close()
+        leader.stdin.close()
+    # A group outlives its leader, and nobody else gets the leader's PID meanwhile.
+    leader = subprocess.Popen([*ME, "group"], stdout=subprocess.PIPE, stdin=subprocess.PIPE, start_new_session=True)
+    leader.stdout.readline()
+    leader.kill()
+    print(leader.wait(), os.killpg(leader.pid, 0))
+    other = subprocess.Popen([*ME, "sleep"], start_new_session=True)
+    print(other.pid != leader.pid, os.getpgid(other.pid) == other.pid)
+    os.killpg(leader.pid, signal.SIGKILL)
+    print(repr(leader.stdout.read()), other.poll())
+    leader.stdout.close()
+    leader.stdin.close()
+    other.kill()
+    print(other.wait())
+    # Two children in one group of this session, and one in this group.
+    first = subprocess.Popen([*ME, "sleep"], process_group=0)
+    second = subprocess.Popen([*ME, "sleep"], process_group=first.pid)
+    third = subprocess.Popen([*ME, "sleep"])
+    print([os.getpgid(p.pid) == first.pid for p in (first, second)], os.getpgid(third.pid) == own,
+          os.getsid(first.pid) == os.getsid(0), os.waitpid(-first.pid, os.WNOHANG), os.waitpid(0, os.WNOHANG))
+    third.kill()
+    time.sleep(0.2)
+    print("not of that group", os.waitpid(-first.pid, os.WNOHANG))
+    print(os.waitpid(0, 0) == (third.pid, 9))
+    os.killpg(first.pid, signal.SIGTERM)
+    ended = dict(os.waitpid(-first.pid, 0) for _ in range(2))
+    print([ended[p.pid] for p in (first, second)])
+    print(subprocess.run([*ME, "regroup"], stdout=subprocess.PIPE, text=True).stdout.splitlines())
+    for p in (first, second, third):
+        p.returncode = 0  # waited for above
+    for what, call in (
+        ("kill an ended group", lambda: os.killpg(first.pid, 9)),
+        ("wait for an ended group", lambda: os.waitpid(-first.pid, 0)),
+        ("join an ended group", lambda: os.setpgid(0, first.pid)),
+    ):
+        try:
+            print(what, call())
+        except OSError as error:
+            print(what, error.errno)
+    child = subprocess.Popen([*ME, "sleep"])
+    try:
+        os.setpgid(child.pid, 0)
+    except OSError as error:
+        print("move a child after execve", error.errno)
+    child.kill()
+    child.wait()
+
+
+def group_leader(ends_itself: bool) -> None:
+    inner = subprocess.Popen([*ME, "sleep"])
+    errors = []
+    for call in (os.setsid, lambda: os.setpgid(0, 0)):
+        try:
+            call()
+        except OSError as error:
+            errors.append(error.errno)
+    print("leader", os.getpgid(inner.pid) == os.getpid() == os.getsid(inner.pid), errors, flush=True)
+    sys.stdin.readline()
+    if ends_itself:
+        os.kill(0, signal.SIGTERM)
+    time.sleep(60)
+
+
 def threads() -> None:
     todo: queue.Queue = queue.Queue()
     found: list[int] = []
@@ -297,7 +388,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         child(sys.argv[1])
     else:
-        for part in (language, files, programs, threads):
+        for part in (language, files, programs, groups, threads):
             print(f"== {part.__name__}", flush=True)
             part()
         print("== the end")

@@ -208,6 +208,10 @@ pub struct Process {
     pub borrowed: bool,
     /// SIGPIPE does not end it. Inherited, and kept by execve.
     pub sigpipe_ignored: bool,
+    /// Process group and session, each named by the PID that began it. A child
+    /// has its parent's. 0 for all but `linux` processes.
+    pub pgid: usize,
+    pub sid: usize,
     /// The program file, for execve("/proc/self/exe").
     pub image: &'static [u8],
 }
@@ -241,8 +245,14 @@ impl Process {
             parent: 0,
             borrowed: false,
             sigpipe_ignored: false,
+            pgid: 0,
+            sid: 0,
             image: &[],
         }
+    }
+
+    fn in_group_or_session(&self, id: usize) -> bool {
+        self.pgid == id || self.sid == id
     }
 
     pub const fn new_kernel() -> Self {
@@ -442,10 +452,13 @@ pub fn reap_process(pid: usize) -> Result<(), &'static str> {
 
 /// Find a free process slot. First searches for an `Unused` slot.
 /// If all slots are in use, searches for and recycles an `Exited` slot.
+/// The PID that names a group or session is not given out again while a process
+/// is in it (setsid(2)): the new one would be taken for a member.
 unsafe fn alloc_process_slot() -> Result<usize, &'static str> {
     let table_ptr = core::ptr::addr_of!(PROCESS_TABLE) as *const Process;
+    let named = |i: usize| (1..MAX_PROCS).any(|p| (*table_ptr.add(p)).in_group_or_session(i));
     // Pass 1: search for an Unused slot
-    for i in 1..MAX_PROCS {
+    for i in (1..MAX_PROCS).filter(|&i| !named(i)) {
         if (*table_ptr.add(i)).state == ProcessState::Unused {
             return Ok(i);
         }
@@ -802,6 +815,8 @@ pub fn alloc_linux_child() -> Result<usize, &'static str> {
         child.parent = parent.pid;
         child.borrowed = true;
         child.sigpipe_ignored = parent.sigpipe_ignored;
+        child.pgid = parent.pgid;
+        child.sid = parent.sid;
         child.image = parent.image;
         child.cr3 = parent.cr3;
         child.heap_base = parent.heap_base;
