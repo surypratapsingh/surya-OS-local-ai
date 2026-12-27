@@ -52,7 +52,7 @@ class CompareTests(unittest.TestCase):
     def test_the_expected_picture_passes(self):
         code, out = self.verdict()
         self.assertEqual(code, 0, out)
-        self.assertIn("11 tests from 1 of 1 files: 1 ok, 1 skipped, 9 not ok; 10 have the same verdict", out)
+        self.assertIn("15 tests from 1 of 1 files: 1 ok, 1 skipped, 13 not ok; 14 have the same verdict", out)
 
     def test_every_difference_on_nucleus_fails(self):
         listed = LISTED[0]

@@ -121,7 +121,8 @@ def probe_resources(sysfs_root: Path | None = None) -> ResourceProbe:
                 battery_present = True
                 status_raw = _read_file_stripped(entry / "status")
                 if status_raw:
-                    battery_status = status_raw
+                    # The kernel spells it "Unknown"; it is the same as no reading.
+                    battery_status = UNKNOWN if status_raw.lower() == "unknown" else status_raw
                     if status_raw.lower() in ("charging", "full"):
                         battery_is_charging = True
                     elif status_raw.lower() in ("discharging", "not charging"):

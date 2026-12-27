@@ -22,7 +22,7 @@
 //! groups, priority inheritance, more than one CPU.
 
 use crate::cap::Resource;
-use crate::linux::{EAGAIN, ECHILD, EFAULT, EINVAL, ENOSYS, EPERM, ESRCH};
+use crate::linux::{EACCES, EAGAIN, ECHILD, EFAULT, EINVAL, ENOSYS, EPERM, ESRCH};
 use crate::proc::{self, ProcessExitReason, ProcessState};
 use core::ptr::{addr_of, addr_of_mut};
 
@@ -155,6 +155,10 @@ pub fn begin(pid: usize, kstack_top: u64) {
     t.tid = pid as u32;
     t.kstack_top = kstack_top;
     crate::linuxfs::begin(pid);
+    if let Some(p) = proc::get_process_mut(pid) {
+        p.pgid = pid;
+        p.sid = pid;
+    }
     unsafe {
         ROOT = pid;
         CURRENT = 0;
@@ -595,19 +599,25 @@ pub fn wait4(which: u64, status: u64, options: u64, usage: u64) -> i64 {
     const WNOHANG: u64 = 1;
     let me = proc::current_pid();
     let which = which as i32;
-    if which == 0 || which < -1 {
-        return EINVAL; // process groups
-    }
+    let group = match which {
+        0 => proc::current_process().pgid,
+        _ => which.unsigned_abs() as usize,
+    };
     loop {
         let mut any = false;
         for pid in 1..proc::MAX_PROCS {
-            if which != -1 && which as usize != pid {
-                continue;
-            }
             let child = match proc::get_process(pid) {
                 Some(p) if p.linux && p.parent == me => p,
                 _ => continue,
             };
+            let wanted = match which {
+                -1 => true,
+                1.. => which as usize == pid,
+                _ => child.pgid == group,
+            };
+            if !wanted {
+                continue;
+            }
             any = true;
             if child.state != ProcessState::Exited {
                 continue;
@@ -633,10 +643,94 @@ pub fn wait4(which: u64, status: u64, options: u64, usage: u64) -> i64 {
 
 /// kill, and tkill or tgkill to the caller itself. No program here has signal
 /// handlers, so SIGABRT, SIGKILL and SIGTERM do what they do by default.
+/// 0 and a PID below -1 mean a process group; -1, every process, finds none.
 pub fn kill(pid: u64, signal: u64) -> i64 {
-    let pid = pid as i32;
-    let target = match proc::get_process(pid.max(0) as usize) {
-        Some(p) if pid > 0 && p.linux => p,
+    let me = proc::current_process();
+    let group = match pid as i32 {
+        -1 => return ESRCH,
+        0 => me.pgid,
+        one @ 1.. => return kill_one(one as usize, signal),
+        many => many.unsigned_abs() as usize,
+    };
+    let member = |pid: usize| proc::get_process(pid).is_some_and(|p| p.linux && p.pgid == group);
+    let mut result = ESRCH;
+    // The caller last: it does not come back.
+    let others = (1..proc::MAX_PROCS).filter(|&pid| pid != me.pid);
+    for pid in others.chain([me.pid]) {
+        // Looked up only now: the end of one process can free another.
+        if member(pid) && result != 0 {
+            result = kill_one(pid, signal);
+        } else if member(pid) {
+            kill_one(pid, signal);
+        }
+    }
+    result
+}
+
+/// The group or session of a process; 0 is the caller.
+pub fn group_of(pid: u64, which: fn(&proc::Process) -> usize) -> i64 {
+    let pid = match pid as i32 {
+        0 => proc::current_pid(),
+        pid => pid.max(0) as usize,
+    };
+    match proc::get_process(pid) {
+        Some(p) if p.linux => which(p) as i64,
+        _ => ESRCH,
+    }
+}
+
+/// Is a process of `session` (of any, if None) in this group?
+fn group_exists(group: usize, session: Option<usize>) -> bool {
+    (1..proc::MAX_PROCS).any(|pid| {
+        proc::get_process(pid)
+            .is_some_and(|p| p.linux && p.pgid == group && session.is_none_or(|sid| p.sid == sid))
+    })
+}
+
+/// setsid(2): a new session and group. There is no terminal to leave.
+pub fn setsid() -> i64 {
+    let me = proc::current_process_mut();
+    if group_exists(me.pid, None) {
+        return EPERM;
+    }
+    me.pgid = me.pid;
+    me.sid = me.pid;
+    me.pid as i64
+}
+
+/// setpgid(2): the caller, or a child of it that has not run execve yet.
+pub fn setpgid(pid: u64, group: u64) -> i64 {
+    let (me, sid) = (proc::current_pid(), proc::current_process().sid);
+    let pid = if pid as i32 == 0 {
+        me as i32
+    } else {
+        pid as i32
+    };
+    let group = if group as i32 == 0 { pid } else { group as i32 };
+    if group < 0 {
+        return EINVAL;
+    }
+    let group = group as usize;
+    let p = match proc::get_process_mut(pid.max(0) as usize) {
+        Some(p) if p.linux && (p.pid == me || p.parent == me) => p,
+        _ => return ESRCH,
+    };
+    if p.pid != me && p.sid != sid {
+        return EPERM;
+    }
+    if p.pid != me && !p.borrowed {
+        return EACCES;
+    }
+    if p.sid == p.pid || (group != p.pid && !group_exists(group, Some(sid))) {
+        return EPERM;
+    }
+    p.pgid = group;
+    0
+}
+
+fn kill_one(pid: usize, signal: u64) -> i64 {
+    let target = match proc::get_process(pid) {
+        Some(p) if p.linux => p,
         _ => return ESRCH,
     };
     if signal == 0 {

@@ -13,6 +13,7 @@ import os
 
 KERNEL = 0xFFFF_8000_0000_0000
 HERE = -100  # AT_FDCWD
+NOBODY = 0x3FFF_FFFF  # above the greatest pid_max, proc(5)
 TEXT = ctypes.create_string_buffer(b"no-such-name")
 NAME = ctypes.addressof(TEXT)
 OUT = ctypes.create_string_buffer(144)  # struct stat
@@ -41,6 +42,13 @@ CALLS = [
     ("writev, no parts, closed", 20, (999, 0, 0, 0)),
     ("utimensat of nothing", 280, (HERE, 0, 0, 0)),
     ("prlimit, setting limit 16", 302, (0, 16, ctypes.addressof(OUT), 0)),
+    ("getpgid of nobody", 121, (NOBODY, 0, 0, 0)),
+    ("getsid of nobody", 124, (NOBODY, 0, 0, 0)),
+    ("setpgid of nobody", 109, (NOBODY, 0, 0, 0)),
+    ("setpgid to group -1", 109, (0, -1, 0, 0)),
+    ("kill of an empty group", 62, (-NOBODY, 9, 0, 0)),
+    ("wait4 for an empty group", 61, (-NOBODY, 0, 0, 0)),
+    ("wait4 for the own group, no children", 61, (0, 0, 0, 0)),
     ("mremap with an unknown flag", 25, (0x50_0000, 4096, 4096, 0x80)),
     ("mremap FIXED without MAYMOVE", 25, (0x50_0000, 4096, 4096, 2)),
     ("newfstatat with an unknown flag", 262, (HERE, ctypes.addressof(EMPTY), ctypes.addressof(OUT), 0x4000_0000)),

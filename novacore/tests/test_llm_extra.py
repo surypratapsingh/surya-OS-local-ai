@@ -8,8 +8,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -182,6 +186,74 @@ class TestPromptFile(LlmBase):
             self.assertEqual(b.complete("p"), "ok")
         written = "".join(c.args[0] for c in err.write.call_args_list)
         self.assertIn("warning: failed to unlink prompt file", written)
+
+
+class TestProcessGroup(LlmBase):
+    """A timed-out runner must not leave the programs it started running (POSIX)."""
+
+    GRANDCHILD = ("/bin/sh", "-c", "sleep 60 & echo $! > {pidfile}; wait")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.pidfile = self.tmp / "grandchild.pid"
+        self.grandchild: int | None = None
+        self.addCleanup(self._kill_grandchild)
+
+    def _kill_grandchild(self) -> None:
+        # Safety net only: the tests must pass without it.
+        if self.pidfile.exists():
+            try:
+                self.grandchild = int(self.pidfile.read_text().strip())
+            except ValueError:
+                return
+            try:
+                os.kill(self.grandchild, signal.SIGKILL)
+            except OSError:
+                pass
+
+    def _grandchild_alive(self, wait: float = 5.0) -> bool:
+        """True if the grandchild still runs. SIGKILL is not instant: poll for up to `wait`s."""
+        pid = int(self.pidfile.read_text().strip())
+        self.grandchild = pid
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                with open(f"/proc/{pid}/stat", encoding="ascii") as stat:
+                    state = stat.read().rsplit(")", 1)[1].split()[0]
+            except OSError:
+                return False  # no such process
+            if state == "Z":  # dead, only waiting to be reaped
+                return False
+            if time.monotonic() >= deadline:
+                return True
+            time.sleep(0.05)
+
+    def _runner(self, *, timeout: int = 1) -> LocalCommandBackend:
+        argv = tuple(a.replace("{pidfile}", str(self.pidfile)) for a in self.GRANDCHILD)
+        return LocalCommandBackend(ModelConfig(argv, timeout, 200, True), self.tmp / "state")
+
+    @unittest.skipIf(os.name == "nt", "process groups are POSIX-only")
+    def test_timeout_stops_the_grandchild_too(self) -> None:
+        with self.assertRaises(ModelUnavailable):
+            self._runner().complete("p")
+        self.assertTrue(self.pidfile.exists(), "grandchild never started")
+        self.assertFalse(self._grandchild_alive())
+
+    @unittest.skipIf(os.name == "nt", "process groups are POSIX-only")
+    def test_keyboard_interrupt_stops_the_grandchild_too(self) -> None:
+        timer = threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGINT))
+        timer.start()
+        self.addCleanup(timer.cancel)
+        with self.assertRaises(KeyboardInterrupt):
+            self._runner(timeout=20).complete("p")
+        self.assertFalse(self._grandchild_alive())
+
+    @unittest.skipIf(os.name == "nt", "process groups are POSIX-only")
+    def test_terminating_an_exited_runner_is_harmless(self) -> None:
+        proc = subprocess.Popen(("/bin/sh", "-c", "exit 0"), start_new_session=True)
+        proc.wait()
+        LocalCommandBackend._terminate_process(proc)  # group already gone: no error
+        LocalCommandBackend._terminate_process(proc)
 
 
 if __name__ == "__main__":

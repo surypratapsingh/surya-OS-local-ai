@@ -92,8 +92,13 @@ _RELATIONSHIPS = (
 )
 
 
+# Control characters XML 1.0 does not allow at all (tab, newline and carriage return are allowed).
+_XML_FORBIDDEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
 def _paragraph(text: str, heading: bool = False) -> str:
     style = '<w:rPr><w:b/><w:sz w:val="32"/></w:rPr>' if heading else ""
+    text = _XML_FORBIDDEN.sub("", text)
     return f'<w:p><w:r>{style}<w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p>'
 
 

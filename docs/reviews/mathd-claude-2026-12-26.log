@@ -1,0 +1,132 @@
+mathd soundness review (claude, 2026-12-26), branch friend/nova-scout-mathd from origin/main
+Scope: mathd/src parser.rs, evaluator.rs, verifier.rs, canonicalizer.rs (read for panics and folding only),
+differentiator.rs, ledger.rs, card_store.rs, bin/mathd-cli.rs.
+There is no Rust compiler on this laptop. Nothing below was compiled or run in Rust. "Reproduced in a Python
+port" means: the quoted Rust lines were rewritten line for line in Python ($TMPDIR/p/port.py, fac.py, led.py,
+not committed) and run on the input shown. The Rust tests added with the fixes have NOT been run.
+
+== A. FIXED (3 commits; each has a Rust test that I could not run) ==
+
+A1. FALSE "Verified": factor list drops text between parenthesis groups.
+    mathd/src/bin/mathd-cli.rs parse_factors_list, branch `s.starts_with('(') && s.contains(')')` (old lines 315-332).
+    The loop kept only text inside the innermost-most-recent "(...)": `if c == '(' { inside = true; cur.clear(); }`
+    `else if c == ')' { inside = false; push(cur) }` `else if inside { cur.push(c) }`. Everything outside the
+    groups ("^2", "+", "sin") vanished and nested "(" reset the buffer.
+    Reproduced in a Python port (verify_equivalence + this function):
+      factorisation: x - 1 == (x-1)^2             factors=['x-1']          -> Verified (16 points)   WRONG, claim is false
+      factorisation: x^2 - 1 == (x-1)(x+1)^3      factors=['x-1','x+1']    -> Verified               WRONG
+      factorisation: x*(x+1) == (sin(x))(x+1)     factors=['x','x+1']      -> Verified               WRONG (sin dropped)
+      factorisation: x^2 - 2*x + 1 == (x-1)^2     factors=['x-1']          -> Failed                 WRONG, claim is true
+    Fix: depth counter; text outside groups, unbalanced or missing parentheses are errors; nested parentheses stay
+    inside the factor. Test: claim_tests::parenthesised_factors_never_drop_text_between_groups.
+    Not changed: "(x-1)*(x+1)" and "(x-1)(x+1)" give the same factors as before, so corpus claims (all written
+    "(f) * (f)", which takes the '*' branch) are untouched.
+
+A2. TRUE ledger reported corrupt / unreadable: point variable named like a ledger key.
+    mathd/src/ledger.rs from_json_line. extract_json_* use `src.find("\"key\":")` (first hit). to_json_line writes
+    the counterexample point (variable names as JSON keys) BEFORE prev_hash/hash, and inside the counterexample the
+    point BEFORE "expected"/"got". Identifiers like `hash`, `expected`, `got` are legal variable names in the parser.
+    Reproduced in a Python port of to_json_line + find: point {hash: 0.5} -> `"hash":` first hit is the point value,
+    Rust returns Err("key 'hash' does not start with string quote") so MistakeLedger::from_str fails
+    (MalformedJson) on a ledger the program itself wrote. point {expected: 0.5} -> expected parsed as 0.5 instead of
+    1.5 -> recomputed hash differs -> HashMismatch, i.e. a false tamper alarm on an honest ledger.
+    Fix: read prev_hash/hash from the text after the last `"prev_hash":`; read expected/got from the text after
+    the last `},"expected":` of the counterexample object. Test: ledger::tests::point_variables_named_like_ledger_keys_round_trip.
+
+A3. PANIC (debug) / silent wrap (release): integer mutation overflow.
+    mathd/src/verifier.rs generate_expression_mutations, `Expr::Integer(n)`: `n + 1`, `n - 1`, `-n`.
+    Input: parse("9223372036854775807") then generate_expression_mutations (pub API, re-exported in lib.rs).
+    Python port of the three expressions with i64 limits: MAX+1 = 2^63 outside i64 -> Rust debug "attempt to add
+    with overflow". Fix: checked_add / checked_sub / checked_neg (the filter drops 0, as before).
+    Test: tests/verifier.rs integer_mutations_do_not_overflow_at_the_i64_limit (expects 2 mutants).
+    Reached only through the library API and tests, not from CLI text.
+
+A1b. (claude-lead, on review) A1's fix is replaced: a product now goes to the parser whole, with `*` put between
+    `)` and `(`; only a comma list is cut. The `*` branch had the same fault: x^2 - 1 == x-1*x+1 gave the factors
+    x-1 and x+1 and was Verified, though x-1*x+1 is 1. Now (x-1)^2 is checked as written instead of refused.
+    Test: claim_tests::a_factor_product_is_checked_as_written (replaces the A1 test, one case of which took the
+    `*` branch and would have failed). Not compiled here either.
+
+== B. FINDINGS, NOT FIXED (all reproduced in a Python port of verify_equivalence, evaluator and parser) ==
+
+B1. FALSE "Verified": relative tolerance 1e-9 with a floor of 1 hides real differences. [highest remaining]
+    verifier.rs:27 VERIFIER_TOLERANCE; diff test `diff > VERIFIER_TOLERANCE * scale` with
+    `scale = e.abs().max(1.0)` at lines ~170 (constants), ~275 (identity), ~509/~564 (roots).
+    Constants have exactly one point, so the tolerance IS the answer:
+      identity: 1000000000 + 1 == 1000000000        -> Verified (points_tested 1)  (diff 1, tol 1e9*1e-9 = 1; test is `>`)
+      identity: 1000000 + 0.0005 == 1000000         -> Verified
+    Variables, all 16 points pass:
+      identity: 1000000000000000*x + 1 == 1000000000000000*x   -> Verified
+      identity: 0.0000000001*x == 0                            -> Verified (|x| < 8 so diff < 1e-9)
+    Same for roots: equation x - 1 == 0 [roots: 1.0000000001] passes (diff 1e-10).
+    Also Expr::Integer(v) => *v as f64 (evaluator.rs) rounds integers above 2^53, so
+    9007199254740993 == 9007199254740992 has diff exactly 0.
+    Not fixed: a stricter tolerance (e.g. 1e-12 relative, no floor of 1) changes verdicts across the 551-entry wrong
+    answer corpus and the oracle tests, and I cannot run them. Suggested: exact integer path for integer-only
+    constants (i128 / checked ops) plus a tolerance of about 1e-12 after the corpus has been re-run.
+
+B2. FALSE "Verified": points never sample singularities or large |x|. verifier.rs verify_equivalence.
+    Random points come from [0.2,4], [0.05,0.95], [1,8], [-4,-0.2], [-3,3]; fixed points are -2.5..3.94 with
+    offsets k*0.1; none is an integer except by chance, none is 0, 1, or beyond 8 in magnitude. The V8 strict domain
+    rule ("equal at every real point where either side is defined", header lines 15-17) therefore never sees:
+      (x^2 - 1)/(x - 1) == x + 1          -> Verified (undefined at 1)
+      x/x == 1                            -> Verified (undefined at 0)
+      (x^2 - y^2)/(x - y) == x + y        -> Verified (undefined on x = y)
+      abs(x - 100) == 100 - x             -> Verified (false for x > 100)
+    Same blind spot in verify_integral (derivative vs integrand). Not fixed: adding 0, +-1, +-2, +-10, +-100, 1e-6
+    and x = y points changes which claims are Unverifiable/FailedDomain in the corpus (e.g. ln claims at 0); needs a
+    corpus run. The header of verifier.rs should say "sampled", not "every real point", until then.
+
+B3. Ledger hash input is ambiguous. ledger.rs compute_hash (~lines 205-228) joins raw fields with `|` and
+    key labels, no escaping or length prefix. Python port: (claim "q|ans:y", answer "z") and (claim "q",
+    answer "y|ans:z") give the same SHA-256; (answer "a|verdict:Verified", verdict "Failed") equals
+    (answer "a", verdict "Verified|verdict:Failed"). Text moved between fields is not detected by verify_integrity.
+    answer_given is user text. Not fixed: any change of the preimage invalidates every existing ledger and
+    tests/check_b7_ledger.py. Fix with a version field plus length-prefixed fields.
+
+B4. Ledger u64 sequence overflow. ledger.rs:644 and :677 `self.last_sequence + 1`. Sequence is parsed from file as
+    any u64; a crafted line with sequence 18446744073709551615 and a valid hash (the hash is not secret) makes the next
+    append_entry/record_attempt overflow: debug panic, release wraps to 0. Not reproduced beyond the arithmetic.
+    Use checked_add and return an error.
+
+B5. Counterexample numbers are stored with {:.10} (ledger.rs compute_hash and to_json_line): a changed value below
+    5e-11 is not detected, and f64 values above 1e15 print 20+ digits. Low.
+
+B6. parse_factors_list '*' and ',' branches (mathd-cli.rs ~296-312) strip ALL leading '(' and trailing ')':
+    "(x-1)^2 * (x+1)" gives factor "x-1)^2", "sin(x) * x" gives "sin(x". All become parse errors, not wrong verdicts
+    (checked in the Python port), so they are only a usability bug: true claims with powers or functions are rejected.
+
+B7. verify_equation_solution returns Failed with got = NaN (verifier.rs ~540) when both sides error. NaN is written
+    to the ledger as "NaN" ({:.10}); Rust parses it back, so the round trip works, but the Failed record carries no
+    value. Cosmetic.
+
+== C. SUSPECTED (not reproduced, cannot be without a compiler) ==
+
+C1. Stack overflow on long flat input. parser.rs MAX_DEPTH caps parentheses, unary chains and ^ chains, but
+    "1+1+1+...+1" (100000 terms) or "x*x*x*..." parses iteratively into a left-deep tree 100000 deep, then
+    eval_inner, print, canon, extract_variables, mentions_var and the derived Drop recurse once per node. Likely abort
+    on an 8 MiB main-thread stack, certainly on a 2 MiB test thread. Needs a length cap (e.g. 10000 chars) in
+    parse(), or a node-count cap in the parser loop. I did not add it: the right limit is a product decision and
+    I cannot measure frame size.
+C2. canonicalizer.rs R6 folds 0 * anything to 0, including 0 * ln(x) and 0 / x. differentiate() canonicalises,
+    so a derivative can be defined at points where the raw one is not; verify_integral would then miss FailedDomain.
+    Documented in the header, so left alone; no concrete false Verified found.
+
+== D. CHECKED, NO BUG FOUND ==
+ - Precedence in a Python port of parse_add/mul/unary/pow: -2^2 = -4, 2^-1 = 0.5, 2^3^2 = 512, 2^-2^2 = 0.0625,
+   2*-3 = -6, 1--1 = 2, 8/2/2 = 2: all match the grammar in the parser.rs header. Implicit multiplication
+   ("2x", "2(x+1)") is a parse error with a hint (parser.rs `parse`, implicit_hint).
+ - Non-ASCII: Lexer works on Vec<char>; identifiers ASCII only; other characters are errors, no byte slicing.
+   ledger.rs slices at ASCII delimiters ('{', '"', ':') only; mathd-cli.rs `body[open + "[roots:".len()..]` slices at
+   an ASCII needle found by rfind. No panic found.
+ - NaN/inf: eval_at never returns a non-finite value (check_finite everywhere, non-finite bindings rejected), so
+   `diff > tol` can not be fooled by NaN. Both-sides-undefined points are skipped and not counted
+   (verify_equivalence `continue` before points_tested += 1); fewer than 8 counted points gives Unverifiable.
+ - Card store: Card can only be built from a Verified verdict (VerifiedWitness::from_verdict); Failed, FailedDomain
+   and Unverifiable are errors. Nothing found.
+ - Ledger chain: append_entry and verify_integrity check sequence, prev_hash and hash for every entry; see B3/B4 for
+   the weak spots.
+
+== What was NOT run ==
+cargo build, cargo test, cargo clippy, cargo fmt (no Rust here). Python ports only. The Python unittest suite for
+novacore was not touched by this lane.

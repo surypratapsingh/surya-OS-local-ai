@@ -213,10 +213,10 @@ class StudySession:
         # 1. Missing mathd-cli: Log demand and refuse to guess
         if self.mathd_cli_path is None:
             demand = self.demand_store.add(
-                title=f"mathd-cli required for study session verification (question {question_id})",
+                title=f"mathd-cli required for study session verification (question {question_id[:60]})",
                 description=(
                     f"NOVA Study session (milestone M2) requires mathd-cli to verify answer "
-                    f"for question {question_id} ('{question.prompt}'). "
+                    f"for question {question_id[:60]} ('{question.prompt[:200]}'). "
                     f"Per project invariant 'Nothing unverified becomes permanent', no verdict was guessed."
                 ),
                 urls=[
@@ -273,7 +273,9 @@ class StudySession:
         verdict_str = "Unverifiable"
         evidence_dict: dict[str, Any] | None = None
 
-        if "Verdict: Verified" in output:
+        # Anchored to a line start: the claim (the student's text) can be echoed
+        # mid-line, e.g. in "Claim parsing error: ...", and must not read as a verdict.
+        if re.search(r"^Verdict: Verified", output, re.MULTILINE):
             # Extract points_tested and max_relative_error
             pts_m = re.search(r"points_tested:\s*(\d+)", output)
             err_m = re.search(r"max_relative_error:\s*([0-9.eE+-]+)", output)
@@ -305,13 +307,13 @@ class StudySession:
                 except Exception:
                     pass
 
-        elif "Verdict: Failed" in output:
+        elif re.search(r"^Verdict: Failed", output, re.MULTILINE):
             verdict_str = "Failed"
             evidence_dict = {
                 "verdict": "Failed",
                 "raw_output": output.strip(),
             }
-        elif "Verdict: Unverifiable" in output:
+        elif re.search(r"^Verdict: Unverifiable", output, re.MULTILINE):
             verdict_str = "Unverifiable"
             evidence_dict = {
                 "verdict": "Unverifiable",

@@ -14,6 +14,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -318,6 +319,32 @@ class ConfirmSecondsConfigTests(unittest.TestCase):
         for bad in ("0", "601", '"30"', "true", "2.5"):
             with self.subTest(bad), self.assertRaisesRegex(ConfigError, "confirm_seconds"):
                 load(f"confirm_seconds = {bad}\n")
+
+
+class ListenerLifetimeTests(unittest.TestCase):
+    def test_a_listener_does_not_outlive_a_loop_that_fails(self) -> None:
+        # The listener is the microphone program; when the loop raises, it must not keep running.
+        started: list[subprocess.Popen] = []
+
+        def popen(argv, **kwargs):
+            started.append(subprocess.Popen(argv, **kwargs))
+            return started[-1]
+
+        def refuse(line: str) -> str:
+            raise ValueError("lesson log does not verify")
+
+        listener = (sys.executable, "-c",
+                    "import time; print('nova hello', flush=True); time.sleep(60)")
+        loop = VoiceLoop(refuse, lambda: False, listener, popen=popen, show=lambda text: None)
+        try:
+            with self.assertRaisesRegex(ValueError, "does not verify"):
+                loop.run()
+            self.assertIsNotNone(started[0].poll(), "the listener program is still running")
+        finally:
+            for process in started:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
 
 
 if __name__ == "__main__":

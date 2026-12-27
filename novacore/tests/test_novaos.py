@@ -72,8 +72,7 @@ class FakeShell:
         self.replies = replies
         self.typed: list[bytes] = []
         self.argv: list[str] = []
-        read_fd, self._write_fd = os.pipe()
-        self.stdout = os.fdopen(read_fd, "rb")
+        self.stdout = None
         self.stdin = _Stdin(self)
         self._dead = False
         self.boot = boot
@@ -81,6 +80,9 @@ class FakeShell:
     def __call__(self, argv, **kwargs):  # the popen stand-in
         self.argv = list(argv)
         self.kwargs = kwargs
+        # The pipe exists once the shell is started: a shell that never is leaves nothing open.
+        read_fd, self._write_fd = os.pipe()
+        self.stdout = os.fdopen(read_fd, "rb")
         if self.boot:
             self._out(b"NOVA_BOOT_OK\r\nNOVA Nucleus K3 console. Type `help`.\r\r\nnova> ")
         return self

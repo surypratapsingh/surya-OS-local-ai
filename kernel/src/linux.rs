@@ -281,8 +281,12 @@ extern "C" fn linux_dispatch(
         97 => sys_prlimit(0, a1, 0, a2), // getrlimit
         302 => sys_prlimit(a1, a2, a3, a4),
         // The owner is sovereign: no program has a network.
-        41 | 53 => EACCES,     // socket, socketpair
-        112 => cur.pid as i64, // setsid: there is no terminal to leave
+        41 | 53 => EACCES, // socket, socketpair
+        109 => threads::setpgid(a1, a2),
+        111 => cur.pgid as i64, // getpgrp
+        112 => threads::setsid(),
+        121 => threads::group_of(a1, |p| p.pgid), // getpgid
+        124 => threads::group_of(a1, |p| p.sid),  // getsid
         39 => cur.pid as i64,
         56 => threads::clone(a1, a2, a3, a4, a5),
         58 => threads::vfork(0),

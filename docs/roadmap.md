@@ -207,7 +207,9 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   differs needs a network socket, which Nucleus refuses (`docs/logs/k6-13-novacore.log`). The
   faults a review found in K6-12, two of which let a program halt the machine, are fixed
   (`docs/logs/k6-13-review-fixes.log`). Also by
-  hand (`scripts/test-k6-novacore.sh`). llama.cpp on Nucleus is not started.
+  hand (`scripts/test-k6-novacore.sh`). **K6-14:** process
+  groups and sessions, so that a hung model runner and all it started can be stopped
+  (`docs/logs/k6-14-groups.log`; NovaCore's tests now number 566, 565 as on Linux). llama.cpp on Nucleus is not started.
   K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)

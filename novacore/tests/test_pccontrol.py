@@ -123,6 +123,11 @@ class InfoTests(unittest.TestCase):
         text = format_info(SystemInfo(None, None, None, None, None, None, None, None, None))
         self.assertEqual("Memory: not known. Battery: none found (a desktop, or not readable).", text)
 
+    def test_a_known_total_is_said_even_when_the_free_amount_is_not(self) -> None:
+        # Kernels before 3.14 have MemTotal but no MemAvailable in /proc/meminfo.
+        text = format_info(SystemInfo(None, None, 8_000_000_000, None, None, None, None, None, None))
+        self.assertEqual("Memory: 8.0 GB total, in use not known. Battery: none found (a desktop, or not readable).", text)
+
     def test_the_linux_reader_on_a_hand_written_tree(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             base = Path(name)
