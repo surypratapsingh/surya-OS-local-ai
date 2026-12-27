@@ -1,0 +1,79 @@
+Fixes for the review of PR 36, built and booted (2026-12-27)
+PR 36 (K6-12) was merged on 2026-12-27 although a review (docs/reviews/pr36-claude-2026-12-25.log, in PR 39) had said
+to hold it: the review was in PRs of its own and was not seen. Its findings were real. Two let a ring 3 program halt
+the machine: writev of two very long parts to /dev/null, and an empty write after a seek far past the end of a file.
+The fixes F1 to F5 are those of PR 37 (docs/logs/k6-12-fixes.log), whose author had no Rust and never booted them.
+Here they are merged with K6-13, compiled, and run. Added here: F6: readv/writev of a closed descriptor with no parts
+(EBADF), utimensat of nothing (EFAULT), prlimit setting limit 16 (EINVAL), mkdir without the set-id bits. F7: checks
+for readlink and newfstatat without fs:read and fchmod without fs:write. check-k6-novacore.py also reads the gate line.
+
+STILL OPEN from F6: writev to a pipe is not one unit up to PIPE_BUF; fchmod of a pipe is -EROFS (Linux: 0).
+NOT RUN: OVMF and real hardware for the Python and NovaCore images.
+
+$ bash scripts/test-k6-python.sh
+build-k6-python: already built: <repo>/build/k6-python
+python image: QEMU exit=33 (33 = clean)
+serial-python.log: 3 of 3 Python runs identical to Linux (105 lines of output)
+PASS: K6-12
+linux gate:  93 checks passed, 0 failed
+
+Normal image (SeaBIOS):
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 101 tests, four test threads
+serial-SeaBIOS-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+
+$ python3 tests/linux_errno_ref.py | tail -10     (Linux, reference for the new checks)
+writev, no parts, closed -> 9 Bad file descriptor
+utimensat of nothing -> 14 Bad address
+prlimit, setting limit 16 -> 22 Invalid argument
+mremap with an unknown flag -> 22 Invalid argument
+mremap FIXED without MAYMOVE -> 22 Invalid argument
+newfstatat with an unknown flag -> 22 Invalid argument
+newfstatat of a closed descriptor itself -> 9 Bad file descriptor
+newfstatat of a descriptor itself -> no error
+newfstatat of the working directory itself -> no error
+newfstatat of no path, without the flag -> 2 No such file or directory
+
+PLANTED FAULTS, one each time in a copy, through scripts/test-k6-python.sh:
+no-total-limit CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 93 linux-gate checks failed']
+null-any-length CAUGHT ['python image: QEMU exit=35 (33 = clean)']
+readv-waits CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 93 linux-gate checks failed']
+dir-time-create CAUGHT ['FAIL: run python-probe differs at line 67', "Nucleus: ['create [False, False]', 'write [False, False]', 'mkdir [False, False]']"]
+dir-time-rename CAUGHT ['FAIL: run python-probe differs at line 71', "Nucleus: ['rename away [False, True]', 'rmdir [True, False]', 'unlink [False, True]']"]
+mremap-flags CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 3 of 93 linux-gate checks failed']
+stat-flags CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 93 linux-gate checks failed']
+stat-nocap CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 93 linux-gate checks failed']
+vec-closed-fd CAUGHT ['python image: QEMU exit=35 (33 = clean)', 'NOVA_SELFTEST_FAILED: 1 of 93 linux-gate checks failed']
+empty-write-grows CAUGHT ['python image: QEMU exit=35 (33 = clean)']
+empty-write-grows first came through: the check sought to 1 MiB, inside the 16 MiB a file may now have. It now seeks
+to 32 MiB, and with the fault put back the kernel stops as the review said:
+NOVA_PANIC: panicked at src/linuxfs.rs:137:15:
+index out of bounds: the len is 8 but the index is 8
+
+$ bash scripts/test-k6-novacore.sh          FIRST RUN: FAILED
+NovaCore on Nucleus: 537 tests from 38 of 38 files: 507 ok, 20 skipped, 10 not ok; 535 have the same verdict on Linux
+  1 not ok on Linux either: Word files need zlib, which this Python was built without
+  7 not ok on Linux either: its stand-in for mathd-cli is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+FAIL: test_metamorph.TestMetamorphPart2.test_snapshot_id_collision_raises: ok on Linux, bad on Nucleus
+The test is at fault, not the kernel. It takes two snapshots and wants the same name, but the name holds the current
+second (novacore/src/novacore/metamorph.py, create_snapshot), so it fails when a second begins between the two. On
+Linux, with time.time() replaced by a clock that moves the given step at each reading:
+== Linux, clock moves 0 s per reading
+OK
+== Linux, clock moves 1 s per reading
+AssertionError: ValueError not raised
+FAILED (failures=1)
+The test was not changed. It can fail like this again, also on Linux, only less often there.
+
+$ bash scripts/test-k6-novacore.sh          SECOND RUN, nothing changed
+build-k6-python: already built: <repo>/build/k6-python
+gen-k6-novacore: 175 files, 9595974 bytes, 38 test files in 3 lanes
+novacore image 1: QEMU exit=33 (33 = clean)
+novacore image 2: QEMU exit=33 (33 = clean)
+novacore image 3: QEMU exit=33 (33 = clean)
+NovaCore on Nucleus: 537 tests from 38 of 38 files: 508 ok, 20 skipped, 9 not ok; 536 have the same verdict on Linux
+  1 not ok on Linux either: Word files need zlib, which this Python was built without
+  7 not ok on Linux either: its stand-in for mathd-cli is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+PASS: K6-13

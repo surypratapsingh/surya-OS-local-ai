@@ -43,6 +43,8 @@ pub const ON_NOTHING: u64 = 0;
 pub const ON_PIPES: u64 = 1;
 /// A child ending; the address is the parent's PID.
 const ON_CHILD: u64 = 2;
+/// A lock on a file was given back (linuxfs.rs, flock).
+pub const ON_LOCKS: u64 = 4;
 /// The child with this PID calling execve or ending.
 const ON_VFORK: u64 = 3;
 

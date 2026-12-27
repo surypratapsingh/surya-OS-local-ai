@@ -6,6 +6,7 @@ Times, PIDs and addresses are not printed.
 """
 
 import datetime
+import fcntl
 import hashlib
 import io
 import json
@@ -17,6 +18,7 @@ import random
 import re
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -134,10 +136,100 @@ def files() -> None:
     print(os.writev(into, [b"ab", b"", b"cde"]))
     parts = [bytearray(1), bytearray(3), bytearray(9)]
     print(os.readv(out, parts), parts)
+    os.write(into, b"exact")
+    parts = [bytearray(5), bytearray(1)]
+    print(os.readv(out, parts), parts)
     os.close(out)
     os.close(into)
+    with open(home / "large", "wb+") as f:
+        f.seek(3_000_000)
+        f.write(b"end")
+        f.seek(2_097_150)
+        f.write(b"across")
+        print(f.seek(0, 2), hashlib.sha256((home / "large").read_bytes()).hexdigest()[:16])
+    links(home)
+    print("directory times", abs(home.parent.stat().st_mtime - time.time()) < 5)
+    one, two = home / "one", home / "two"
+    one.mkdir()
+    two.mkdir()
+    for what, action in (
+        ("create", lambda: (one / "f").touch()),
+        ("write", lambda: (one / "f").write_text("same entry")),
+        ("mkdir", lambda: (one / "d").mkdir()),
+        ("rename", lambda: (one / "f").rename(one / "g")),
+        ("rename away", lambda: (one / "g").rename(two / "g")),
+        ("rmdir", lambda: (one / "d").rmdir()),
+        ("unlink", lambda: (two / "g").unlink()),
+    ):
+        for d in (one, two):
+            os.utime(d, (1, 1))
+        action()
+        print(what, [d.stat().st_mtime != 1 for d in (one, two)])
     shutil.rmtree(home)
     print("left", home.exists())
+
+
+def links(home: Path) -> None:
+    os.chdir(home)
+    Path("d/e").mkdir(parents=True)
+    Path("d/e/file").write_text("text")
+    for target, name in (("d/e", "dir"), ("dir/file", "twice"), ("../e/file", "d/e/up"), ("nowhere", "broken"),
+                         (home / "d", "full"), ("loop2", "loop1"), ("loop1", "loop2")):
+        os.symlink(target, name)
+    for name in ("dir", "dir/", "dir/file", "twice", "d/e/up", "dir/../e/file", "full/e/up", "broken", "loop1", "twice/x"):
+        try:
+            print(name, os.path.islink(name), os.path.realpath(name)[len(str(home)):],
+                  os.stat(name).st_mode, Path(name).is_dir() or Path(name).read_text())
+        except OSError as error:
+            print(name, type(error).__name__, error.errno)
+    print(os.readlink("twice"), os.lstat("twice").st_size, oct(os.lstat("twice").st_mode), sorted(os.listdir("dir")))
+    print(sorted((e.name, e.is_symlink(), e.is_dir(), e.is_file()) for e in os.scandir(".")
+                 if "loop" not in e.name))
+    Path("broken").write_text("made through the link")
+    print(Path("nowhere").read_text())
+    os.symlink("nothing", "dangling")
+    for action in (
+        lambda: os.open("dangling", os.O_CREAT | os.O_EXCL | os.O_WRONLY),
+        lambda: os.symlink("x", "broken"),
+        lambda: os.mkdir("dir"),
+        lambda: os.open("broken", os.O_CREAT | os.O_EXCL | os.O_WRONLY),
+        lambda: os.open("broken", os.O_RDONLY | os.O_NOFOLLOW),
+        lambda: os.readlink("nowhere"),
+        lambda: os.rmdir("dir"),
+        lambda: os.symlink("", "empty"),
+    ):
+        try:
+            print(action())
+        except OSError as error:
+            print(type(error).__name__, error.errno)
+    os.rename("twice", "moved")
+    os.remove("dir")
+    print(os.readlink("moved"), Path("d/e/file").read_text(), os.path.lexists("moved"), os.path.exists("moved"))
+    os.mkfifo("pipe", 0o600)
+    print(stat.S_ISFIFO(os.stat("pipe").st_mode), [e.name for e in os.scandir(".") if e.name == "pipe" and e.is_file()])
+    print([os.access("nowhere", how) for how in (os.F_OK, os.R_OK, os.W_OK, os.X_OK)], os.access("none", os.F_OK))
+    print(shutil.disk_usage(".").free > 0)
+    with open("lock", "w") as one, open("lock", "w") as two:
+        fcntl.flock(one, fcntl.LOCK_SH)
+        fcntl.flock(two, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        for how in (fcntl.LOCK_EX, fcntl.LOCK_SH):
+            try:
+                print(fcntl.flock(two, how | fcntl.LOCK_NB))
+            except OSError as error:
+                print(type(error).__name__, error.errno)
+        fcntl.flock(two, fcntl.LOCK_UN)
+        fcntl.flock(one, fcntl.LOCK_EX)
+        timer = threading.Timer(0.1, one.close)
+        timer.start()
+        before = time.monotonic()
+        fcntl.flock(two, fcntl.LOCK_EX)
+        print("waited for the lock", time.monotonic() - before > 0.05)
+        timer.join()
+    # Directories of the image, and one with files of both kinds.
+    print(sorted(os.listdir("/usr")), sorted((e.name, e.is_dir()) for e in os.scandir("/usr/lib")))
+    print([p.name for p in Path("/tmp").iterdir()] == [home.name], os.path.samefile("/usr/lib", "/usr/bin/../lib"),
+          os.path.samefile("/usr/bin/python3", "/usr/lib/python313.zip"))
+    os.chdir("/")
 
 
 def programs() -> None:

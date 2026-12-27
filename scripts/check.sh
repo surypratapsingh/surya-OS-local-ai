@@ -89,6 +89,7 @@ PYTHONPATH="$ROOT/novacore/src" "${PYCMD[@]}" -m unittest discover -s "$ROOT/nov
 "${PYCMD[@]}" "$ROOT/tests/test_check_intent_test_set.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_check_k6_run.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_check_k6_python.py" || FAILED=1
+"${PYCMD[@]}" "$ROOT/tests/test_check_k6_novacore.py" || FAILED=1
 (cd "$ROOT" && "${PYCMD[@]}" -m unittest discover -s tools/truth -p 'test_*.py') || FAILED=1
 
 echo
@@ -135,6 +136,7 @@ if [ "$K6_RC" -ne 0 ] && [ "$K6_RC" -ne 2 ]; then
   FAILED=1
 fi
 echo "SKIP K6-12 (Python on Nucleus): not part of check; scripts/test-k6-python.sh downloads and builds CPython"
+echo "SKIP K6-13 (NovaCore on Nucleus): not part of check; scripts/test-k6-novacore.sh needs that Python"
 
 echo
 echo "=== check 9/15: FAT32 external oracles (fsck.fat / mdir on the corpus)"

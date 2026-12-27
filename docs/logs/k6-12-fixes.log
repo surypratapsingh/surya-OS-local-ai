@@ -1,0 +1,206 @@
+K6-12 fixes: findings F1 to F5 of the review of PR 36 (2026-12-25)
+Changed: kernel/src/linux.rs, linuxfs.rs, linuxselftest.rs, proc.rs (one comment); kernel/user/py-probe/probe.py;
+tools/check-k6-run.py, tools/check-k6-python.py and their two tests; tests/linux_errno_ref.py.
+Everything below ran on Linux. NOTHING here ran on Nucleus: see NOT RUN.
+
+NOT RUN
+- No Rust toolchain on this machine: the kernel was not compiled, and cargo fmt and clippy were not run. CI is the
+  first compile.
+- No boot, no kernel selftest: the 15 new hostile checks (8 rows, 5 on /dev/null, 2 programs) have never run on
+  Nucleus, and no planted kernel fault was tried against them.
+- The new lines of probe.py ran on Linux only. scripts/test-k6-python.sh was not run (no CPython build here).
+- check-k6-run.py and check-k6-python.py were not run on a full serial log: none is committed, only excerpts.
+  Whether they accept a full genuine log is therefore still open. scripts/check.sh as a whole was not run.
+
+NOT DONE
+- One time is kept for all directories that are not RAM nodes (/, /tmp, /dev, the module directories), so a change
+  in /tmp also shows as a new time on /.
+- MREMAP_FIXED and MREMAP_DONTUNMAP are refused with -EINVAL, not provided.
+- newfstatat with AT_EMPTY_PATH and a null path is -EFAULT.
+- F6 and F7 of the review are open, except that a bad entry in a readv/writev list is now found before any byte moves.
+
+FOUND ON THE WAY, by reading: write(fd, p, 0) after a seek past the end set the file size to the position. A later
+read then indexed past the file's page table, which would stop the kernel. Fixed, with a check.
+
+FLAGS AND LENGTHS ON LINUX (scratch C program, source at the end)
+$ gcc -o flags flags.c && ./flags
+AT_EMPTY_PATH=0x1000 AT_SYMLINK_NOFOLLOW=0x100 AT_NO_AUTOMOUNT=0x800 AT_STATX_SYNC_TYPE=0x6000
+MREMAP_MAYMOVE=1 MREMAP_FIXED=2 MREMAP_DONTUNMAP=4
+newfstatat accepts the flag bits 0x7900
+mremap flags 0 -> same address
+mremap flags 1 -> same address
+mremap flags 2 -> EINVAL
+mremap flags 4 -> EINVAL
+mremap flags 5 -> moved
+mremap flags 6 -> EINVAL
+mremap flags 8 -> EINVAL
+mremap flags 9 -> EINVAL
+mremap flags 10 -> EINVAL
+mremap flags 12 -> EINVAL
+mremap flags 13 -> EINVAL
+mremap flags 14 -> EINVAL
+write(null, kernel address, 0) -> -1 EFAULT
+read(null, kernel address, 5) -> -1 EFAULT
+write(null, 0x400000, 2^40+5) -> 0x7ffff000
+
+$ python3 tests/linux_errno_ref.py
+writev, list in the kernel -> 14 Bad address
+writev, more than 1024 parts -> 22 Invalid argument
+mremap of the kernel -> 14 Bad address
+mremap to size 0 -> 22 Invalid argument
+prlimit, answer into the kernel -> 14 Bad address
+prlimit of limit 16 -> 22 Invalid argument
+prlimit of another process -> 3 No such process
+utimensat, path in the kernel -> 14 Bad address
+utimensat of a closed descriptor -> 9 Bad file descriptor
+chmod, path in the kernel -> 14 Bad address
+readlink, path in the kernel -> 14 Bad address
+mremap with an unknown flag -> 22 Invalid argument
+mremap FIXED without MAYMOVE -> 22 Invalid argument
+newfstatat with an unknown flag -> 22 Invalid argument
+newfstatat of a closed descriptor itself -> 9 Bad file descriptor
+newfstatat of a descriptor itself -> no error
+newfstatat of the working directory itself -> no error
+newfstatat of no path, without the flag -> 2 No such file or directory
+
+THE NEW TINY PROGRAMS, RUN NATIVELY ON LINUX. native.py (source at the end) reads the bytes out of linuxselftest.rs,
+puts them in the same ELF header and runs them; "/a" is made "a" so that the file lands in a scratch directory.
+$ python3 native.py kernel/src/linuxselftest.rs
+"writev, two parts of the greatest length" -> exit 242 (errno 14) | kernel test wants errno(14)
+"writev, second part of length -1" -> exit 234 (errno 22) | kernel test wants errno(22)
+"writev, more than 0x7FFFF000 bytes in all" -> exit 127 0x7f | kernel test wants ProcessExitReason::Exited(0x7F)
+"write of length -5" -> exit 242 (errno 14) | kernel test wants errno(14)
+"write of more than 0x7FFFF000 bytes" -> exit 127 0x7f | kernel test wants ProcessExitReason::Exited(0x7F)
+open, seek, empty write, seek back, read -> exit 0
+pipe, write 5, readv 5+1 -> exit 5
+
+$ python3 kernel/user/py-probe/probe.py     (host Python on Linux; only the new lines and the last)
+5 [bytearray(b'exact'), bytearray(b'\x00')]
+directory times True
+create [True, False]
+write [False, False]
+mkdir [True, False]
+rename [True, False]
+rename away [True, True]
+rmdir [True, False]
+unlink [False, True]
+left False
+== the end
+
+$ python3 tests/test_check_k6_run.py
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.002s
+
+OK
+
+$ python3 tests/test_check_k6_python.py
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.028s
+
+OK
+
+THE REVIEW'S PLANTS (plant.py from the review), checkers of a0d7367, then these. (0 = accepted, 1 = refused)
+$ python3 plant.py <a0d7367>
+no fault: (0, 'PASS: K6-12')
+A kernel gate line says 1 failed: (0, 'PASS: K6-12')
+B extra text without newline before RUN_END: (0, 'PASS: K6-12')
+C extra program line that looks like the kernel's: (0, 'PASS: K6-12')
+D Python fails to start on both sides: (0, 'PASS: K6-12')
+E ledger filter matches no test on both sides: (0, 'PASS: K6-12')
+$ python3 plant.py .
+no fault: (0, 'PASS: K6-12')
+umask ignored: (1, '  Nucleus: ["0o22 0o77 [\'0o100640\', \'0o100666\', \'0o40700\', \'0o40755\']", \'[True, True, True]\', \'[1500000000.0, 1500000000.0]\']')
+nlink of removed file 1: (1, '  Nucleus: ["False b\'still here\' 100000 1", "b\'xxx\' new", \'150 temporary files\']')
+pipe readv loses a byte: (1, '  Nucleus: ["5 [bytearray(b\'a\'), bytearray(b\'bc\'), bytearray(b\'e\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\')]", \'left False\', \'== programs\']')
+frame leak: (1, 'FAIL: memory leaked: K6_PYTHON_DONE frames_free_before=5 frames_free_after=4')
+ENOSYS line inside a run: (1, "  Nucleus: ['linux: PID 6 (python) syscall 77 -> -ENOSYS', '40 1948292 1', 'False True']")
+probe exit code: (1, "  Nucleus: ['proc: PID 6 (/usr/bin/python) exited with code 0', 'exit=1']")
+run missing: (1, 'FAIL: run ledger-python missing on Nucleus')
+-- wrong logs that should not pass
+A kernel gate line says 1 failed: (1, 'FAIL: linux gate: 1 checks failed')
+B extra text without newline before RUN_END: (1, "  Nucleus: ['proc: PID 6 (/usr/bin/python) exited with code 0', 'GARBAGEexit=0']")
+C extra program line that looks like the kernel's: (1, "  Nucleus: ['proc: PID 9 (x) exited with code 139', '40 1948292 1', 'False True']")
+D Python fails to start on both sides: (1, "FAIL: run python-probe does not do its work on Linux either: 'Fatal Python error: init_fs_encoding\\n' exit=1")
+E ledger filter matches no test on both sides: (1, "FAIL: run ledger-python does not do its work on Linux either: 'running 0 tests\\ntest result: ok. 0 passed; 0 failed; finished in T\\n' exit=0")
+
+GENUINE COMMITTED LOGS: the runs read by the old and by the new guest_runs(), and the gate line
+$ python3 logs.py <a0d7367>/tools/check-k6-run.py
+k6-10-threads.log runs 1 same | gate: ok
+k6-11-spawn.log runs 1 same | gate: ok
+k6-12-python.log runs 1 same | gate: ok
+k6-8-linux-programs.log runs 8 same | gate: ok
+k6-9-all-mathd-binaries.log runs 3 same | gate: ok
+k6-9-mathd-tests.log runs 13 same | gate: ok
+
+HARNESS: flags.c
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+int main(void){
+ struct stat s; long r;
+ printf("AT_EMPTY_PATH=%#x AT_SYMLINK_NOFOLLOW=%#x AT_NO_AUTOMOUNT=%#x AT_STATX_SYNC_TYPE=%#x\n",AT_EMPTY_PATH,AT_SYMLINK_NOFOLLOW,AT_NO_AUTOMOUNT,AT_STATX_SYNC_TYPE);
+ printf("MREMAP_MAYMOVE=%d MREMAP_FIXED=%d MREMAP_DONTUNMAP=%d\n",MREMAP_MAYMOVE,MREMAP_FIXED,MREMAP_DONTUNMAP);
+ unsigned ok=0; for(int b=0;b<32;b++){errno=0;r=syscall(SYS_newfstatat,AT_FDCWD,".",&s,1u<<b); if(r==0)ok|=1u<<b; else if(errno!=EINVAL)printf("bit %d errno %d\n",b,errno);}
+ printf("newfstatat accepts the flag bits %#x\n",ok);
+ char*p=mmap(0,8192,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+ for(int f=0;f<16;f++){ if(f&2&&f&1)continue; r=syscall(SYS_mremap,p,8192,8192,f,0); printf("mremap flags %d -> %s\n",f,r==(long)p?"same address":r<0?strerrorname_np(errno):"moved"); if(r>0)p=(char*)r;}
+ int n=open("/dev/null",O_RDWR);
+ errno=0;r=syscall(SYS_write,n,0xFFFF800000000000UL,0);printf("write(null, kernel address, 0) -> %ld %s\n",r,r<0?strerrorname_np(errno):"");
+ errno=0;r=syscall(SYS_read,n,0xFFFF800000000000UL,5);printf("read(null, kernel address, 5) -> %ld %s\n",r,r<0?strerrorname_np(errno):"");
+ errno=0;r=syscall(SYS_write,n,0x400000UL,1UL<<40|5);printf("write(null, 0x400000, 2^40+5) -> %#lx\n",r);
+}
+
+HARNESS: native.py
+"""Run the new tiny programs of linuxselftest.rs on Linux, bytes read from the Rust source."""
+import os,re,subprocess,sys,tempfile
+src=open(sys.argv[1]).read()
+num=lambda s:bytes(int(x,0) for x in re.findall(r"0[xX][0-9A-Fa-f]+|\d+",s))
+EXIT=bytes([0x89,0xC7,0xB8,60,0,0,0,0x0F,5])
+def elf(code):
+    b=bytearray(256); b[:7]=b"\x7fELF\2\1\1"; b[16]=2;b[18]=62;b[20]=1
+    b[24:32]=(0x400078).to_bytes(8,"little"); b[32]=64;b[54]=56;b[56]=1;b[64]=1;b[68]=5
+    b[80:88]=(0x400000).to_bytes(8,"little")
+    for at,v in ((96,256),(104,4096),(112,4096)): b[at:at+8]=v.to_bytes(8,"little")
+    b[120:120+len(code)]=code; assert len(b)==256; return bytes(b)
+def run(code):
+    with tempfile.TemporaryDirectory() as d:
+        p=d+"/tiny"; open(p,"wb").write(elf(code)); os.chmod(p,0o755)
+        return subprocess.run([p],cwd=d,timeout=5).returncode
+f=src[src.index("fn on_null"):]; head=num(re.search(r"b\[\.\.23\].*?&\[(.*?)\]\)",f,re.S)[1]); assert len(head)==23
+def on_null(nr,at,n,shift,l):
+    b=head+at.to_bytes(8,"little")+b"\x48\xba"+(n%2**64).to_bytes(8,"little")+bytes([0xB8,nr,0,0,0,0x0F,5,0x48,0xC1,0xF8,shift])+EXIT+b"/dev/null\0"+b"".join(v.to_bytes(8,"little") for v in l)
+    assert len(b)==103; return run(b)
+NULL_LIST=0x400000+120+71;BASE=0x400000;LONGEST=2**63-1;HERE=EMPTY=0
+for r in re.findall(r'\(\s*("w[^"]*"),\s*(\d+),\s*(NULL_LIST|BASE),\s*([^,]+),\s*(\d+),\s*(\[[^\]]*\]),\s*(errno\(\d+\)|Proc[^)]*\))',src):
+    l=r[5].replace("u64::MAX","2**64-1"); l=eval("[0]*4" if ";" in l else l)
+    n=eval(r[3].replace("i64 as u64",""))
+    got=on_null(int(r[1]),eval(r[2]),n,int(r[4]),l)
+    print(r[0],"-> exit",got,f"(errno {256-got})" if got>128 else hex(got),"| kernel test wants",r[6])
+def block(before,after):
+    s=src[src.index(before):]; return num(re.search(r"&\[(.*?)\]",s,re.S)[1])
+past=block('// fd = open("/a", O_RDWR',0); assert past.endswith(b"/a\0")
+print("open, seek, empty write, seek back, read -> exit",run(past[:-3]+b"a\0\0"))
+print("pipe, write 5, readv 5+1 -> exit",run(block("// pipe(fds); write",0)+EXIT))
+
+HARNESS: logs.py
+import importlib.util,sys
+from pathlib import Path
+def load(p):
+    s=importlib.util.spec_from_file_location("x",p);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
+old,new=load(sys.argv[1]),load("tools/check-k6-run.py")
+for p in sorted(Path("docs/logs").glob("k6-*.log")):
+    t=p.read_text(errors="replace")
+    if "K6_RUN_BEGIN" not in t: continue
+    try: a=old.guest_runs(t)
+    except ValueError as e: a=repr(e)
+    try: b=new.guest_runs(t)
+    except ValueError as e: b=repr(e)
+    print(p.name,"runs",a if isinstance(a,str) else len(a),"same" if a==b else "DIFFERENT","| gate:",new.gate_problems(t) or "ok")

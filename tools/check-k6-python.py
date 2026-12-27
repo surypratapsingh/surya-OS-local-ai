@@ -5,7 +5,9 @@ The Python image runs the programs of RUNS (kernel/src/linuxselftest.rs,
 run_python). This gives the same program files, under the same paths
 (FILES.TXT), to Linux in an otherwise empty root directory, with the same
 arguments and an empty environment, and compares every byte of output and the
-exit codes. Linux is the oracle; nothing here knows what the output should be.
+exit codes. Linux is the oracle. Of the output itself this knows only that each
+program did its work on Linux (WORKED): two equal failures prove nothing. The
+kernel's own checks (the `linux gate` line) must have passed too.
 
 Usage: check-k6-python.py <build/k6> <serial.log>     (as root: it uses chroot)
 Exit: 0 all equal, 1 any difference, 2 could not compare (SKIP).
@@ -28,6 +30,12 @@ RUNS = {
     "python-probe": [PYTHON, "/probe.py"],
     "python-error": [PYTHON, "-c", "import nothing"],
     "ledger-python": ["/ledger.test", "--test-threads=1", "python"],
+}
+# What a run that did its work looks like: its output and its exit code.
+WORKED = {
+    "python-probe": (r"== language\n(?s:.*)\n== the end\n", "exit=0"),
+    "python-error": (r"(?s:.*)\nModuleNotFoundError: No module named 'nothing'\n", "exit=1"),
+    "ledger-python": (r"(?s:.*)\ntest result: ok\. 1 passed; 0 failed;(?s:.*)", "exit=0"),
 }
 
 
@@ -71,12 +79,15 @@ def main() -> int:
         return 2
     text = log.read_text(encoding="utf-8", errors="replace")
     guest = k6.guest_runs(text)
-    problems = [f"unexpected run {label}" for label in guest if label not in RUNS]
+    problems = k6.gate_problems(text) + [f"unexpected run {label}" for label in guest if label not in RUNS]
     lines = 0
     for label, argv in RUNS.items():
         with tempfile.TemporaryDirectory() as scratch:
             want = linux_run(Path(scratch), make_root(Path(scratch), modules), argv)
         lines += want[0].count("\n")
+        output, code = WORKED[label]
+        if not k6.re.fullmatch(output, want[0]) or want[1] != code:
+            problems.append(f"run {label} does not do its work on Linux either: {want[0][-300:]!r} {want[1]}")
         got = guest.get(label)
         if got == want:
             continue

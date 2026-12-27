@@ -82,6 +82,9 @@ pub const ESPIPE: i64 = -29;
 pub const ENOTEMPTY: i64 = -39;
 pub const ENOSYS: i64 = -38;
 const EOPNOTSUPP: i64 = -95;
+pub const ELOOP: i64 = -40;
+pub const ENXIO: i64 = -6;
+const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
 
 const PF_X: u32 = 1;
 const PF_W: u32 = 2;
@@ -221,8 +224,20 @@ extern "C" fn linux_dispatch(
         0 => fs::read(a1, a2, a3),
         2 => fs::openat(AT_FDCWD, a1, a2, a3),
         3 => fs::close(a1),
-        4 | 6 => fs::stat(AT_FDCWD, a1, a2),
-        262 => fs::stat(a1, a2, a3),
+        4 => fs::stat(AT_FDCWD, a1, a2, 0),
+        6 => fs::stat(AT_FDCWD, a1, a2, AT_SYMLINK_NOFOLLOW),
+        262 => fs::stat(a1, a2, a3, a4),
+        21 => fs::access(AT_FDCWD, a1, a2),
+        269 => fs::access(a1, a2, a3),
+        73 => fs::flock(a1, a2),
+        88 => fs::symlink(a1, AT_FDCWD, a2),
+        266 => fs::symlink(a1, a2, a3),
+        133 => fs::mknod(AT_FDCWD, a1, a2),
+        259 => fs::mknod(a1, a2, a3),
+        92 | 94 => fs::chown(Some(a1), 0, a2, a3),
+        93 => fs::chown(None, a1, a2, a3),
+        137 => fs::statfs(Some(a1), 0, a2),
+        138 => fs::statfs(None, a1, a2),
         5 => fs::fstat(a1, a2),
         7 => sys_poll(a1, a2, a3),
         8 => fs::lseek(a1, a2, a3),
@@ -241,16 +256,17 @@ extern "C" fn linux_dispatch(
         79 => fs::getcwd(a1, a2),
         80 => fs::chdir(a1),
         74 | 75 => 0, // fsync, fdatasync: files are RAM, as on tmpfs
-        19 => sys_vectored(a1, a2, a3, fs::read),
-        20 => sys_vectored(a1, a2, a3, fs::write),
+        19 => sys_vectored(a1, a2, a3, false),
+        20 => sys_vectored(a1, a2, a3, true),
         82 => fs::rename(a1, a2),
         83 => fs::mkdir(a1, a2),
         90 => fs::chmod(a1, a2),
-        280 => fs::utimens(a1, a2, a3),
+        280 => fs::utimens(a1, a2, a3, a4),
         91 => fs::fchmod(a1, a2),
         95 => fs::umask(a1),
         84 => fs::unlinkat(AT_FDCWD, a1, AT_REMOVEDIR),
-        89 => fs::readlink(a1, a2, a3),
+        89 => fs::readlink(AT_FDCWD, a1, a2, a3),
+        267 => fs::readlink(a1, a2, a3, a4),
         // The same user as in the auxiliary vector (proc.rs).
         102 | 104 | 107 | 108 => 1000,
         // sendfile and epoll_create1: callers fall back to read and poll.
@@ -261,9 +277,12 @@ extern "C" fn linux_dispatch(
         16 => fs::ioctl(a1, a2, a3),
         24 => threads::yield_now(),
         35 => threads::sleep(proc::CLOCK_MONOTONIC, 0, a1),
-        25 => sys_mremap(a1, a2, a3),
+        25 => sys_mremap(a1, a2, a3, a4),
         97 => sys_prlimit(0, a1, 0, a2), // getrlimit
         302 => sys_prlimit(a1, a2, a3, a4),
+        // The owner is sovereign: no program has a network.
+        41 | 53 => EACCES,     // socket, socketpair
+        112 => cur.pid as i64, // setsid: there is no terminal to leave
         39 => cur.pid as i64,
         56 => threads::clone(a1, a2, a3, a4, a5),
         58 => threads::vfork(0),
@@ -365,26 +384,53 @@ fn sys_sched_getaffinity(len: u64, mask: u64) -> i64 {
     8
 }
 
-/// readv and writev: `one` for each struct iovec { base, len } until one is
-/// short. An error after some bytes gives the bytes.
-fn sys_vectored(fd: u64, list: u64, n: u64, one: fn(u64, u64, u64) -> i64) -> i64 {
+/// readv and writev: one read or write for each struct iovec { base, len }
+/// until one is short. As on Linux, every part is checked before anything
+/// moves and the total is at most MAX_RW (readv(2), read(2) NOTES), so it
+/// cannot overflow. An error after some bytes gives the bytes.
+fn sys_vectored(fd: u64, list: u64, n: u64, write: bool) -> i64 {
+    const POLLIN: u16 = 1;
+    if !fs::is_open_fd(fd) {
+        return EBADF;
+    }
     if n > 1024 {
         return EINVAL;
     }
-    let mut total = 0;
-    for i in 0..n {
+    let part = |i: u64| -> Result<(u64, u64), i64> {
         let mut iov = [0u8; 16];
-        let ok = list
-            .checked_add(i * 16)
-            .is_some_and(|at| proc::copy_from_user(at, &mut iov).is_ok());
-        if !ok {
-            return if total > 0 { total } else { EFAULT };
-        }
+        let at = list.checked_add(i * 16).ok_or(EFAULT)?;
+        proc::copy_from_user(at, &mut iov).map_err(|_| EFAULT)?;
         let (base, len) = (u64_at(&iov, 0), u64_at(&iov, 8));
+        if len > i64::MAX as u64 {
+            return Err(EINVAL);
+        }
+        Ok((base, fs::user_count(base, len)? as u64))
+    };
+    for i in 0..n {
+        if let Err(e) = part(i) {
+            return e;
+        }
+    }
+    let mut total = 0i64;
+    for i in 0..n {
+        // Checked again: another thread may have changed the list since.
+        let (base, len) = match part(i) {
+            Ok(p) => p,
+            Err(e) => return if total > 0 { total } else { e },
+        };
+        let len = len.min(fs::MAX_RW - total as u64);
         if len == 0 {
             continue;
         }
-        let done = one(fd, base, len);
+        // readv does not wait on an empty pipe once it has some bytes.
+        if !write && total > 0 && fs::ready(fd as i32, POLLIN) == 0 {
+            break;
+        }
+        let done = if write {
+            fs::write(fd, base, len)
+        } else {
+            fs::read(fd, base, len)
+        };
         if done < 0 {
             return if total > 0 { total } else { done };
         }
@@ -621,7 +667,13 @@ fn sys_munmap(addr: u64, len: u64) -> i64 {
 /// Shrinks in place; growing is -ENOMEM, and callers then copy. An address
 /// that is not mapped is -EFAULT, as on Linux: musl's pthread_getattr_np looks
 /// for the end of the stack with calls that go on while they give -ENOMEM.
-fn sys_mremap(addr: u64, old_len: u64, new_len: u64) -> i64 {
+/// MREMAP_FIXED and MREMAP_DONTUNMAP are not provided and are -EINVAL, as an
+/// unknown flag is on Linux.
+fn sys_mremap(addr: u64, old_len: u64, new_len: u64, flags: u64) -> i64 {
+    const MREMAP_MAYMOVE: u64 = 1;
+    if flags & !MREMAP_MAYMOVE != 0 {
+        return EINVAL;
+    }
     if new_len == 0 || old_len == 0 || !addr.is_multiple_of(PAGE) {
         return EINVAL;
     }
@@ -648,15 +700,15 @@ fn sys_prlimit(pid: u64, which: u64, new: u64, old: u64) -> i64 {
     if pid != 0 && pid != proc::current_pid() as u64 {
         return ESRCH;
     }
-    if new != 0 {
-        return EPERM;
-    }
     let limit = match which {
         RLIMIT_STACK => STACK_PAGES * PAGE,
         RLIMIT_NOFILE => fs::MAX_FILES as u64,
         0..=15 => u64::MAX,
         _ => return EINVAL,
     };
+    if new != 0 {
+        return EPERM;
+    }
     let mut out = [0u8; 16]; // soft, hard
     out[..8].copy_from_slice(&limit.to_le_bytes());
     out[8..].copy_from_slice(&limit.to_le_bytes());

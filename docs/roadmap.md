@@ -202,7 +202,12 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   Linux line by line (`docs/logs/k6-11-spawn.log`). **K6-12:** unmodified CPython 3.13.1, built static, runs from its
   own test image: a probe of its library, files, child processes and threads matches Linux line by
   line, and so does `mathd`'s 102nd test (`docs/logs/k6-12-python.log`). It is run by hand
-  (`scripts/test-k6-python.sh`), not in CI. NovaCore and llama.cpp on Nucleus are not started.
+  (`scripts/test-k6-python.sh`), not in CI. **K6-13:** NovaCore's own 38 test files run on Nucleus:
+  508 of 537 tests ok, 20 skipped, 9 not ok; 536 have the same verdict as on Linux, and the one that
+  differs needs a network socket, which Nucleus refuses (`docs/logs/k6-13-novacore.log`). The
+  faults a review found in K6-12, two of which let a program halt the machine, are fixed
+  (`docs/logs/k6-13-review-fixes.log`). Also by
+  hand (`scripts/test-k6-novacore.sh`). llama.cpp on Nucleus is not started.
   K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)
