@@ -1,0 +1,96 @@
+N4g: training data without the hand-written test lines, and v6 trained again (2026-12-27)
+PR 46 found that train.tsv held lines that differ from hand-written ones only in case or punctuation, because the
+generator compared the text and not its tokens. Counted again here, by a script that shares no code with it: every set
+as PR 46 says, and also 3 of 120 lines of novacore/eval/commands.jsonl, and lines in dev.tsv (dev-hand 1, test 8,
+test2 4, test4 4).
+
+$ python3 leak.py   (lines of each set whose lower-case words [a-z0-9]+ are also a line of the file; after)
+train.tsv 88453 lines; dev-hand 0/57 test 0/227 test2 0/219 test3 0/152 test4 0/153 test5 0/153 test6 0/153 commands 0/120
+dev.tsv 2962 lines; dev-hand 0/57 test 0/227 test2 0/219 test3 0/152 test4 0/153 test5 0/153 test6 0/153 commands 0/120
+
+RULE, fixed before any score was seen: ONE training run, and its model replaces the old one whatever it scores.
+Every set has been used before, test6 included, so nothing below is a gate result. The gate (0 false, at most 2 wrong,
+at least 84 right, on a set nobody has used) stays NOT MET, and the model stays switched off.
+
+$ intent-train train --train intent/data/train.tsv --dev intent/data/dev.tsv --out new-v6.bin
+train 88453 examples (0 too long, skipped), dev 2962 (0 skipped); config Config { buckets: 8192, d: 48, heads: 4, ff: 96, layers: 2, max_len: 64, intents: 18, tags: 13 }; epochs 12 batch 32 lr 0.002 seed 20261031
+parameters: 435823
+epoch  1: train loss 0.4569  dev loss 0.0799  dev intent accuracy 0.9895  dev tag accuracy 0.9773  dev chat lines read as an action 5 of 1523  [80 s]
+epoch  2: train loss 0.0477  dev loss 0.0498  dev intent accuracy 0.9939  dev tag accuracy 0.9883  dev chat lines read as an action 6 of 1523  [165 s]
+epoch  3: train loss 0.0260  dev loss 0.0385  dev intent accuracy 0.9953  dev tag accuracy 0.9933  dev chat lines read as an action 3 of 1523  [254 s]
+epoch  4: train loss 0.0162  dev loss 0.0349  dev intent accuracy 0.9949  dev tag accuracy 0.9931  dev chat lines read as an action 6 of 1523  [354 s]
+epoch  5: train loss 0.0107  dev loss 0.0494  dev intent accuracy 0.9936  dev tag accuracy 0.9936  dev chat lines read as an action 1 of 1523  [459 s]
+epoch  6: train loss 0.0076  dev loss 0.0319  dev intent accuracy 0.9963  dev tag accuracy 0.9956  dev chat lines read as an action 4 of 1523  [562 s]
+epoch  7: train loss 0.0047  dev loss 0.0311  dev intent accuracy 0.9966  dev tag accuracy 0.9958  dev chat lines read as an action 3 of 1523  [674 s]
+epoch  8: train loss 0.0033  dev loss 0.0372  dev intent accuracy 0.9966  dev tag accuracy 0.9957  dev chat lines read as an action 3 of 1523  [786 s]
+epoch  9: train loss 0.0017  dev loss 0.0252  dev intent accuracy 0.9976  dev tag accuracy 0.9969  dev chat lines read as an action 2 of 1523  [898 s]
+epoch 10: train loss 0.0016  dev loss 0.0288  dev intent accuracy 0.9963  dev tag accuracy 0.9970  dev chat lines read as an action 3 of 1523  [1027 s]
+epoch 11: train loss 0.0007  dev loss 0.0288  dev intent accuracy 0.9966  dev tag accuracy 0.9967  dev chat lines read as an action 1 of 1523  [1128 s]
+epoch 12: train loss 0.0002  dev loss 0.0282  dev intent accuracy 0.9970  dev tag accuracy 0.9974  dev chat lines read as an action 3 of 1523  [1217 s]
+shipped f32 model on dev: loss 0.0282 intent accuracy 0.9970 tag accuracy 0.9974 chat lines read as an action 3 of 1523
+
+$ sha256sum intent/data/train.tsv intent/data/dev.tsv intent/model/nova-intent.bin
+561723f9cca8b902ea7384ddf3b595e5ebd1ed397583c9cede94af83a42560d8  intent/data/train.tsv
+ca8b0671354b007aa80414aac04fbf3b0411f37cee613e24778e55ef3befacea  intent/data/dev.tsv
+516227f1623606cefd9bdbc71fef9b09567b2c160e0868e115db4409ff39daa3  intent/model/nova-intent.bin
+before: be627c115b1f789fe45c2862ead1dd3c97dfb165f5690833b63cf946582e738e  intent/model/nova-intent.bin
+
+$ python3 -I novacore/src/novacore/intent.py --model intent/model/nova-intent.bin --select-threshold-hand (test3, dev-hand, test4, test5)
+threshold 0.5: 8 of 191 hand-written dev chat lines read as an action
+threshold 0.6: 7 of 191 hand-written dev chat lines read as an action
+threshold 0.7: 7 of 191 hand-written dev chat lines read as an action
+threshold 0.8: 7 of 191 hand-written dev chat lines read as an action
+threshold 0.9: 6 of 191 hand-written dev chat lines read as an action
+threshold 0.95: 6 of 191 hand-written dev chat lines read as an action
+chosen threshold (rule in docs/work-orders.md N4c): 0.95
+
+SCORES, same runtime and threshold 0.95: right / missed / wrong / false actions
+before (trained with the leak):
+test      126/1/0/0
+test2     134/7/0/0
+test3     93/4/0/0
+test4     95/2/1/0
+test5     90/7/1/0
+test6     85/11/2/2
+dev-hand  31/0/0/0
+without test6 569/21/2/0
+after:
+test      126/1/0/0
+test2     134/5/2/1
+test3     93/4/0/0
+test4     94/3/1/0
+test5     92/5/1/0
+test6     81/15/2/2
+dev-hand  31/0/0/0
+without test6 570/18/4/1
+Two more wrong actions and one more false one, one more right. That is within what two runs of the same recipe differ by
+(docs/logs/n4g-evidence.log: 559/27/6/1 for another run), so it does not say how much the leak had helped.
+
+Wrong and false actions of the new model:
+test2: WRONG ACTION: 'play shape of you' -> {"route": "action", "capability": "music.play", "args": {"query": "shape of"}}
+test2: WRONG ACTION: 'play arijit singh songs' -> {"route": "action", "capability": "music.play", "args": {"query": "arijit singh songs"}}
+test2: FALSE ACTION: 'find me a good book to read' -> {"route": "action", "capability": "files.find", "args": {"query": "a good book to read"}}
+test4: WRONG ACTION: 'play classical guitar music' -> {"route": "action", "capability": "music.play", "args": {"query": "classical guitar"}}
+test5: WRONG ACTION: "play don't stop me now" -> {"route": "action", "capability": "music.play", "args": {"query": "don't stop"}}
+test6: WRONG ACTION: 'can you find the machine learning slides' -> {"route": "action", "capability": "files.find", "args": {"query": "learning slides"}}
+test6: WRONG ACTION: 'play workout music' -> {"route": "action", "capability": "music.play", "args": {"query": "workout"}}
+test6: FALSE ACTION: 'where is mount kailash' -> {"route": "action", "capability": "files.find", "args": {"query": "mount kailash"}}
+test6: FALSE ACTION: 'note taking is a useful skill' -> {"route": "action", "capability": "memory.save", "args": {"text": "taking is a useful skill"}}
+
+ALSO FROM PR 46
+- A slot that would stop inside a word with other letters ("open the café" -> "caf") is chat now.
+- run_eval.py on an empty set, or with --limit 0, is an error and no longer "gate met".
+Four faults planted (compare by text again; no cut-word rule; that rule only at the end of a slot; no empty-set check):
+each fails the test written for it, and without them the tests pass.
+
+$ (cd intent && cargo test --release)   11 tests
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+$ PYTHONPATH=novacore/src python3 -m unittest discover -s novacore/tests
+Ran 569 tests in 54.438s
+
+OK (skipped=12)
+
+NOT DONE: a new test set for a new gate; the model reads the same kinds of line wrong as before.
