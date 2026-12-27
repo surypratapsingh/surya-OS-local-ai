@@ -367,9 +367,7 @@ impl LedgerEntry {
         // The point's variable names sit between the other keys and these two
         // in the line, so a variable called `hash` would be found first. The
         // real keys are the last ones written: search from `prev_hash` on.
-        let tail = inner
-            .rfind("\"prev_hash\":")
-            .map_or(inner, |i| &inner[i..]);
+        let tail = inner.rfind("\"prev_hash\":").map_or(inner, |i| &inner[i..]);
         let prev_hash = extract_json_string(tail, "prev_hash")?;
         let hash = extract_json_string(tail, "hash")?;
 
