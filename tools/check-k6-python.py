@@ -53,6 +53,7 @@ def make_root(root: Path, modules: Path) -> str:
     for name in ("dev", "tmp"):
         (root / name).mkdir(exist_ok=True)
     os.mknod(root / "dev/null", 0o666 | 0o020000, os.makedev(1, 3))
+    os.mknod(root / "dev/urandom", 0o666 | 0o020000, os.makedev(1, 9))
     return home
 
 

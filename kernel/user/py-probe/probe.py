@@ -244,6 +244,32 @@ def links(home: Path) -> None:
     os.chdir("/")
 
 
+def devices() -> None:
+    """/dev/null and /dev/urandom (K6-15): the numbers differ, not how they come."""
+    print(sorted(os.listdir("/dev")), [stat.S_ISCHR(os.stat(f"/dev/{n}").st_mode) for n in ("null", "urandom")])
+    fd = os.open("/dev/urandom", os.O_RDWR)
+    parts = [os.read(fd, 4096) for _ in range(4)]
+    print([len(p) for p in parts], len(set(parts)), [len(set(p)) > 250 for p in parts])
+    # Of 131072 fair bits, fewer than one count in a million is 900 off the half.
+    ones = sum(b.bit_count() for b in b"".join(parts))
+    print(abs(ones - 65536) < 900)
+    print(os.read(fd, 0), len(os.read(fd, 5)), os.write(fd, b"seed"), stat.S_ISCHR(os.fstat(fd).st_mode))
+    room = bytearray(40)
+    print(os.readv(fd, [memoryview(room)[:31]]), any(room[24:31]), any(room[31:]))
+    print([os.lseek(fd, 100, whence) for whence in range(3)])
+    print(struct.unpack("i", fcntl.ioctl(fd, 0x80045200, bytes(4))))  # RNDGETENTCNT, linux/random.h
+    null = os.open("/dev/null", os.O_RDWR)
+    print(os.read(null, 9), os.write(null, b"gone"), [os.lseek(null, 100, whence) for whence in range(3)])
+    for call in (lambda: fcntl.ioctl(null, 0x80045200, bytes(4)), lambda: os.lseek(null, 0, 9), lambda: os.lseek(fd, 0, 9),
+                 lambda: os.mkdir("/dev/urandom")):
+        try:
+            print(call())
+        except OSError as error:
+            print(error)
+    os.close(fd)
+    os.close(null)
+
+
 def programs() -> None:
     done = subprocess.run([*ME, "look", "two words", ""], env={"B": "2", "A": "\u00e9"}, cwd="/", capture_output=True)
     print(done.returncode, done.stdout.decode(), done.stderr)
@@ -388,7 +414,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         child(sys.argv[1])
     else:
-        for part in (language, files, programs, groups, threads):
+        for part in (language, files, devices, programs, groups, threads):
             print(f"== {part.__name__}", flush=True)
             part()
         print("== the end")

@@ -215,8 +215,13 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   (`docs/logs/k6-13-review-fixes.log`). Also by
   hand (`scripts/test-k6-novacore.sh`). **K6-14:** process
   groups and sessions, so that a hung model runner and all it started can be stopped
-  (`docs/logs/k6-14-groups.log`; NovaCore's tests now number 566, 565 as on Linux). llama.cpp on Nucleus is not started.
-  K6's own gate, the full suite, is open.
+  (`docs/logs/k6-14-groups.log`; NovaCore's tests then numbered 566, 565 as on Linux). **K6-15:**
+  llama.cpp runs on Nucleus: the same static `llama-completion` writes the same text as on Linux in
+  12 of 12 runs, also where a JSON schema limits it, and NovaCore uses it to turn typed words into an
+  action that runs after a yes (`docs/logs/k6-15-llama.log`; by hand, `scripts/test-k6-llama.sh`).
+  The test model is a small one with random weights: **no real model has run on Nucleus**, and none
+  can be loaded yet other than as a part of the boot image. NovaCore's tests now number 569, 568 as on
+  Linux. K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)
 

@@ -1,0 +1,110 @@
+K6-15: llama.cpp on Nucleus, and NovaCore using it (2026-12-27)
+
+WHAT RUNS: llama-completion, llama.cpp's own command line program, from the llama.cpp inside llama-cpp-python 0.3.38
+(pinned by SHA-256), one static program (9.4 MB, musl, SSE2 only), built by scripts/build-k6-llama.sh. One line is added
+to it, see FLUSH. The same file runs on Linux in an otherwise empty root directory; Linux is the oracle.
+
+THE MODEL IS NOT A REAL ONE. tools/gen-tiny-gguf.py writes 380256 bytes of llama architecture with random weights: 2
+layers, 64 wide, Q4_0. What it says is noise, but the same noise wherever the arithmetic is the same: one wrong bit in a
+sum changes the text soon after. A small seed search made it one whose noise is an action where NovaCore asks for one.
+
+NEW IN THE KERNEL (linux.rs, linuxfs.rs): sysinfo; /dev/urandom, which gives RDRAND's bytes or -EIO, never weak ones;
+RNDGETENTCNT; lseek on /dev/null and /dev/urandom stays at 0. Found by the Python probe and fixed: ioctl compared all 64
+bits of the request, Linux only the low 32, so a request with bit 31 set never matched (musl sends it sign-extended).
+The self-test takes 32 arguments per run (was 8) and says so if there are more.
+
+Which calls llama.cpp makes was read from strace on Linux with tools/strace-vs-nucleus.py: with `-lm none` sysinfo was
+the only one Nucleus did not have.
+
+FLUSH: llama.cpp writes from a second thread and does not wait for it at the end; its common/log.cpp says that output can
+get lost. On Linux, 4 at a time on 4 CPUs (the added line makes it wait):
+without the line: 200 runs, (bytes of output, exit code) -> how often: [((50, 0), 153), ((27, 0), 6), ((28, 0), 5), ((29, 0), 5), ((33, 0), 4)] ...
+with the line: 200 runs, (bytes of output, exit code) -> how often: [((50, 0), 200)]
+
+$ bash scripts/test-k6-llama.sh
+build-k6-python: already built: <repo>/build/k6-python
+build-k6-llama: already built: <repo>/build/k6-llama
+gen-k6-llama: 14 runs, a model of 380256 bytes
+llama image: QEMU exit=33 (33 = clean)
+serial-llama.log: 12 of 12 llama.cpp runs identical to Linux (3354 characters); 4 different texts from 4 runs with /dev/urandom; 6 different answers to a JSON schema
+PASS: K6-15
+
+104 of the kernel's own checks passed, 0 failed. Of the 14 runs: greedy, on 1 and on 2 threads; drawn with a given seed;
+2 drawn from /dev/urandom (must differ, and do); 6 limited by a JSON schema (Python's json reads each answer, the check
+compares it with the schema); no model file; a file that is no model; and NovaCore:
+
+$ python -m novacore --config nova.toml     (on Nucleus; kernel/user/llama-probe/brain.py types the three lines)
+  please do something for me
+  yes
+  /quit
+nova> NOVA would set a 244-minute timer labelled "<noise>" (timer.set). Type yes to do it, or no to cancel.
+nova> Timer "<noise>" set for 244 minute(s). It rings only while NOVA is running.
+So: the words went to NovaCore's router, which wrote its schema, started llama-completion with it, read valid JSON back,
+offered the action, waited for the yes, and ran it.
+
+THE OTHER SUITES WITH THIS KERNEL (and with the mathd of commit d05cd9f)
+$ bash scripts/test-k6-novacore.sh
+NovaCore on Nucleus: 569 tests from 38 of 38 files: 536 ok, 20 skipped, 13 not ok; 568 have the same verdict on Linux
+  2 not ok on Linux either: Word files need zlib, which this Python was built without
+  10 not ok on Linux either: its stand-in program is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+PASS: K6-13
+
+$ bash scripts/test-k6-python.sh
+python image: QEMU exit=33 (33 = clean)
+serial-python.log: 3 of 3 Python runs identical to Linux (137 lines of output)
+PASS: K6-12
+
+$ python3 tools/check-k6-run.py build/k6 build/serial-SeaBIOS-selftest.log
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+serial-SeaBIOS-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+linux gate:  105 checks passed, 0 failed
+
+FAULTS PUT IN ON PURPOSE, each alone in its own copy, then the llama.cpp or the Python image (rc=1: caught)
+  rc=1  sysinfo not there
+        gate:   FAIL  k6-8: sysinfo, answer into the kernel
+  rc=1  sysinfo says all memory is free
+        FAIL: run brain does not do its work on Nucleus: 'ܡ val conta reminde屩t> que? val conta(Sz" (timer.set). Type 
+  rc=1  sysinfo without the size of a page
+        FAIL: run brain does not do its work on Nucleus: 'ܡ val conta reminde屩t> que? val conta(Sz" (timer.set). Type 
+  rc=1  floating point registers not restored at a thread switch
+        FAIL: run llama-greedy differs at character 44
+  rc=1  only 8 arguments per run
+        FAIL: run llama-greedy missing on Nucleus
+  rc=1  /dev/urandom always gives the same byte
+        FAIL: 3 different texts from /dev/urandom, not 4: [' what time is it6\udcff oe documen tex in med else after\x
+  rc=1  RNDGETENTCNT says 0
+        FAIL: run python-probe differs at line 82
+  rc=1  the same, in the Python image
+        FAIL: run python-probe differs at line 77
+  rc=1  the last bytes of a read are not written
+        gate:   FAIL  k6-8: /dev/urandom into memory that is not there is -EFAULT
+  rc=1  a CPU without RDRAND gives weak bytes
+        gate:   FAIL  k6-8: /dev/urandom without weak bytes
+  rc=0  no fault (llama.cpp image)
+  rc=0  no fault (Python image)
+  rc=1  a failed copy to the program is not noticed
+        gate:   FAIL  k6-8: /dev/urandom into memory that is not there is -EFAULT
+  rc=1  lseek moves in /dev/urandom
+        FAIL: run python-probe differs at line 81
+  rc=1  /dev/urandom is some other file
+        FAIL: run python-probe differs at line 76
+
+Before the last changes three of them were NOT caught: the lost end of a read (the probe looked only at the length), the
+unnoticed failed copy (no check named memory that is not there), and /dev/urandom with fixed bytes in the llama.cpp image (one run cannot show
+it; and llama.cpp took the clock, because RNDGETENTCNT was not there). The checks for them are new. Still true: with some
+other FILE under the name /dev/urandom the llama.cpp image passes, as llama.cpp then takes the clock; the Python probe
+catches that one.
+
+NOT DONE, NOT KNOWN
+- No real model has run on Nucleus. Files of Linux programs come from the boot image or live in RAM, so a model must be
+  part of the image, is in memory twice while it runs, and one program gets at most 1 GiB.
+- LLAMA.ELF is not the same file when built in another folder: 9359552 bytes in <repo>, 9364208 in a longer path, where
+  the script was run from nothing (download, 1 min 55 s on 4 CPUs). Source paths are part of the program.
+- `-lm none` is needed: Nucleus does not map files, and the default load mode does.
+- Only SSE2: the kernel keeps no AVX registers. Expect it to be several times slower than llama.cpp usually is
+  (estimated, not measured). One CPU.
+- Not in check.sh or CI, for the reason in docs/logs/k6-12-python.log; check.sh prints SKIP. Its checker is tested there.
+- NOT RUN: OVMF and real hardware for these images; llama.cpp's own tests.

@@ -19,7 +19,7 @@
 
 use crate::cap::Resource;
 use crate::linux::{
-    EACCES, EAGAIN, EBADF, EEXIST, EFAULT, EFBIG, EINVAL, EISDIR, ELOOP, EMFILE, ENAMETOOLONG,
+    EACCES, EAGAIN, EBADF, EEXIST, EFAULT, EFBIG, EINVAL, EIO, EISDIR, ELOOP, EMFILE, ENAMETOOLONG,
     ENFILE, ENOENT, ENOMEM, ENOSPC, ENOTDIR, ENOTEMPTY, ENOTTY, ENXIO, EPERM, EPIPE, ERANGE, EROFS,
     ESPIPE, PAGE,
 };
@@ -196,6 +196,8 @@ enum What {
     Console,
     /// /dev/null
     Null,
+    /// /dev/urandom
+    Random,
     Module(&'static [u8]),
     Ram(usize),
     /// A directory of the boot image.
@@ -420,6 +422,8 @@ fn add_file(f: File, cloexec: bool) -> Result<usize, i64> {
 enum Target {
     /// /dev/null
     Null,
+    /// /dev/urandom
+    Random,
     Module(&'static [u8]),
     Ram(usize),
     /// A directory that exists because a module file is below it: its path.
@@ -456,6 +460,9 @@ fn find(path: &[u8]) -> Option<Target> {
     if path == b"/dev/null" {
         return Some(Target::Null);
     }
+    if path == b"/dev/urandom" {
+        return Some(Target::Random);
+    }
     let image = proc::current_process().image;
     if path == SELF_EXE && !image.is_empty() {
         return Some(Target::Module(image));
@@ -477,14 +484,15 @@ fn find(path: &[u8]) -> Option<Target> {
     None
 }
 
-/// The rows of the table, path and what follows it. The first two are there
-/// always, the second only for its directory.
+/// The rows of the table, path and what follows it. The first three are there
+/// always, the third only for its directory.
 fn entries() -> impl Iterator<Item = (&'static [u8], &'static [u8])> {
     let rows = table().split(|&b| b == b'\n').skip(1).filter_map(|line| {
         let tab = line.iter().position(|&b| b == b'\t')?;
         Some((&line[..tab], &line[tab + 1..]))
     });
-    [(&b"/dev/null"[..], &b""[..]), (&b"/tmp/"[..], &b""[..])]
+    [&b"/dev/null"[..], b"/dev/urandom", b"/tmp/"]
+        .map(|path| (path, &b""[..]))
         .into_iter()
         .chain(rows)
 }
@@ -528,7 +536,7 @@ fn dir_ino(path: &[u8]) -> u64 {
 
 fn is_dir(t: Target) -> bool {
     match t {
-        Target::Module(_) | Target::Null => false,
+        Target::Module(_) | Target::Null | Target::Random => false,
         Target::ModuleDir(_) => true,
         Target::Ram(i) => ram()[i].kind == Kind::Dir,
     }
@@ -763,6 +771,7 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
             What::Module(data)
         }
         Some(Target::Null) => What::Null,
+        Some(Target::Random) => What::Random,
         Some(Target::ModuleDir(_)) => return Err(EISDIR), // is_dir, above
         None if flags & O_CREAT != 0 && flags & O_DIRECTORY == 0 => {
             What::Ram(create(&path, Kind::File, mode)?)
@@ -978,15 +987,23 @@ pub fn ioctl(fd: u64, request: u64, arg: u64) -> i64 {
     const FIONBIO: u64 = 0x5421;
     const FIONCLEX: u64 = 0x5450;
     const FIOCLEX: u64 = 0x5451;
+    // linux/random.h: _IOR('R', 0, int), how many random bits there are (random(4)).
+    // C++'s random_device::entropy asks; programs take the clock if it says 0.
+    const RNDGETENTCNT: u64 = 0x8004_5200;
     ret((|| {
         let d = descriptor(fd)?;
-        match request {
+        // An `unsigned int` for Linux; musl passes an int, with its sign extended.
+        match request as u32 as u64 {
+            RNDGETENTCNT if matches!(opened()[d.open].what, What::Random) => {
+                let bits: i32 = crate::linux::random_block().map_or(0, |_| 256);
+                proc::copy_to_user(arg, &bits.to_le_bytes()).map_err(|_| EFAULT)?;
+            }
             FIONBIO => {
                 let mut on = [0u8; 4];
                 proc::copy_from_user(arg, &mut on).map_err(|_| EFAULT)?;
                 opened()[d.open].nonblock = on != [0; 4];
             }
-            FIONCLEX | FIOCLEX => d.cloexec = request == FIOCLEX,
+            FIONCLEX | FIOCLEX => d.cloexec = request as u32 as u64 == FIOCLEX,
             _ => return Err(ENOTTY),
         }
         Ok(0)
@@ -1092,6 +1109,7 @@ fn read_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
     let n = match f.what {
         What::Console | What::Null => 0, // no input: end of file
         What::Pipe(i) => return read_pipe(fd, i, buf, count),
+        What::Random => return read_random(buf, count),
         What::Module(data) => {
             let rest = data.get(f.pos..).unwrap_or(&[]);
             let n = rest.len().min(count);
@@ -1126,6 +1144,19 @@ fn read_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
     };
     f.pos += n;
     Ok(n as i64)
+}
+
+/// Bytes from the CPU's random number generator, or -EIO if it has none: never
+/// weak bytes (compare getrandom, linux.rs). A read may be short, and this one
+/// ends after 64 KiB because nothing else runs in the meantime.
+fn read_random(buf: u64, count: usize) -> Result<i64, i64> {
+    let count = count.min(65536);
+    for done in (0..count).step_by(32) {
+        let block = crate::linux::random_block().ok_or(EIO)?;
+        let to = buf.checked_add(done as u64).ok_or(EFAULT)?;
+        proc::copy_to_user(to, &block[..(count - done).min(32)]).map_err(|_| EFAULT)?;
+    }
+    Ok(count as i64)
 }
 
 /// Split [pos, pos + n) at page borders: f(page, offset, done, len).
@@ -1163,7 +1194,8 @@ fn write_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
     let count = user_count(buf, count)?;
     let i = match f.what {
         What::Ram(i) => i,
-        What::Null => return Ok(count as i64),
+        // What a program writes to /dev/urandom does not change what it gives.
+        What::Null | What::Random => return Ok(count as i64),
         What::Console => return Ok(proc::sys_write(1, buf, count as u64)),
         What::Pipe(i) => return write_pipe(fd, i, buf, count),
         _ => return Err(EBADF),
@@ -1196,13 +1228,20 @@ fn size_of(f: &File) -> usize {
     match f.what {
         What::Module(data) => data.len(),
         What::Ram(i) => ram()[i].size,
-        What::Gone | What::ModuleDir(_) | What::Null | What::Console | What::Pipe(_) => 0,
+        What::Gone
+        | What::ModuleDir(_)
+        | What::Null
+        | What::Random
+        | What::Console
+        | What::Pipe(_) => 0,
     }
 }
 
 pub fn lseek(fd: u64, offset: u64, whence: u64) -> i64 {
     let f = match file(fd) {
         Ok(f) if matches!(f.what, What::Console | What::Pipe(_)) => return ESPIPE,
+        // They have no position. 4 is the greatest `whence`, SEEK_HOLE.
+        Ok(f) if matches!(f.what, What::Null | What::Random) && whence <= 4 => return 0,
         Ok(f) => f,
         Err(e) => return e,
     };
@@ -1333,6 +1372,7 @@ pub fn stat(dirfd: u64, path: u64, out: u64, flags: u64) -> i64 {
             put_stat(out, module_ino(d), module_mode(d), d.len() as u64, boot)
         }
         Some(Target::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
+        Some(Target::Random) => put_stat(out, 105, S_IFCHR, 0, boot),
         Some(Target::ModuleDir(p)) => put_stat(out, dir_ino(p), S_IFDIR | 0o755, 0, dirs),
         None => missing(&path),
     }
@@ -1348,6 +1388,7 @@ pub fn fstat(fd: u64, out: u64) -> i64 {
             put_stat(out, dir_ino(p), S_IFDIR | 0o755, 0, dirs)
         }
         Ok(What::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
+        Ok(What::Random) => put_stat(out, 105, S_IFCHR, 0, boot),
         Ok(What::Console) => put_stat(out, 102, S_IFCHR, 0, boot),
         Ok(What::Pipe(i)) => put_stat(out, 200 + i as u64, S_IFIFO | 0o600, 0, boot),
         Ok(What::Gone) => put_stat(out, 103, S_IFDIR | 0o755, 0, boot),
@@ -1377,7 +1418,7 @@ pub fn access(dirfd: u64, path: u64, want: u64) -> i64 {
         let path = path_at(dirfd, path)?;
         let (mode, no) = match find(path.bytes()).ok_or_else(|| missing(&path))? {
             Target::Ram(i) => (ram()[i].mode >> 6, EACCES),
-            Target::Null => (6, EACCES),
+            Target::Null | Target::Random => (6, EACCES),
             Target::ModuleDir(_) => (5, EROFS),
             Target::Module(d) => (module_mode(d) >> 6, EROFS),
         };

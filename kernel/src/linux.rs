@@ -72,6 +72,7 @@ pub const ENOMEM: i64 = -12;
 pub const EFAULT: i64 = -14;
 pub const ENODEV: i64 = -19;
 pub const EINVAL: i64 = -22;
+pub const EIO: i64 = -5;
 pub const ENOTTY: i64 = -25;
 pub const EEXIST: i64 = -17;
 pub const ENOTDIR: i64 = -20;
@@ -279,6 +280,7 @@ extern "C" fn linux_dispatch(
         35 => threads::sleep(proc::CLOCK_MONOTONIC, 0, a1),
         25 => sys_mremap(a1, a2, a3, a4),
         97 => sys_prlimit(0, a1, 0, a2), // getrlimit
+        99 => sys_sysinfo(a1),
         302 => sys_prlimit(a1, a2, a3, a4),
         // The owner is sovereign: no program has a network.
         41 | 53 => EACCES, // socket, socketpair
@@ -375,6 +377,26 @@ fn sys_arch_prctl(code: u64, addr: u64) -> i64 {
         return EPERM;
     }
     proc::sys_arch_prctl(code, addr)
+}
+
+/// sysinfo(2): struct sysinfo of linux/sysinfo.h, 112 bytes, with the memory
+/// counted in pages of `mem_unit` bytes. Load averages, swap and shared memory
+/// do not exist here and are 0 (K6-15).
+fn sys_sysinfo(out: u64) -> i64 {
+    let mut info = [0u8; 112];
+    let mut put = |at: usize, v: u64| info[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    put(0, proc::monotonic_now().0); // uptime
+    put(32, pmm::frames_usable()); // totalram
+    put(40, pmm::frames_free()); // freeram
+    let procs = (1..proc::MAX_PROCS)
+        .filter(|&pid| proc::get_process(pid).is_some())
+        .count();
+    put(80, procs as u64); // procs, 16 bits
+    put(104, PAGE); // mem_unit, 32 bits
+    if proc::copy_to_user(out, &info).is_err() {
+        return EFAULT;
+    }
+    0
 }
 
 /// One CPU: bit 0 of an 8-byte mask. Linux returns the bytes it wrote.
@@ -512,6 +534,15 @@ fn insecure_block() -> [u8; 32] {
     crate::trust::sha256(&seed)
 }
 
+/// 32 random bytes; None on a CPU without RDRAND.
+pub fn random_block() -> Option<[u8; 32]> {
+    let mut block = [0u8; 32];
+    for w in block.as_chunks_mut::<8>().0 {
+        w.copy_from_slice(&rdrand()?.to_le_bytes());
+    }
+    Some(block)
+}
+
 /// Real random bytes when the CPU has RDRAND. Without it, only a caller that
 /// says GRND_INSECURE gets bytes; any other gets -EAGAIN, never weak bytes.
 fn sys_getrandom(buf: u64, len: u64, flags: u64) -> i64 {
@@ -519,16 +550,11 @@ fn sys_getrandom(buf: u64, len: u64, flags: u64) -> i64 {
     let len = len.min(256);
     let mut done = 0;
     while done < len {
-        let mut block = [0u8; 32];
-        for w in block.as_chunks_mut::<8>().0 {
-            match rdrand() {
-                Some(v) => w.copy_from_slice(&v.to_le_bytes()),
-                None if flags & GRND_INSECURE != 0 => {
-                    w.copy_from_slice(&insecure_block()[..8]);
-                }
-                None => return EAGAIN,
-            }
-        }
+        let block = match random_block() {
+            Some(b) => b,
+            None if flags & GRND_INSECURE != 0 => insecure_block(),
+            None => return EAGAIN,
+        };
         let n = (len - done).min(32);
         let at = match buf.checked_add(done) {
             Some(a) => a,
