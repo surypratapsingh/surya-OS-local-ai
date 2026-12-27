@@ -230,7 +230,8 @@ class CaseMemory:
         case = Case(**case_without_chain, chain_hash=chain_hash)
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
+        descriptor = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(asdict(case), ensure_ascii=False, sort_keys=True))
             handle.write("\n")
 
@@ -273,7 +274,7 @@ class CaseMemory:
         last_line = 0
 
         for line_number, line in enumerate(
-            self.path.read_text(encoding="utf-8").splitlines(), start=1
+            self.path.read_text(encoding="utf-8").split("\n"), start=1
         ):
             if not line.strip():
                 continue
