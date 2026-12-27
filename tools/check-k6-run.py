@@ -27,8 +27,9 @@ import tempfile
 
 BEGIN = re.compile(r"K6_RUN_BEGIN (\S+)$")
 END = re.compile(r"K6_RUN_END (\S+) (.*)$")
-# The one line the kernel itself prints inside a run.
-KERNEL = re.compile(r"proc: PID \d+ \(\S+\) exited with code \d+$")
+# The one line the kernel itself prints inside a run: the last, before END.
+KERNEL = re.compile(r"proc: PID \d+ \(\S+\) exited with code (\d+)\n\Z")
+GATE = re.compile(r"^linux gate: +\d+ checks passed, (\d+) failed$", re.M)
 
 
 # The only text two correct runs may disagree on: libtest's elapsed time.
@@ -46,6 +47,14 @@ def settle(label: str, output: str) -> str:
 TESTS_OK = re.compile(r"^test result: ok\. (\d+) passed; 0 failed", re.M)
 
 
+def gate_problems(log: str) -> list[str]:
+    """The kernel's own misuse checks must have run, and none failed."""
+    gates = GATE.findall(log.replace("\r\n", "\n"))
+    if gates and not any(map(int, gates)):
+        return []
+    return [f"linux gate: {' and '.join(gates)} checks failed" if gates else "no linux gate result"]
+
+
 def guest_runs(log: str) -> dict[str, tuple[str, str]]:
     runs: dict[str, tuple[str, str]] = {}
     label, lines = None, []
@@ -56,10 +65,15 @@ def guest_runs(log: str) -> dict[str, tuple[str, str]]:
         elif end and end.group(1) == label:
             if label in runs:
                 raise ValueError(f"run {label} appears twice")
-            output = ELAPSED.sub("finished in T", "".join(f"{text}\n" for text in lines))
+            # What stands before END on its line is output without a newline.
+            output = "".join(f"{text}\n" for text in lines) + line[: end.start()]
+            kernel = KERNEL.search(output)
+            if kernel and end.group(2) == f"exit={kernel.group(1)}":
+                output = output[: kernel.start()]
+            output = ELAPSED.sub("finished in T", output)
             runs[label] = (settle(label, output), end.group(2))
             label = None
-        elif label is not None and not KERNEL.match(line):
+        elif label is not None:
             lines.append(line)
     return runs
 
@@ -77,6 +91,7 @@ def compare(name: str, log: str, linux: dict[str, tuple[str, str]], expected: li
     for label, want in linux.items():
         if label in guest and guest[label] != want:
             problems.append(f"{name}: run {label} differs\n  Linux:   {want!r}\n  Nucleus: {guest[label]!r}")
+    problems += [f"{name}: {problem}" for problem in gate_problems(log)]
     if "K6_RUN_DONE" not in log:
         problems.append(f"{name}: the gate did not finish (no K6_RUN_DONE)")
     frames = re.search(r"frames_free_before=(\d+) frames_free_after=(\d+)", log)

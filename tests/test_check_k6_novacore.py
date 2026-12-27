@@ -25,7 +25,7 @@ OUTPUT = "".join(LISTED) + "RESULT t.A.one ok\nRESULT t.A.two skip no such thing
 LINUX = OUTPUT + f"RESULT {SOCKET} ok\n"
 MODULE = "MODULE t ran=9 skipped=1 failed=8 seconds=1\n"
 GUEST = (
-    "linux: PID 2 (tiny) syscall 57 -> -ENOSYS\nK6_RUN_BEGIN t\n" + OUTPUT + f"RESULT {SOCKET} ERROR\n" + MODULE
+    "linux gate:  9 checks passed, 0 failed\nlinux: PID 2 (tiny) syscall 57 -> -ENOSYS\nK6_RUN_BEGIN t\n" + OUTPUT + f"RESULT {SOCKET} ERROR\n" + MODULE
     + "K6_RUN_END t exit=0\nK6_LISTED_DONE frames_free_before=5 frames_free_after=5\n"
 )
 
@@ -66,6 +66,7 @@ class CompareTests(unittest.TestCase):
             "the socket opens": (f"{SOCKET} ERROR", f"{SOCKET} ok"),
             "the file did not end": (MODULE, ""),
             "the image did not end": ("K6_LISTED_DONE", "K6_LISTED_DON"),
+            "a misuse check fails": ("passed, 0 failed", "passed, 1 failed"),
             "a leak": ("free_after=5", "free_after=4"),
             "a missing call": ("K6_RUN_END", "linux: PID 6 (python) syscall 99 -> -ENOSYS\nK6_RUN_END"),
         }

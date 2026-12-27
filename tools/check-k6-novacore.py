@@ -111,6 +111,8 @@ def main() -> int:
         text = log.read_text(encoding="utf-8", errors="replace").replace("\r", "")
         guest |= verdicts(text)
         ended |= {m[0] for m in MODULE.findall(text)}
+        if not re.search(r"^linux gate: +\d+ checks passed, 0 failed$", text, re.M):
+            problems.append(f"{log.name}: the kernel's own misuse checks did not all pass")
         frames = re.search(r"K6_LISTED_DONE frames_free_before=(\d+) frames_free_after=(\d+)", text)
         if not frames:
             problems.append(f"{log.name}: the runs did not finish")
