@@ -432,8 +432,15 @@ fn sys_vectored(fd: u64, list: u64, n: u64, write: bool) -> i64 {
         }
         Ok((base, fs::user_count(base, len)? as u64))
     };
+    let mut asked = 0u64;
     for i in 0..n {
-        if let Err(e) = part(i) {
+        match part(i) {
+            Ok((_, len)) => asked = asked.saturating_add(len),
+            Err(e) => return e,
+        }
+    }
+    if write {
+        if let Err(e) = fs::wait_for_room(fd, asked) {
             return e;
         }
     }

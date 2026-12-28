@@ -1,0 +1,70 @@
+K6-16: a tick or a fault while a program copies backwards no longer turns the kernel's own copies round (2026-12-27)
+
+HOW IT SHOWED: mathd's ledger test (cargo's test program starts Python, Python starts mathd-cli) failed now and then on
+Nucleus with "Bad file descriptor". Run again and again in one boot, on the kernel before the fix: 21 of 615 runs failed.
+The program had called read with file descriptor 0xffffffff80033f06, an address inside the kernel: the 8 bytes next to its
+pollfd had been overwritten from the kernel's stack while it waited in poll.
+
+WHY: x86 string instructions run backwards while the direction flag (DF) is set. musl's memmove sets it for overlapping
+copies. An interrupt gate does not clear it (Intel SDM Vol. 3, 6.12.1.3 lists the flags it does clear: TF, NT, RF, VM and
+IF), and the System V ABI (3.2.1) wants it clear in every function, compiled Rust included. Three of the four ways into the kernel kept the
+program's flag: the timer, all CPU exceptions, and int 0x80. Only `syscall` cleared it (SFMASK). So
+  - a tick during a backward copy could switch to a program waiting inside a system call, whose copy then ran backwards:
+    wrong bytes in that program, kernel bytes given to it, or the kernel's own memory before a buffer overwritten;
+  - ANY PROGRAM COULD STOP THE MACHINE with `std; ud2`, 3 bytes: the kernel went on with the flag set;
+  - a native program's int 0x80 with the flag set wrote outside the buffer it named.
+The exception and int 0x80 entries have been so since the first ring 3 code (3c7fb4b, 2026-11-02), the timer's since e1879c5.
+
+THE FIX: `cld` in the three entries (kernel/src/idt.rs). iretq gives the program its own flag back.
+
+NEW TESTS, one for each way in. On the kernel without the fix, first the whole self-test:
+  FAIL  k6-8: a fault with the direction flag set leaves the kernel's clear
+NOVA_FAULT: vector 14 at rip=0xffffffff8002ff94
+  error code: 0x0
+  cr2:        0xffff800000000800
+NOVA: halted.
+and, with that one program taken out so that the rest can run:
+  FAIL  k6-8: int 0x80 with the direction flag set writes where it should
+read next to a backward copy: 0 of 20 right          (kernel/user/thread-probe; Linux: 20 of 20 right)
+NOVA_SELFTEST_FAILED: 1 of 107 linux-gate checks failed
+
+Each `cld` taken out again, alone:
+  exceptions:  FAIL  k6-8: a fault with the direction flag set leaves the kernel's clear   (and the machine halts)
+  int 0x80:    FAIL  k6-8: int 0x80 with the direction flag set writes where it should
+  timer:       190 of 191 runs identical to Linux; FAIL: serial-a-selftest.log: run threads differs
+
+THE FIRST SYMPTOM AGAIN: the ledger test in a loop, on the kernel with the fix: 330 runs, 0 failed (21 of 615 before).
+
+ALSO IN K6-16, pipes as on Linux (kernel/user/py-probe, compared with Linux):
+  - the parts of a writev of at most 4096 bytes (PIPE_BUF) stay together, whoever else writes, and with O_NONBLOCK it
+    is all of them or EAGAIN (before: part by part);
+  - a write of at most 4096 bytes that goes over a page of the pipe's buffer stopped at the page if the rest of the pipe
+    was nearly full: 62336 bytes went into a pipe that holds 65536. Now 65536, as on Linux;
+  - fchmod on a pipe is kept and shown by fstat (before: "read-only file system").
+Each of the four taken out again, alone (parts together, all or EAGAIN, the page, fchmod): the Python probe differs.
+
+FINAL RUNS, QEMU without KVM, the same files on Linux as the oracle:
+$ python3 tools/check-k6-run.py build/k6 build/serial-a-selftest.log
+serial-a-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+serial-a-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+serial-a-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+$ bash scripts/test-k6-python.sh
+serial-python.log: 3 of 3 Python runs identical to Linux (146 lines of output)
+PASS: K6-12
+$ bash scripts/test-k6-llama.sh
+serial-llama.log: 12 of 12 llama.cpp runs identical to Linux (3354 characters); 4 different texts from 4 runs with /dev/urandom; 6 different answers to a JSON schema
+PASS: K6-15
+$ bash scripts/test-k6-novacore.sh
+NovaCore on Nucleus: 569 tests from 38 of 38 files: 536 ok, 20 skipped, 13 not ok; 568 have the same verdict on Linux
+  2 not ok on Linux either: Word files need zlib, which this Python was built without
+  10 not ok on Linux either: its stand-in program is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+PASS: K6-13
+
+mathd's `cargo test` lists 111 tests: the 108 above, the ledger test (needs Python: K6-12), and 2 doctests that only say
+that some code must not compile, so there is nothing of them to run on Nucleus.
+
+NOT DONE: a damaged long file name still makes its whole FAT32 folder unreadable. kernel/src/fatselftest.rs ("a long-name
+slot numbered 0 is BadLfn") asks for exactly that, so it is the owner's decision.
+NOT TESTED: real hardware.

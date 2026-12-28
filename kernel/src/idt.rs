@@ -285,6 +285,10 @@ global_asm!(
     "    mov [rsp + 664], rbp",
     // Clear RBP so Rust handler code (record_stub) has a clean, valid frame pointer.
     "    xor ebp, ebp",
+    // The gate keeps the direction flag of whatever was interrupted, and Rust
+    // code needs it clear: with it set, every copy runs backwards. iretq gives
+    // the old one back. The same in the two entries below; `syscall` has SFMASK.
+    "    cld",
     // Spill vector + flags before anything clobbers r10/r11.
     "    mov [rsp + 0], r10",
     "    mov [rsp + 8], r11",
@@ -403,6 +407,7 @@ global_asm!(
     "    push rcx",
     "    push rsi",
     "    push rdi",
+    "    cld",
     "    mov rcx, rdx",
     "    mov rdx, rsi",
     "    mov rsi, rdi",
@@ -460,6 +465,7 @@ global_asm!(
     "    push r13",
     "    push r14",
     "    push r15",
+    "    cld",
     "    call {eoi}",
     "    test byte ptr [rsp + 128], 3",
     "    jz 1f",

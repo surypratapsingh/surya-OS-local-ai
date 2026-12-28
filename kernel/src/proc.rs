@@ -2095,6 +2095,8 @@ extern "C" {
     fn fs_user2_end();
     fn fs_reader_user_entry();
     fn fs_reader_user_end();
+    fn backwards_user_entry();
+    fn backwards_user_end();
     fn clock_monotonic_user_entry();
     fn clock_monotonic_user_end();
     fn fallback_syscall_user_entry();
@@ -2243,6 +2245,14 @@ pub fn fs_reader_code_slice() -> &'static [u8] {
     unsafe {
         let start = fs_reader_user_entry as *const () as usize;
         let end = fs_reader_user_end as *const () as usize;
+        core::slice::from_raw_parts(start as *const u8, end - start)
+    }
+}
+
+pub fn backwards_code_slice() -> &'static [u8] {
+    unsafe {
+        let start = backwards_user_entry as *const () as usize;
+        let end = backwards_user_end as *const () as usize;
         core::slice::from_raw_parts(start as *const u8, end - start)
     }
 }
@@ -2776,6 +2786,54 @@ core::arch::global_asm!(
     "    int 0x80",
     "    ud2",
     "fs_reader_user_end:",
+    "",
+    // clock_gettime into the middle 16 of 48 bytes, with DF set. Exit code: 1 if
+    // the call failed, plus 2 if a byte outside the 16 changed, plus 4 if the
+    // nanoseconds were not written, plus 8 if DF was not given back.
+    ".globl backwards_user_entry",
+    ".globl backwards_user_end",
+    "backwards_user_entry:",
+    "    sub rsp, 48",
+    "    mov rcx, -1",
+    "    mov [rsp], rcx",
+    "    mov [rsp + 8], rcx",
+    "    mov [rsp + 16], rcx",
+    "    mov [rsp + 24], rcx",
+    "    mov [rsp + 32], rcx",
+    "    mov [rsp + 40], rcx",
+    "    mov rax, 228",
+    "    mov rdi, 1",
+    "    lea rsi, [rsp + 16]",
+    "    std",
+    "    int 0x80",
+    "    pushfq",
+    "    pop rdx",
+    "    cld",
+    "    xor edi, edi",
+    "    test rax, rax",
+    "    jz 1f",
+    "    or edi, 1",
+    "1:",
+    "    mov rax, [rsp]",
+    "    and rax, [rsp + 8]",
+    "    and rax, [rsp + 32]",
+    "    and rax, [rsp + 40]",
+    "    cmp rax, -1",
+    "    je 2f",
+    "    or edi, 2",
+    "2:",
+    "    cmp qword ptr [rsp + 24], 1000000000",
+    "    jb 3f",
+    "    or edi, 4",
+    "3:",
+    "    test edx, 0x400",
+    "    jnz 4f",
+    "    or edi, 8",
+    "4:",
+    "    mov rax, 60",
+    "    int 0x80",
+    "    ud2",
+    "backwards_user_end:",
     "",
     ".globl clock_monotonic_user_entry",
     ".globl clock_monotonic_user_end",

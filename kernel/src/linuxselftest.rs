@@ -408,6 +408,33 @@ fn run_hostile() -> (u64, u64) {
         "a fault in one thread ends the whole program",
     );
 
+    // A program may set the direction flag (memmove does), and an interrupt gate
+    // leaves it as it is (Intel SDM Vol. 3, 6.12.1.3). Kernel code needs it clear
+    // (System V ABI, 3.2.1), or every copy of it runs backwards. The timer's way
+    // in is tested by kernel/user/thread-probe.
+    // std; ud2
+    run_code(&[0xFD, 0x0F, 0x0B]);
+    let flags: u64;
+    unsafe {
+        core::arch::asm!("pushfq", "pop {}", "cld", out(reg) flags);
+    }
+    check(
+        flags & 0x400 == 0,
+        "a fault with the direction flag set leaves the kernel's clear",
+    );
+    let r = match proc::spawn_user("backwards", CapSet::new(), proc::backwards_code_slice()) {
+        Ok(pid) => {
+            let r = proc::run_user_process(pid);
+            unsafe { proc::cleanup_process(pid) };
+            r
+        }
+        Err(_) => ProcessExitReason::None,
+    };
+    check(
+        r == ProcessExitReason::Exited(0),
+        "int 0x80 with the direction flag set writes where it should",
+    );
+
     // mremap(0x500000, 0x1000, 0x2000, 0), where nothing is mapped
     let r = rax_after(&[
         0xb8, 0x19, 0x0, 0x0, 0x0, 0xbf, 0x0, 0x0, 0x50, 0x0, 0xbe, 0x0, 0x10, 0x0, 0x0, 0xba, 0x0,
