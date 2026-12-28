@@ -66,7 +66,8 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   per SDM Vol. 1 §10.5.3, but QEMU TCG does not deliver unmasked SSE exceptions
   (qemu-project/qemu#215): under QEMU it is recorded as a loud SKIP and counted, never
   as a pass; it fires on KVM/real hardware. Result: 50 checks passed, 0 failed, 1 skip,
-  exit 33, on both SeaBIOS and OVMF (`docs/logs/k2-exception-gate-qemu-selftest.log`).
+  exit 33, on SeaBIOS (`docs/logs/k2-exception-gate-qemu-selftest.log`; the run called OVMF there
+  was SeaBIOS too, and the first one under OVMF is in `docs/logs/uefi-boots.log`).
   The suite was proven able to fail: flipping the #GP prediction to 0 produced
   `NOVA_SELFTEST_FAILED` and exit 35 (`docs/logs/k2-exception-gate-mutation-proof.log`).
   The gate work also closed real kernel gaps: a GDT/TSS now exists (IST1→#DF, IST2→#MC),
@@ -250,7 +251,8 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   (`docs/work-orders.md`) says M0 is not ✅ until the hardware matrix exists and every row
   passes; rows 3–5 of `docs/hardware-matrix.md` (real machines) are UNTESTED, and this
   entry cited no log. The QEMU parts are backed by `docs/logs/ci-37944150122-full.log`
-  (stage 5: 52 checks, line 356; stage 8: SeaBIOS and OVMF boots, lines 461 and 469).
+  (stage 5: 52 checks, line 356; stage 8: SeaBIOS boot, line 461) and, for UEFI,
+  `docs/logs/uefi-boots.log`.
   `nova.hdd` builds, verifies, boots (QEMU-verified BIOS+UEFI);
   write with Rufus/`dd` to any 64 MB+ pendrive (untested on real hardware). Boot-chain trust pins
   (`tools/manifest/bootchain.sha256`, `scripts/trust.sh`) hash every third-party binary that
