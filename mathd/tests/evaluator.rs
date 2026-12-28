@@ -162,11 +162,14 @@ impl<'a> P<'a> {
                     self.i += 1;
                 }
                 Some(_) => {
-                    // Copy one UTF-8 character.
-                    let s = std::str::from_utf8(&self.b[self.i..]).map_err(|e| e.to_string())?;
-                    let ch = s.chars().next().unwrap();
-                    out.push(ch);
-                    self.i += ch.len_utf8();
+                    // Copy what comes before the next quote or escape. Only that is
+                    // looked at: the whole rest of the file, for each character,
+                    // took seconds on Nucleus.
+                    let rest = &self.b[self.i..];
+                    let end = rest.iter().position(|c| matches!(c, b'"' | b'\\'));
+                    let part = &rest[..end.unwrap_or(rest.len())];
+                    out.push_str(std::str::from_utf8(part).map_err(|e| e.to_string())?);
+                    self.i += part.len();
                 }
             }
         }
