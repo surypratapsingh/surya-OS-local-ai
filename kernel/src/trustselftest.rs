@@ -1228,7 +1228,12 @@ pub fn run() {
     let stat_frame = crate::pmm::alloc_frame().expect("stat frame");
     crate::pmm::zero_frame(stat_frame);
     let kernel_cr3 = crate::paging::current_cr3();
-    let _ = crate::paging::map_user_page(kernel_cr3, stat_scratch_va, stat_frame, true);
+    let _ = crate::paging::map_user_page(
+        kernel_cr3,
+        stat_scratch_va,
+        stat_frame,
+        crate::paging::Access::Write,
+    );
 
     let fstat_null = proc::sys_fstat(1, 0);
     let fstat_badf = proc::sys_fstat(99, stat_scratch_va);
@@ -1256,8 +1261,13 @@ pub fn run() {
     let fstat_frame = crate::pmm::alloc_frame().expect("fstat frame");
     crate::pmm::zero_frame(fstat_frame);
     let p_cr3 = proc::get_process_cr3(pid_fstat).expect("cr3");
-    let _ = crate::paging::map_user_page(p_cr3, path_va, path_frame, true);
-    let _ = crate::paging::map_user_page(p_cr3, stat_scratch_va, fstat_frame, true);
+    let _ = crate::paging::map_user_page(p_cr3, path_va, path_frame, crate::paging::Access::Write);
+    let _ = crate::paging::map_user_page(
+        p_cr3,
+        stat_scratch_va,
+        fstat_frame,
+        crate::paging::Access::Write,
+    );
     let _ = proc::copy_to_user(path_va, b"SIMPLE.TXT\0");
     let open_fd = proc::sys_open(path_va, 10, 0);
     assert_eq!(open_fd, 3, "open_fd must be 3");
@@ -1291,7 +1301,12 @@ pub fn run() {
     let nonexist_va = 0x007D_E000;
     let nonexist_frame = crate::pmm::alloc_frame().expect("nonexist frame");
     crate::pmm::zero_frame(nonexist_frame);
-    let _ = crate::paging::map_user_page(p_cr3, nonexist_va, nonexist_frame, true);
+    let _ = crate::paging::map_user_page(
+        p_cr3,
+        nonexist_va,
+        nonexist_frame,
+        crate::paging::Access::Write,
+    );
     let _ = proc::copy_to_user(nonexist_va, b"NOFILE.TXT\0");
     let newfstat_enoent = proc::sys_newfstatat(proc::AT_FDCWD, nonexist_va, stat_scratch_va, 0);
     check(
@@ -1323,8 +1338,18 @@ pub fn run() {
     crate::pmm::zero_frame(unpriv_path_frame);
     let unpriv_stat_frame = crate::pmm::alloc_frame().expect("unpriv stat frame");
     crate::pmm::zero_frame(unpriv_stat_frame);
-    let _ = crate::paging::map_user_page(unpriv_cr3, path_va, unpriv_path_frame, true);
-    let _ = crate::paging::map_user_page(unpriv_cr3, stat_scratch_va, unpriv_stat_frame, true);
+    let _ = crate::paging::map_user_page(
+        unpriv_cr3,
+        path_va,
+        unpriv_path_frame,
+        crate::paging::Access::Write,
+    );
+    let _ = crate::paging::map_user_page(
+        unpriv_cr3,
+        stat_scratch_va,
+        unpriv_stat_frame,
+        crate::paging::Access::Write,
+    );
     let _ = proc::copy_to_user(path_va, b"SIMPLE.TXT\0");
     let unpriv_stat = proc::sys_newfstatat(proc::AT_FDCWD, path_va, stat_scratch_va, 0);
     proc::switch_to(proc::PID_KERNEL);

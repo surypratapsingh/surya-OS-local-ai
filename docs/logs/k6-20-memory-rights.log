@@ -1,0 +1,220 @@
+K6-20: what a program's memory may do, enforced by the processor (2026-12-28)
+
+WHAT WAS MISSING: every page of a program could run. Until now the kernel said so in kernel/src/linux.rs ("the kernel does
+not set NX on user pages") and refused PROT_EXEC. On Linux, code that a fault or an attacker puts in data does not run.
+
+WHAT IS NEW (kernel/src/rights.rs, kernel/src/paging.rs):
+  NX    Only a program's code pages can run. No page can be both written and run: a segment that asks for both is refused.
+  SMEP  The kernel cannot run a program's page.
+  SMAP  The kernel cannot read or write a program's page by the program's address. It never did on purpose: it checks the
+        page and copies through its own map. Now a mistake there faults.
+  UMIP  A program cannot ask where the kernel's descriptor tables are.
+  A program could switch SMAP off with the alignment flag, so each of the four ways into the kernel now clears the flags.
+  What the processor does not have stays off, and the boot report says so.
+
+THE TEST AGAINST LINUX: kernel/user/rights-probe starts itself 13 times. Each copy puts "mov eax, 42; ret" in one place
+and calls it. The same file runs on Linux and on Nucleus, and tools/check-k6-run.py compares the output.
+The kernel BEFORE this change, with only the probe added to its self-test:
+code: result Some(42) signal None
+stack: result Some(42) signal None
+stack of a thread: result Some(42) signal None
+heap: result Some(42) signal None
+large heap: result Some(42) signal None
+mapping: result Some(42) signal None
+constant: result Some(42) signal None
+data: result Some(42) signal None
+zeroed data: result Some(42) signal None
+mapping made read-only: result Some(42) signal None
+mapping hidden and shown: result Some(42) signal None
+code made read-only: result Some(42) signal None
+code made writable: result Some(42) signal None
+The kernel now, the same as Linux:
+code: result Some(42) signal None
+stack: result None signal Some(11)
+stack of a thread: result None signal Some(11)
+heap: result None signal Some(11)
+large heap: result None signal Some(11)
+mapping: result None signal Some(11)
+constant: result None signal Some(11)
+data: result None signal Some(11)
+zeroed data: result None signal Some(11)
+mapping made read-only: result None signal Some(11)
+mapping hidden and shown: result None signal Some(11)
+code made read-only: result None signal Some(11)
+code made writable: result None signal Some(11)
+
+$ python3 tools/check-k6-run.py build/k6 build/bios.log build/uefi.log build/nonx.log
+bios.log: SKIP vectors: a processor without AVX
+bios.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+bios.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+bios.log: 192 of 192 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+uefi.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+uefi.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+uefi.log: 194 of 194 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+nonx.log: SKIP vectors: a processor without AVX
+nonx.log: SKIP rights: a processor without NX
+nonx.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+nonx.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+nonx.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+
+THE KERNEL'S OWN TESTS (kernel/src/linuxselftest.rs, kernel/src/rights.rs). Check 8 boots the first two on every push; the
+third was booted by hand.
+BIOS, QEMU's default processor (NX only):
+rights:      NX on; SMEP NOT on this processor; SMAP NOT on this processor; UMIP NOT on this processor
+linux gate:  SKIP SMEP: this processor does not have it
+linux gate:  SKIP SMAP: this processor does not have it
+  ok    k6-8: a native program gets no memory it can run
+  ok    k6-8: a native program cannot run its stack
+  ok    k6-8: a Linux program cannot run its heap
+linux gate:  SKIP UMIP: this processor does not have it
+  info  syscall: 2 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  info  int 0x80: 1 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  info  the timer: 3990 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  info  a fault: 1 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  ok    k6-8: a segment that is both writable and executable is refused
+linux gate:  117 checks passed, 0 failed
+linux gate:  SKIP vectors: this processor has no AVX
+nova> NOVA_SELFTEST_OK
+UEFI, -cpu max:
+rights:      NX on; SMEP on; SMAP on; UMIP on
+  ok    k6-8: the kernel cannot run a program's page (SMEP)
+  ok    k6-8: the kernel cannot read a program's page by its address (SMAP)
+  ok    k6-8: the kernel cannot write a program's page by its address (SMAP)
+  ok    k6-8: a native program gets no memory it can run
+  ok    k6-8: a native program cannot run its stack
+  ok    k6-8: a Linux program cannot run its heap
+  ok    k6-8: a program cannot ask where the interrupt table is (UMIP)
+  info  syscall: 2 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  info  int 0x80: 1 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  info  the timer: 4477 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  info  a fault: 1 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  ok    k6-8: a segment that is both writable and executable is refused
+linux gate:  121 checks passed, 0 failed
+nova> NOVA_SELFTEST_OK
+BIOS, -cpu qemu64,-nx (nothing of it):
+rights:      NX NOT on this processor; SMEP NOT on this processor; SMAP NOT on this processor; UMIP NOT on this processor
+linux gate:  SKIP SMEP: this processor does not have it
+linux gate:  SKIP SMAP: this processor does not have it
+  ok    k6-8: a native program gets no memory it can run
+linux gate:  SKIP NX: this processor does not have it
+linux gate:  SKIP UMIP: this processor does not have it
+  info  syscall: 2 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  info  int 0x80: 1 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  info  the timer: 3990 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  info  a fault: 1 more entries, flags left 0x0
+  ok    k6-8: the kernel clears a program's direction and alignment flags on the way in
+  ok    k6-8: a segment that is both writable and executable is refused
+linux gate:  115 checks passed, 0 failed
+linux gate:  SKIP vectors: this processor has no AVX
+linux gate:  SKIP rights: this processor has no NX
+nova> NOVA_SELFTEST_OK
+
+FAULTS PLANTED, each alone in a copy of the tree, booted as BIOS with QEMU's default processor and as UEFI with -cpu max:
+passes: nothing
+caught: written pages can run
+    bios: a native program cannot run its stack; a Linux program cannot run its heap; not as on Linux: rights
+    uefi: a native program cannot run its stack; a Linux program cannot run its heap; not as on Linux: rights
+caught: read-only pages can run
+    bios: not as on Linux: rights
+    uefi: not as on Linux: rights
+caught: NX is not switched on
+    bios: not as on Linux: rights
+    uefi: not as on Linux: rights
+caught: mprotect to read-only leaves the page executable
+    bios: not as on Linux: rights
+    uefi: not as on Linux: rights
+caught: read-only data is mapped as code
+    bios: not as on Linux: rights
+    uefi: not as on Linux: rights
+caught: a writable code segment is accepted
+    bios: a segment that is both writable and executable is refused; every frame came back after the refusals and kills
+    uefi: a segment that is both writable and executable is refused; every frame came back after the refusals and kills
+caught: native mmap ignores PROT_EXEC
+    bios: a native program gets no memory it can run
+    uefi: a native program gets no memory it can run
+caught: native mprotect ignores PROT_EXEC
+    bios: a native program gets no memory it can run
+    uefi: a native program gets no memory it can run
+caught: SMEP stays off
+    uefi: the kernel cannot run a program's page (SMEP)
+caught: SMAP stays off
+    uefi: the kernel cannot read a program's page by its address (SMAP); the kernel cannot write a program's page by its address (SMAP)
+caught: UMIP stays off
+    uefi: a program cannot ask where the interrupt table is (UMIP)
+caught: a fault keeps the program's flags
+    bios: the kernel clears a program's direction and alignment flags on the way in
+    uefi: the kernel clears a program's direction and alignment flags on the way in
+caught: int 0x80 keeps the program's flags
+    bios: the kernel clears a program's direction and alignment flags on the way in
+    uefi: the kernel clears a program's direction and alignment flags on the way in
+caught: the timer keeps the program's flags
+    bios: the kernel clears a program's direction and alignment flags on the way in
+    uefi: the kernel clears a program's direction and alignment flags on the way in
+caught: syscall keeps the alignment flag
+    bios: the kernel clears a program's direction and alignment flags on the way in
+    uefi: the kernel clears a program's direction and alignment flags on the way in
+
+The last four boot, answer and compare as before when the flags are kept; only the count in rights.rs sees them.
+
+TWO MISTAKES IN THE TESTS, FOUND BY RUNNING THEM: the timer runs only while a program has two threads, so that check first
+counted no entry at all and failed; it now starts the timer itself. And the probe for a read told the compiler that it
+changes no memory, so the compiler used the fault record from before the fault.
+
+THE REST, QEMU without KVM, with this kernel:
+$ bash scripts/test-k6-python.sh
+python image: QEMU exit=33 (33 = clean)
+serial-python.log: 3 of 3 Python runs identical to Linux (146 lines of output)
+PASS: K6-12
+$ bash scripts/test-k6-disk.sh
+mbr: QEMU exit=33 (33 = clean)
+serial-disk-mbr.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 mbr
+gpt: QEMU exit=33 (33 = clean)
+serial-disk-gpt.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 gpt
+plain: QEMU exit=33 (33 = clean)
+serial-disk-plain.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 plain
+$ bash scripts/test-k6-model.sh
+model image 1: QEMU exit=33 (33 = clean)
+model image 2: QEMU exit=33 (33 = clean)
+serial-model-1.log: 2 of 2 runs identical to Linux
+serial-model-2.log: 2 of 2 runs identical to Linux
+PASS: K6-19
+$ bash scripts/test-k6-novacore.sh
+novacore image 1: QEMU exit=33 (33 = clean)
+novacore image 2: QEMU exit=33 (33 = clean)
+novacore image 3: QEMU exit=33 (33 = clean)
+NovaCore on Nucleus: 579 tests from 38 of 38 files: 546 ok, 20 skipped, 13 not ok; 578 have the same verdict on Linux
+  2 not ok on Linux either: Word files need zlib, which this Python was built without
+  10 not ok on Linux either: its stand-in program is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+PASS: K6-13
+$ bash scripts/test-k6-llama.sh
+llama image: QEMU exit=33 (33 = clean)
+serial-llama.log: 12 of 12 llama.cpp runs identical to Linux (3354 characters); 4 different texts from 4 runs with /dev/urandom; 6 different answers to a JSON schema
+FAIL: run llama-urandom-1 does not do its work on Nucleus: ' what time is it6(F rou\udcf8 [end of text]\n\n\n' exit=0
+The same script again:
+llama image: QEMU exit=33 (33 = clean)
+serial-llama.log: 12 of 12 llama.cpp runs identical to Linux (3354 characters); 4 different texts from 4 runs with /dev/urandom; 6 different answers to a JSON schema
+FAIL: run llama-urandom-2 does not do its work on Linux: ' what time is it3 wit- an [end of text]\n\n\n' exit=0
+Both failures are the check's, not the kernel's; the second one is on the Linux side. These runs draw their words from
+/dev/urandom, and each time the random model drew its "end of text" word early, so that the text is shorter than WORKED in
+tools/check-k6-llama.py asks for. With the check's own code, on Linux: 39 of 6000 such texts are too short, and a check reads
+four, so 2.6% of checks fail this way. Two in a row is then rare (1 in 1500), so the check was run 40 more times on the second
+serial log, each time with new texts on Linux: 40 of 40 "PASS: K6-15". The check is not changed: that is the owner's decision.
+
+NOT TESTED: a real processor. NOT DONE: the kernel's own pages can still be written and run; programs are at the same
+addresses at every start; nothing is done against the processor's side channels.

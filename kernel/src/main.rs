@@ -49,6 +49,7 @@ mod pmm;
 mod ports;
 mod proc;
 mod qemu_exit;
+mod rights;
 mod rtc;
 mod rtcselftest;
 mod sched;
@@ -127,6 +128,9 @@ extern "sysv64" fn kmain(_boot_info: *const u64) -> ! {
     // CPU exception gates go up before we touch anything adventurous.
     idt::init();
     sprintln!("idt:         all 32 exception gates armed");
+
+    // K6-20: before any page table entry of ours.
+    rights::init();
 
     // The memory layer (K3a): frame allocator from the Limine map, then our
     // own page tables built while Limine's are still live. Both run before

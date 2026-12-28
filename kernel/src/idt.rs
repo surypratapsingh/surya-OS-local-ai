@@ -227,6 +227,7 @@ unsafe extern "C" fn fault_report(vec: u64, code: u64, rip: u64) -> ! {
 
 /// Rust wrapper the assembly calls with (rdi=vector, rsi=code, rdx=rip).
 unsafe extern "C" fn record_stub(vec: u64, code: u64, rip: u64) {
+    crate::rights::entered(crate::rights::Way::Fault);
     record_native(vec, code, rip);
 }
 
@@ -285,10 +286,13 @@ global_asm!(
     "    mov [rsp + 664], rbp",
     // Clear RBP so Rust handler code (record_stub) has a clean, valid frame pointer.
     "    xor ebp, ebp",
-    // The gate keeps the direction flag of whatever was interrupted, and Rust
-    // code needs it clear: with it set, every copy runs backwards. iretq gives
-    // the old one back. The same in the two entries below; `syscall` has SFMASK.
-    "    cld",
+    // The gate keeps the flags of whatever was interrupted. Rust code needs the
+    // direction flag clear: with it set, every copy runs backwards. And the
+    // alignment flag would let the kernel touch a program's pages (SMAP,
+    // rights.rs). So clear them all (bit 1 is always 1); iretq gives the old
+    // ones back. The same in the two entries below; `syscall` has SFMASK.
+    "    push 2",
+    "    popfq",
     // Spill vector + flags before anything clobbers r10/r11.
     "    mov [rsp + 0], r10",
     "    mov [rsp + 8], r11",
@@ -407,7 +411,8 @@ global_asm!(
     "    push rcx",
     "    push rsi",
     "    push rdi",
-    "    cld",
+    "    push 2",
+    "    popfq",
     "    mov rcx, rdx",
     "    mov rdx, rsi",
     "    mov rsi, rdi",
@@ -443,6 +448,7 @@ global_asm!(
 
 #[no_mangle]
 pub unsafe extern "C" fn sched_handle_timer_tick(saved_rsp: u64) -> u64 {
+    crate::rights::entered(crate::rights::Way::Timer);
     crate::sched::preempt_timer_tick(saved_rsp)
 }
 
@@ -465,7 +471,8 @@ global_asm!(
     "    push r13",
     "    push r14",
     "    push r15",
-    "    cld",
+    "    push 2",
+    "    popfq",
     "    call {eoi}",
     "    test byte ptr [rsp + 128], 3",
     "    jz 1f",

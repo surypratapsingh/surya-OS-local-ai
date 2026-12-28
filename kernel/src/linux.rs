@@ -21,16 +21,17 @@
 //! rax, arguments in rdi rsi rdx r10 r8 r9, rcx and r11 destroyed); Intel SDM
 //! Vol. 3 section 5.8.8 (SYSCALL, STAR, LSTAR, SFMASK).
 //!
-//! Known limits, on purpose: the kernel does not set NX on user pages (it does
-//! not for native processes either), so PROT_EXEC requests are refused rather
-//! than pretending to control them; and a PROT_NONE page is backed by a frame
-//! from the start, so a large reservation costs that much memory.
+//! Known limits, on purpose: only the image's code segments can run (K6-20), so
+//! PROT_EXEC requests are refused, and so is a segment that is both writable and
+//! executable; and a PROT_NONE page is backed by a frame from the start, so a
+//! large reservation costs that much memory.
 
 use crate::cap::{CapSet, Resource};
 use crate::linuxfs as fs;
 use crate::linuxthread as threads;
+use crate::paging::Access;
 use crate::proc::{self, LinuxAuxv, ProcessExitReason, ProcessState};
-use crate::{elf, paging, pmm};
+use crate::{elf, paging, pmm, rights};
 use core::ptr::addr_of_mut;
 
 pub const PAGE: u64 = 4096;
@@ -203,6 +204,7 @@ extern "C" fn linux_dispatch(
     a5: u64,
     a6: u64,
 ) -> i64 {
+    rights::entered(rights::Way::Syscall);
     let cur = proc::current_process_mut();
     cur.last_syscall_cs = 0x3B;
     if !cur.linux {
@@ -616,7 +618,7 @@ fn map_zeroed(cr3: u64, start: u64, end: u64, writable: bool) -> Result<(), i64>
         let ok = match frame {
             Some(f) => {
                 pmm::zero_frame(f);
-                paging::map_user_page(cr3, page, f, writable).is_ok()
+                paging::map_user_page(cr3, page, f, Access::data(writable)).is_ok()
             }
             None => false,
         };
@@ -781,7 +783,8 @@ fn sys_mprotect(addr: u64, len: u64, prot: u64) -> i64 {
             Some(f) => f,
             None => return ENOMEM,
         };
-        if paging::map_user_page(cr3, page, frame, prot & proc::PROT_WRITE != 0).is_err() {
+        let access = Access::data(prot & proc::PROT_WRITE != 0);
+        if paging::map_user_page(cr3, page, frame, access).is_err() {
             return ENOMEM;
         }
         page += PAGE;
@@ -822,6 +825,9 @@ fn check_image(image: &[u8]) -> Result<Program, &'static str> {
         let end = vaddr.checked_add(memsz).ok_or("segment wraps")?;
         if vaddr < IMAGE_MIN || end > IMAGE_MAX {
             return Err("segment outside the program area");
+        }
+        if flags & (PF_W | PF_X) == PF_W | PF_X {
+            return Err("a segment is both writable and executable");
         }
         if phoff >= off && phoff + phnum * 56 <= off + filesz {
             phdr = vaddr + (phoff - off);
@@ -971,7 +977,11 @@ fn build_space(
 ) -> Result<u64, &'static str> {
     let hhdm = crate::limine::hhdm_offset().ok_or("HHDM required")?;
     for &(_, vaddr, off, filesz, memsz, flags) in &program.loads[..program.n] {
-        let writable = flags & PF_W != 0;
+        let access = if flags & PF_X != 0 {
+            Access::Execute
+        } else {
+            Access::data(flags & PF_W != 0)
+        };
         let end = vaddr + memsz;
         let mut page = vaddr & !(PAGE - 1);
         while page < end {
@@ -982,7 +992,7 @@ fn build_space(
             }
             let frame = pmm::alloc_frame().ok_or("out of memory")?;
             pmm::zero_frame(frame);
-            if let Err(e) = paging::map_user_page(cr3, page, frame, writable) {
+            if let Err(e) = paging::map_user_page(cr3, page, frame, access) {
                 pmm::free_frame(frame);
                 return Err(e);
             }

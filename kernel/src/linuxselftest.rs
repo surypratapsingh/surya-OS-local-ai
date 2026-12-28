@@ -11,6 +11,7 @@
 
 use crate::cap::CapSet;
 use crate::proc::{self, ProcessExitReason};
+use crate::rights::{self, Way};
 use crate::{limine, linux, linuxthread, pmm};
 
 fn module(name: &str) -> Option<&'static [u8]> {
@@ -182,6 +183,7 @@ fn run_hostile() -> (u64, u64) {
             failed += 1;
         }
     };
+    rights::selftest(&mut check);
     let free_before = pmm::frames_free();
 
     // mov eax, 2; mov edi, 5; int 0x80 (native exit(5) if it were served)
@@ -206,6 +208,105 @@ fn run_hostile() -> (u64, u64) {
         r == Ok(ProcessExitReason::Exited(-38i64 as u64)),
         "syscall from a native process is -ENOSYS",
     );
+
+    // Native mmap (9) and mprotect (10) of one page to read and run it:
+    // mov eax, nr; mov edi, addr; mov esi, 4096; mov edx, 5; int 0x80;
+    // mov rdi, rax; mov eax, 2; int 0x80
+    let native_exec = |nr: u8, addr: u32| {
+        let mut code = [
+            0xB8, nr, 0, 0, 0, 0xBF, 0, 0, 0, 0, 0xBE, 0, 0x10, 0, 0, 0xBA, 5, 0, 0, 0, 0xCD, 0x80,
+            0x48, 0x89, 0xC7, 0xB8, 2, 0, 0, 0, 0xCD, 0x80,
+        ];
+        code[6..10].copy_from_slice(&addr.to_le_bytes());
+        proc::spawn_user("native", CapSet::new(), &code).map(|pid| {
+            let why = proc::run_user_process(pid);
+            let _ = proc::reap_process(pid);
+            why
+        })
+    };
+    let exited = |n: i64| Ok(ProcessExitReason::Exited(n as u64));
+    check(
+        native_exec(9, 0) == exited(proc::ERR_INVAL)
+            && native_exec(10, proc::USER_HEAP_BASE as u32) == exited(proc::ERR_LINUX_EINVAL),
+        "a native program gets no memory it can run",
+    );
+
+    let on = rights::on();
+    // mov dword [rsp - 16], ud2 ud2; lea rax, [rsp - 16]; jmp rax
+    let onto_stack = [
+        0xC7, 0x44, 0x24, 0xF0, 0x0F, 0x0B, 0x0F, 0x0B, 0x48, 0x8D, 0x44, 0x24, 0xF0, 0xFF, 0xE0,
+    ];
+    if on.nx {
+        // Present, user, instruction fetch (SDM Vol. 3, 4.7). Had the page run,
+        // it would be vector 6.
+        let refused = |r: ProcessExitReason| matches!(r, ProcessExitReason::Fault { vector: 14, code: 0x15, rip, cr2, .. } if rip == cr2);
+        let r = proc::spawn_user("native", CapSet::new(), &onto_stack).map(|pid| {
+            let why = proc::run_user_process(pid);
+            let _ = proc::reap_process(pid);
+            why
+        });
+        check(
+            r.is_ok_and(refused),
+            "a native program cannot run its stack",
+        );
+        // What rights-probe (run_programs) does not reach: code on the heap.
+        // mov eax, 12; xor edi, edi; syscall; mov rbx, rax;
+        // lea rdi, [rax + 4096]; mov eax, 12; syscall; mov word [rbx], ud2; jmp rbx
+        let r = run_code(&[
+            0xB8, 12, 0, 0, 0, 0x31, 0xFF, 0x0F, 0x05, 0x48, 0x89, 0xC3, 0x48, 0x8D, 0xB8, 0, 0x10,
+            0, 0, 0xB8, 12, 0, 0, 0, 0x0F, 0x05, 0x66, 0xC7, 0x03, 0x0F, 0x0B, 0xFF, 0xE3,
+        ]);
+        check(refused(r), "a Linux program cannot run its heap");
+    } else {
+        sprintln!("linux gate:  SKIP NX: this processor does not have it");
+    }
+    if on.umip {
+        // sidt [rsp - 16]
+        let r = rax_after(&[0x0F, 0x01, 0x4C, 0x24, 0xF0]);
+        check(
+            matches!(r, ProcessExitReason::Fault { vector: 13, .. }),
+            "a program cannot ask where the interrupt table is (UMIP)",
+        );
+    } else {
+        sprintln!("linux gate:  SKIP UMIP: this processor does not have it");
+    }
+
+    // pushfq; or dword [rsp], AC | DF; popfq; then each way into the kernel:
+    // getpid by syscall, int 0x80, 200 million steps for the timer, ud2.
+    let flags = [0x9C, 0x81, 0x0C, 0x24, 0, 4, 4, 0, 0x9D];
+    let ways: [(Way, &[u8], &str); 4] = [
+        (Way::Syscall, &[0xB8, 39, 0, 0, 0, 0x0F, 0x05], "syscall"),
+        (Way::Int80, &[0xB8, 2, 0, 0, 0, 0xCD, 0x80], "int 0x80"),
+        (
+            Way::Timer,
+            &[0xB9, 0, 0xC2, 0xEB, 0x0B, 0xFF, 0xC9, 0x75, 0xFC],
+            "the timer",
+        ),
+        (Way::Fault, &[0x0F, 0x0B], "a fault"),
+    ];
+    for (way, enter, name) in ways {
+        let mut code = [0u8; 18];
+        code[..9].copy_from_slice(&flags);
+        code[9..9 + enter.len()].copy_from_slice(enter);
+        let before = rights::entries(way).0;
+        if matches!(way, Way::Timer) {
+            // Otherwise it runs only once a program has a second thread.
+            crate::apic::start_timer(10_000);
+        }
+        rax_after(&code[..9 + enter.len()]);
+        crate::apic::stop_timer();
+        let (count, left) = rights::entries(way);
+        sprintln!(
+            "  info  {}: {} more entries, flags left {:#x}",
+            name,
+            count - before,
+            left
+        );
+        check(
+            count > before && left == 0,
+            "the kernel clears a program's direction and alignment flags on the way in",
+        );
+    }
 
     // xor esp, esp; mov eax, 60; mov edi, 9; syscall
     let r = run_code(&[0x31, 0xE4, 0xB8, 60, 0, 0, 0, 0xBF, 9, 0, 0, 0, 0x0F, 0x05]);
@@ -1043,6 +1144,10 @@ fn run_hostile() -> (u64, u64) {
         "an entry point in a segment without PF_X is refused",
     );
     check(
+        refused(&|b| b[68] = 7),
+        "a segment that is both writable and executable is refused",
+    );
+    check(
         refused(&|b| b[16] = 3),
         "a position-independent image is refused",
     );
@@ -1213,6 +1318,16 @@ fn run_programs() {
             );
         } else {
             sprintln!("linux gate:  SKIP vectors: this processor has no AVX");
+        }
+    }
+    if let Some(rights) = module("RIGHTS.ELF") {
+        let caps = CapSet::from_manifest(&[("fs:read", true), ("process:spawn", true)])
+            .unwrap_or(CapSet::new());
+        // Asked of the processor, not of rights.rs (as for AVX above).
+        if core::arch::x86_64::__cpuid(0x8000_0001).edx & (1 << 20) != 0 {
+            run_one("rights", caps, rights, &["rights-probe"]);
+        } else {
+            sprintln!("linux gate:  SKIP rights: this processor has no NX");
         }
     }
     // mathd's own test binaries, unmodified: every module named *.TST.
