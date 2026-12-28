@@ -19,6 +19,9 @@ and a narrow future path to capabilities and signed update review.
   note. Actions run only through the capability broker, by the rules in
   [SCOPE.md](SCOPE.md), after your typed `yes` where confirmation applies.
   Voice comes in N2.
+- (N3b) A second opinion: with a `[second_router]`, NOVA acts only if two
+  different models give the same action. Off by default; measured in
+  [../docs/local-models.md](../docs/local-models.md).
 - (N7, `[desktop] pc_control = true`) PC control: how the computer is doing
   (CPU, memory, disk, battery), an exact volume level, websites you list by
   name, closing an app you list and deleting your old temp files. The last

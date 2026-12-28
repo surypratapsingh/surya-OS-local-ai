@@ -24,9 +24,9 @@ NovaCore calls a local model for two different jobs (`novacore/SCOPE.md`):
   without asking.
 
 NOVA's own command model (`intent/`, 0.4 million parameters, no download) is
-the only router measured so far. It is off by default in `config.example.toml`
+the only router measured before 2026-12-28 ("Measured", below). It is off by default in `config.example.toml`
 (owner's decision, 2026-12-25) until it meets the gate; without a router, only
-taught sentences and, with `pc_control = true`, the built-in quick commands act. On the N3 set it answered 105 of 120 lines right in 0.07 s
+taught sentences and, with `pc_control = true`, the built-in quick commands act. On the N3 set version 3 answered 105 of 120 lines right in 0.07 s
 per line on the machine that wrote this, but 9 of its answers were actions
 that would run without asking (`docs/logs/n3-evidence.log`). Version 6 on its unseen set: 85 of 98 commands right, 2 wrong, and
 2 of 55 chat lines taken for commands (`docs/logs/n4g-evidence.log`). If you
@@ -71,9 +71,32 @@ prompt that is always the same was read once and saved. Without it the 0.8B
 model needed 5.9 s, and gave the same 120 answers. NovaCore cannot make that
 file yet; the log says how it was made.
 
-If NOVA acts only when its own model and one of these agree (N3b), no wrong
-action without asking is left on this set, with any of the four. The idea came
-from this set, so that proves nothing yet; it is being measured on a new one.
+## Two routers that must agree (N3b)
+
+With a `[second_router]`, NOVA acts only if its own model and a second one give
+the same action. The second model was chosen on the set above, by a rule fixed
+beforehand: Qwen3.5 9B. The pair was then scored once on sets it was not chosen
+on:
+
+| Set | NOVA's own model alone: would run wrongly without asking | The pair | Commands right, pair (alone) |
+|---|---|---|---|
+| `novacore/eval/commands2.jsonl`, 208 new lines | 7 | **0** | 45 of 64 (46) |
+| `intent/data/test6.jsonl`, 153 lines | 3 | **0** | 76 of 98 (81) |
+
+**The pair meets the N3b gate** (none, and at least 70% of the commands right:
+45 of 64 is 70.3%, so by one command). What that means and what it does not:
+
+- About three commands in ten are answered as chat instead. That is the safe
+  mistake: say it another way, or teach the sentence (N4d).
+- 0 in 361 lines is not proof of never. The lines were written by the lead, not
+  spoken by the owner, and nothing was measured on Windows.
+- Ordinary talk stays as fast as before (0.1 seconds). A line that NOVA's own
+  model takes for a command waits for the second one: 19 seconds here (median
+  of 139 such lines), 40 at most.
+- The second model needs about 6 GB of memory while it answers (estimate from
+  the file size).
+
+It is off by default; `novacore/config.example.toml` has the lines to switch on.
 
 ## Candidates
 

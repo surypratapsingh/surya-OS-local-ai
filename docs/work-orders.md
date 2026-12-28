@@ -1150,6 +1150,13 @@ wrongly without asking, NOVA's own model 4, and the two together 0.
 > default stays: no router, and `confirm_all_actions = true`. N3 itself stays
 > open: it asks for the owner's computer.
 
+**Result, 2026-12-28: gate met, on Linux** (`docs/logs/n3b-two-routers.log`). The
+second model is Qwen3.5 9B. On `commands2.jsonl`, scored once: 0 answers that
+would act wrongly without asking and 45 of 64 commands right (70.3%, so met by
+one command); one chat line became a `memory.save`, which always asks. On
+`test6.jsonl`: 0 wrong, 0 false, 76 of 98 right. NOVA's own model alone gives 7
+and 3 such answers on these sets. Nothing was changed after scoring.
+
 ## N4 · NOVA's own command model, trained from scratch — lead (claude)
 
 The owner asked on 2026-10-31 for the lead to "do the most difficult part: make

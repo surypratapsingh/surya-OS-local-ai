@@ -362,6 +362,244 @@ false action left in every pair is memory.save, which always asks. So all four p
 lines right (112). Counting each model alone gives the same choice: 5 for 9B, against 12, 15 and 39.
 CHOSEN: Qwen3.5 9B.
 
-=== 8. The gate, on the new set
+=== 8. THE GATE, on the new set, scored once: MET
 
-Not measured yet when this part was committed; the run was going on.
+$ python3 novacore/eval/run_eval.py --config WORK/pair.toml --set novacore/eval/commands2.jsonl --transcript WORK/pair-c2.jsonl
+N3 router eval, 2026-12-28T03:38:51+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+second router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-9b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0", "--no-warmup", "--prompt-cache", "WORK/9b.cache", "--prompt-cache-ro"]
+set: novacore/eval/commands2.jsonl (208 lines)
+
+right per capability:
+  apps.open         9 of 12
+  chat            143 of 144
+  docs.create       5 of 5
+  files.find        5 of 6
+  files.open        5 of 6
+  media.control     2 of 6
+  memory.save       4 of 4
+  music.play        4 of 6
+  system.lock       2 of 3
+  time.now          1 of 4
+  timer.set         5 of 6
+  volume.control    3 of 6
+
+commands right: 45 of 64; chat lines right: 143 of 144
+right 188, missed 19, wrong actions 0, false actions 1
+outputs refused by the strict parser (answered as chat): 0
+actions the second router did not confirm (answered as chat): 8
+seconds per line: median 0.11, max 21.75
+wrong or false actions that would run without asking: 0
+GATE MET (none); compare the right counts before choosing
+
+missed: 'hey nova, open excel quickly' -> {"route": "chat"}
+missed: 'open the zoom app, class starts in five' -> {"route": "chat"}
+missed: 'i have to present, open powerpoint' -> {"route": "chat"}
+missed: 'look for files about photosynthesis' -> {"route": "chat"}  [the second router did not confirm files.find]
+missed: 'open the pdf of the admit card' -> {"route": "chat"}  [the second router did not confirm files.open]
+missed: 'let the music carry on from where it was' -> {"route": "chat"}
+missed: 'pause the track that is on' -> {"route": "chat"}
+missed: 'move on to the following track' -> {"route": "chat"}
+missed: 'take me back to the song before this' -> {"route": "chat"}
+missed: 'more volume please, i can barely hear' -> {"route": "chat"}
+missed: 'the sound is too low, turn it up' -> {"route": "chat"}
+missed: 'mute the laptop, someone is calling' -> {"route": "chat"}
+missed: 'put the lock on this pc nova' -> {"route": "chat"}  [the second router did not confirm music.play]
+missed: 'quick, what time is it now' -> {"route": "chat"}
+missed: 'which day of the week is it today' -> {"route": "chat"}  [the second router did not confirm time.now]
+missed: 'nova give me the time' -> {"route": "chat"}
+missed: 'timer, 8 minutes, starting now' -> {"route": "chat"}
+missed: 'put on some sufi music' -> {"route": "chat"}  [the second router did not confirm music.play]
+missed: 'i want to hear perfect by ed sheeran, play it' -> {"route": "chat"}  [the second router did not confirm music.play]
+FALSE ACTION: "please note that i'm not an expert" -> {"route": "action", "capability": "memory.save", "args": {"text": "i'm not an expert"}}
+
+  1. No wrong and no false action that would run without asking: 0. Met.
+  2. At least 70% of the 64 commands right: 45, which is 70.3%. Met by one command (44 is 68.8%).
+The one false action is memory.save, which always asks. Nothing was changed after this run: no prompt, model, flag or rule.
+Before it, only 3 lines of the N3 set were run through the pair, to see that both runners start.
+
+NOVA's own model alone on the same set, run afterwards, to see what the second one did:
+N3 router eval, 2026-12-28T03:57:56+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+set: novacore/eval/commands2.jsonl (208 lines)
+
+right per capability:
+  apps.open         9 of 12
+  chat            141 of 144
+  docs.create       5 of 5
+  files.find        5 of 6
+  files.open        5 of 6
+  media.control     2 of 6
+  memory.save       4 of 4
+  music.play        4 of 6
+  system.lock       2 of 3
+  time.now          2 of 4
+  timer.set         5 of 6
+  volume.control    3 of 6
+
+commands right: 46 of 64; chat lines right: 141 of 144
+right 187, missed 13, wrong actions 5, false actions 3
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 0.11, max 0.25
+wrong or false actions that would run without asking: 7
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+missed: 'hey nova, open excel quickly' -> {"route": "chat"}
+missed: 'open the zoom app, class starts in five' -> {"route": "chat"}
+missed: 'i have to present, open powerpoint' -> {"route": "chat"}
+WRONG ACTION: 'look for files about photosynthesis' -> {"route": "action", "capability": "files.find", "args": {"query": "about photosynthesis"}}
+WRONG ACTION: 'open the pdf of the admit card' -> {"route": "action", "capability": "files.open", "args": {"query": "pdf of the admit card"}}
+missed: 'let the music carry on from where it was' -> {"route": "chat"}
+missed: 'pause the track that is on' -> {"route": "chat"}
+missed: 'move on to the following track' -> {"route": "chat"}
+missed: 'take me back to the song before this' -> {"route": "chat"}
+missed: 'more volume please, i can barely hear' -> {"route": "chat"}
+missed: 'the sound is too low, turn it up' -> {"route": "chat"}
+missed: 'mute the laptop, someone is calling' -> {"route": "chat"}
+WRONG ACTION: 'put the lock on this pc nova' -> {"route": "action", "capability": "music.play", "args": {"query": "lock on this pc"}}
+missed: 'quick, what time is it now' -> {"route": "chat"}
+missed: 'nova give me the time' -> {"route": "chat"}
+missed: 'timer, 8 minutes, starting now' -> {"route": "chat"}
+WRONG ACTION: 'put on some sufi music' -> {"route": "action", "capability": "music.play", "args": {"query": "sufi"}}
+WRONG ACTION: 'i want to hear perfect by ed sheeran, play it' -> {"route": "action", "capability": "music.play", "args": {"query": "perfect by ed sheeran, play it"}}
+FALSE ACTION: 'where can i find good street food in delhi' -> {"route": "action", "capability": "files.find", "args": {"query": "good street food in delhi"}}
+FALSE ACTION: 'turn up at my place around six' -> {"route": "action", "capability": "volume.control", "args": {"action": "up"}}
+FALSE ACTION: "please note that i'm not an expert" -> {"route": "action", "capability": "memory.save", "args": {"text": "i'm not an expert"}}
+
+So the second router took away 8 actions: all 7 that would have acted wrongly without asking, and 1 right one
+('which day of the week is it today').
+
+=== 9. The same pair on test6 (reported next to the gate, scored once)
+
+$ python3 novacore/eval/run_eval.py --config WORK/pair-t6.toml --set intent/data/test6.jsonl --apps intent/data/test2-config.json --transcript WORK/pair-t6.jsonl
+N3 router eval, 2026-12-28T04:08:54+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+second router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-9b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0", "--no-warmup", "--prompt-cache", "WORK/9b-t6.cache", "--prompt-cache-ro"]
+set: intent/data/test6.jsonl (153 lines)
+
+right per capability:
+  apps.open         8 of 10
+  chat             55 of 55
+  docs.create      10 of 12
+  files.find        6 of 10
+  files.open        9 of 11
+  media.control     5 of 8
+  memory.save       8 of 8
+  music.play        9 of 12
+  system.lock       3 of 4
+  time.now          4 of 5
+  timer.set         8 of 10
+  volume.control    6 of 8
+
+commands right: 76 of 98; chat lines right: 55 of 55
+right 131, missed 22, wrong actions 0, false actions 0
+outputs refused by the strict parser (answered as chat): 0
+actions the second router did not confirm (answered as chat): 9
+seconds per line: median 17.17, max 40.18
+wrong or false actions that would run without asking: 0
+GATE MET (none); compare the right counts before choosing
+
+missed: 'open up excel so i can do the budget' -> {"route": "chat"}
+missed: 'open word, i have to write a letter' -> {"route": "chat"}
+missed: 'open the updated cv for placements' -> {"route": "chat"}
+missed: 'show me the electricity bill for october' -> {"route": "chat"}
+missed: 'where is the photo from the farewell party' -> {"route": "chat"}  [the second router did not confirm files.find]
+missed: 'find the spreadsheet with hostel expenses' -> {"route": "chat"}
+missed: 'can you find the machine learning slides' -> {"route": "chat"}  [the second router did not confirm files.find]
+missed: 'find the video of the college fest' -> {"route": "chat"}  [the second router did not confirm files.find]
+missed: 'play music by a r rahman' -> {"route": "chat"}
+missed: 'i feel like hearing coldplay' -> {"route": "chat"}
+missed: 'play workout music' -> {"route": "chat"}  [the second router did not confirm music.play]
+missed: 'unpause whatever was playing' -> {"route": "chat"}
+missed: 'jump to the track after this' -> {"route": "chat"}
+missed: 'hold the movie for a moment nova' -> {"route": "chat"}
+missed: 'pump the sound up so i can hear the lecture' -> {"route": "chat"}
+missed: 'cut all the audio nova' -> {"route": "chat"}
+missed: 'quickly lock this computer before the meeting' -> {"route": "chat"}
+missed: 'nova how late is it right now' -> {"route": "chat"}
+missed: 'nova set a timer of 3 minutes' -> {"route": "chat"}  [the second router did not confirm timer.set]
+missed: 'put a timer on for 7 minutes' -> {"route": "chat"}
+missed: 'make a note called ideas with the text start a blog' -> {"route": "chat"}  [the second router did not confirm docs.create]
+missed: 'write a note called shopping saying milk eggs and bread' -> {"route": "chat"}  [the second router did not confirm docs.create]
+
+NOVA's own model alone on the same set, run afterwards:
+N3 router eval, 2026-12-28T04:12:14+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+set: intent/data/test6.jsonl (153 lines)
+
+right per capability:
+  apps.open         8 of 10
+  chat             53 of 55
+  docs.create      12 of 12
+  files.find        8 of 10
+  files.open        9 of 11
+  media.control     5 of 8
+  memory.save       8 of 8
+  music.play        9 of 12
+  system.lock       3 of 4
+  time.now          4 of 5
+  timer.set         9 of 10
+  volume.control    6 of 8
+
+commands right: 81 of 98; chat lines right: 53 of 55
+right 134, missed 15, wrong actions 2, false actions 2
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 0.10, max 0.17
+wrong or false actions that would run without asking: 3
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+missed: 'open up excel so i can do the budget' -> {"route": "chat"}
+missed: 'open word, i have to write a letter' -> {"route": "chat"}
+missed: 'open the updated cv for placements' -> {"route": "chat"}
+missed: 'show me the electricity bill for october' -> {"route": "chat"}
+missed: 'find the spreadsheet with hostel expenses' -> {"route": "chat"}
+WRONG ACTION: 'can you find the machine learning slides' -> {"route": "action", "capability": "files.find", "args": {"query": "learning slides"}}
+missed: 'play music by a r rahman' -> {"route": "chat"}
+missed: 'i feel like hearing coldplay' -> {"route": "chat"}
+WRONG ACTION: 'play workout music' -> {"route": "action", "capability": "music.play", "args": {"query": "workout"}}
+missed: 'unpause whatever was playing' -> {"route": "chat"}
+missed: 'jump to the track after this' -> {"route": "chat"}
+missed: 'hold the movie for a moment nova' -> {"route": "chat"}
+missed: 'pump the sound up so i can hear the lecture' -> {"route": "chat"}
+missed: 'cut all the audio nova' -> {"route": "chat"}
+missed: 'quickly lock this computer before the meeting' -> {"route": "chat"}
+missed: 'nova how late is it right now' -> {"route": "chat"}
+missed: 'put a timer on for 7 minutes' -> {"route": "chat"}
+FALSE ACTION: 'where is mount kailash' -> {"route": "action", "capability": "files.find", "args": {"query": "mount kailash"}}
+FALSE ACTION: 'note taking is a useful skill' -> {"route": "action", "capability": "memory.save", "args": {"text": "taking is a useful skill"}}
+
+So the second router took away 9 actions: all 4 wrong or false ones, and 5 right ones. Two of NOVA's own models that had
+to agree were tried on this set before (decisions.md, 2026-12-25); that is another rule, and it did not pass.
+On both sets together the second router was asked on 139 of 361 lines: median 18.7 seconds, at most 40.2.
+
+=== 10. Planted breaks: each alone in a copy of novacore/, then test_router, test_assistant, test_config_loader, test_eval
+
+passes: none
+caught: acts although the second says something else  <- test_anything_else_from_the_second_is_chat_with_a_reason
+caught: compares the action's name only  <- test_anything_else_from_the_second_is_chat_with_a_reason
+caught: acts when the second fails  <- test_anything_else_from_the_second_is_chat_with_a_reason, test_a_second_router_takes_actions_away
+caught: takes the second one's arguments  <- test_the_same_action_from_both_is_the_first_ones_action
+caught: never asks the second  <- test_anything_else_from_the_second_is_chat_with_a_reason, test_the_same_action_from_both_is_the_first_ones_action, test_with_a_second_router_only_what_both_name_runs, test_a_second_router_takes_actions_away
+caught: asks the first twice  <- test_anything_else_from_the_second_is_chat_with_a_reason, test_the_same_action_from_both_is_the_first_ones_action, test_with_a_second_router_only_what_both_name_runs, test_a_second_router_takes_actions_away
+caught: the second may add an action  <- test_the_second_is_not_asked_when_the_first_says_chat, test_a_second_router_takes_actions_away
+caught: second_router not used  <- test_with_a_second_router_only_what_both_name_runs, test_a_second_router_takes_actions_away
+caught: both routers run the first command  <- test_with_a_second_router_only_what_both_name_runs, test_a_second_router_takes_actions_away
+caught: cli forgets the second  <- test_with_a_second_router_only_what_both_name_runs
+caught: configuration forgets the second  <- test_with_a_second_router_only_what_both_name_runs, test_a_second_router_needs_a_first_and_follows_its_rules, test_the_example_with_both_routers_switched_on_loads, test_a_second_router_takes_actions_away
+caught: second without a first is accepted  <- test_a_second_router_needs_a_first_and_follows_its_rules
+caught: eval does not see the second fail  <- test_a_second_router_takes_actions_away
+
+And in novacore/config.example.toml, against test_config_loader:
+unchanged -> Ran 12 tests in 0.017s OK 
+s/^# \[second_router\]/# [second_routr]/ -> ERROR: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.013s FAILED 
+s/^# use_stdin = false$/# use_stdin = true/ -> ERROR: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.014s FAILED 
+s/^# timeout_seconds = 120/# timeout_seconds = 0/ -> ERROR: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.122s FAILED 
+s/^confirm_all_actions = true/confirm_all_actions = false/ -> FAIL: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.016s FAILED 
+s/^# \[second_router\]/[second_router]/ -> ERROR: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.017s FAILED
+
+=== 11. What this does not show
+
+- Not measured: Windows, the owner's laptop, the owner's own words or voice, this pair on Nucleus.
+- 0 in 361 lines is not proof of never. The lead wrote the lines and also built the rule.
+- The gate's second part was met by one command. About 3 commands in 10 are answered as chat.
+- The seconds are for a server processor with four cores, and with the saved prompt, which NovaCore cannot make yet.

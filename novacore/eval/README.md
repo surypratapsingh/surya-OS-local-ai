@@ -49,3 +49,7 @@ committed. The rule above holds for this set too.
   `timer.set` 6, `memory.save` 4, `music.play` 6, `docs.create` 5.
 - 144 chat lines: questions and conversation, requests NOVA cannot carry out
   here, and lines that use an action's words in another sense.
+
+It was scored on 2026-12-28 with one pair, NOVA's own model and Qwen3.5 9B
+(`docs/logs/n3b-two-routers.log`). A pair changed because of that result needs
+a new set.

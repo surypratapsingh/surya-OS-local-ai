@@ -159,6 +159,9 @@ The router (`[router]`) may use a second, smaller model; it needs a runner
 that can limit output to a JSON Schema (llama.cpp's `llama-completion` has
 `-jf FILE`). A runner without that still works, because `parse_route()` turns
 anything invalid into chat, but more commands will fall back to chat.
+A `[second_router]` (N3b) is asked only when the first one proposes an action.
+It gets the same prompt and the same strict parsing, and it can only take that
+action away: it never adds one or changes its arguments.
 
 The practical memory limit depends on the selected model, quantisation, context
 window, and runner. This code makes no claim that a particular token or parameter
