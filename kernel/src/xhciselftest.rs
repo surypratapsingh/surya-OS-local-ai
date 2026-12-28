@@ -107,6 +107,24 @@ pub fn run() {
         "sector 0 read failed or invalid signature",
     );
 
+    // K6-17: 100 sectors in one call, which is two commands, against one at a
+    // time, whose bytes CI compares with mcopy's. From 1000 on, because the second
+    // command then reads the first of the data, which starts at sector 1064
+    // (fsck.fat -v kernel/src/fat32_corpus.img).
+    static mut MANY: [u8; 100 * 512] = [0; 100 * 512];
+    let many = unsafe { &mut *core::ptr::addr_of_mut!(MANY) };
+    let mut one = [0u8; 512];
+    let same = xhci::read_blocks(1000, 100, many).is_ok()
+        && many
+            .chunks(512)
+            .zip(1000..)
+            .all(|(part, lba)| xhci::read_sector_512(lba, &mut one) && part == one);
+    check(
+        same,
+        "scsi: READ (10) of many sectors at once gives what one at a time gives",
+        "a read failed or the sectors differ",
+    );
+
     // Determine FAT32 start LBA (raw VBR vs MBR partition)
     let is_raw_fat32 = &sector0[82..90] == b"FAT32   ";
     let start_lba = if is_raw_fat32 {

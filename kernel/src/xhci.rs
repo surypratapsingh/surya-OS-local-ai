@@ -134,6 +134,21 @@ pub struct XhciController {
 
 static mut CONTROLLER: Option<XhciController> = None;
 
+/// The most sectors one command reads: what the DMA buffer has room for.
+const DMA_SECTORS: u32 = 64;
+
+/// The DMA buffer, in one piece. It starts at a multiple of 2 MiB, so it does
+/// not cross a 64 KiB border, which the buffer of a transfer TRB must not.
+fn alloc_dma_buf() -> Option<u64> {
+    let len = DMA_SECTORS as u64 * 512;
+    let run = pmm::alloc_run_2m()?;
+    for offset in (len..2 << 20).step_by(4096) {
+        pmm::free_frame(run + offset);
+    }
+    pmm::zero_range(run, len);
+    Some(run)
+}
+
 impl XhciController {
     fn send_command(
         &mut self,
@@ -437,7 +452,7 @@ impl XhciController {
     }
 
     pub fn scsi_read10(&mut self, lba: u64, count: u16, out: &mut [u8]) -> Result<(), UsbError> {
-        if (count as usize) * 512 > out.len() {
+        if (count as usize) * 512 > out.len() || count as u32 > DMA_SECTORS {
             return Err(UsbError::BufferTooSmall);
         }
 
@@ -659,8 +674,7 @@ pub fn init() -> Result<(), UsbError> {
     pmm::zero_frame(phys_cbw);
     let phys_csw = pmm::alloc_frame().expect("CSW frame");
     pmm::zero_frame(phys_csw);
-    let phys_dma_buf = pmm::alloc_frame().expect("DMA buffer frame");
-    pmm::zero_frame(phys_dma_buf);
+    let phys_dma_buf = alloc_dma_buf().expect("DMA buffer");
 
     let phys_ep0_ring = pmm::alloc_frame().expect("EP0 ring frame");
     pmm::zero_frame(phys_ep0_ring);
@@ -947,7 +961,7 @@ pub fn get_sector_size() -> u32 {
 pub fn read_blocks(lba: u64, count: u32, buf: &mut [u8]) -> Result<(), UsbError> {
     unsafe {
         let c = match (&raw mut CONTROLLER).as_mut() {
-            Some(Some(c)) => c,
+            Some(Some(c)) if c.ready => c,
             _ => return Err(UsbError::PciDeviceNotFound),
         };
 
@@ -956,10 +970,16 @@ pub fn read_blocks(lba: u64, count: u32, buf: &mut [u8]) -> Result<(), UsbError>
         let mut remaining = count;
 
         while remaining > 0 {
-            // Transfer up to 64 sectors (32 KiB) at a time
-            let chunk = core::cmp::min(remaining, 64) as u16;
+            let chunk = core::cmp::min(remaining, DMA_SECTORS) as u16;
             let chunk_bytes = (chunk as usize) * 512;
-            c.scsi_read10(current_lba, chunk, &mut buf[offset..offset + chunk_bytes])?;
+            let part = &mut buf[offset..offset + chunk_bytes];
+            if let Err(e) = c.scsi_read10(current_lba, chunk, part) {
+                // Nothing here resets the endpoints (USB Mass Storage BOT 5.3.4), and
+                // an answer that comes late would be taken for the next one's.
+                c.ready = false;
+                sprintln!("xhci:       sector {}: {:?}; no more reads", current_lba, e);
+                return Err(e);
+            }
             current_lba += chunk as u64;
             offset += chunk_bytes;
             remaining -= chunk as u32;
