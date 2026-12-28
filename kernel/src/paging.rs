@@ -932,6 +932,33 @@ pub fn hide_user_page(pml4_phys: u64, vpage: u64) {
     unlock();
 }
 
+/// The first address from `vpage` on that a page table covers. Where a table is
+/// missing, nothing is mapped in all of the 2 MiB, 1 GiB or 512 GiB it stands
+/// for, and a walk over a large range need not look at each page of that.
+pub fn skip_unmapped(pml4_phys: u64, mut vpage: u64, end: u64) -> u64 {
+    let Some(hhdm) = crate::limine::hhdm_offset() else {
+        return vpage;
+    };
+    lock();
+    'walk: while vpage < end {
+        let mut table = pml4_phys & ADDR_MASK;
+        for shift in [39, 30, 21] {
+            let entry = unsafe { pmm::read_va(hhdm + table + ((vpage >> shift) & 0x1FF) * 8) };
+            if entry & PTE_PRESENT == 0 {
+                vpage = ((vpage >> shift) + 1) << shift;
+                continue 'walk;
+            }
+            if entry & PTE_HUGE != 0 {
+                break;
+            }
+            table = entry & ADDR_MASK;
+        }
+        break;
+    }
+    unlock();
+    vpage
+}
+
 /// Unmap a single 4 KiB user page from a process page table, freeing the underlying physical frame.
 pub fn unmap_user_page(pml4_phys: u64, vpage: u64) -> Option<u64> {
     if vpage >= 0x0000_8000_0000_0000 || !vpage.is_multiple_of(PAGE_SIZE) {

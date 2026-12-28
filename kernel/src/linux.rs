@@ -47,8 +47,9 @@ const MMAP_MAX: u64 = 0x100_0000_0000;
 const STACK_TOP: u64 = 0x7FFF_FFFF_0000;
 const STACK_PAGES: u64 = 256;
 
-/// Largest single mapping request.
-const MAX_RANGE: u64 = 0x4000_0000;
+/// Largest single mapping request, 16 GiB: the data a program works on can be
+/// one piece, and larger than the 1 GiB this was until K6-19.
+const MAX_RANGE: u64 = 0x4_0000_0000;
 
 const AT_FDCWD: u64 = -100i64 as u64;
 const AT_REMOVEDIR: u64 = 0x200;
@@ -563,9 +564,8 @@ fn sys_getrandom(buf: u64, len: u64, flags: u64) -> i64 {
 }
 
 /// Page-align a user range; None unless it lies in [IMAGE_MIN, stack top) and
-/// is at most MAX_RANGE. The cap matters: ranges are walked page by page with
-/// interrupts off, so one munmap of the whole address space would hang the
-/// machine.
+/// is at most MAX_RANGE. The cap matters: ranges that have page tables are
+/// walked page by page with interrupts off, and nothing else runs meanwhile.
 fn user_range(addr: u64, len: u64) -> Option<(u64, u64)> {
     let end = addr.checked_add(len.checked_add(PAGE - 1)? & !(PAGE - 1))?;
     if len == 0
@@ -580,8 +580,15 @@ fn user_range(addr: u64, len: u64) -> Option<(u64, u64)> {
 }
 
 fn unmap_range(cr3: u64, start: u64, end: u64) {
+    const TABLE: u64 = 512 * PAGE; // what one page table covers
     let mut page = start;
     while page < end {
+        if page == start || page.is_multiple_of(TABLE) {
+            page = paging::skip_unmapped(cr3, page, end);
+            if page >= end {
+                break;
+            }
+        }
         let _ = paging::unmap_user_page(cr3, page);
         page += PAGE;
     }
@@ -599,6 +606,10 @@ fn hide_range(cr3: u64, start: u64, end: u64) {
 
 /// Map zeroed pages over [start, end). On failure nothing stays mapped there.
 fn map_zeroed(cr3: u64, start: u64, end: u64, writable: bool) -> Result<(), i64> {
+    // What cannot fit is refused at once, not after filling all memory.
+    if (end - start) / PAGE > pmm::frames_free() {
+        return Err(ENOMEM);
+    }
     let mut page = start;
     while page < end {
         let frame = pmm::alloc_frame();

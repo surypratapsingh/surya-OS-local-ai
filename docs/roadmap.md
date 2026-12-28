@@ -220,7 +220,7 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   llama.cpp runs on Nucleus: the same static `llama-completion` writes the same text as on Linux in
   12 of 12 runs, also where a JSON schema limits it, and NovaCore uses it to turn typed words into an
   action that runs after a yes (`docs/logs/k6-15-llama.log`; by hand, `scripts/test-k6-llama.sh`).
-  The test model is a small one with random weights: **no real model has run on Nucleus**. NovaCore's
+  The test model is a small one with random weights (a trained one: K6-19). NovaCore's
   tests now number 569, 568 as on Linux. **K6-16:** a program that copied backwards at the wrong moment could damage another one's
   memory, and any program could stop the machine with 3 bytes; both fixed, with a test for each way
   into the kernel (`docs/logs/k6-16-direction-flag.log`). **K6-17:** programs read the files of a
@@ -228,8 +228,10 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   llama.cpp loads its small test model from there (`docs/logs/k6-17-disk.log`; by hand,
   `scripts/test-k6-disk.sh`). So a model no longer has to be part of the boot image; no real pendrive
   has been read. **K6-18:** programs may use AVX where the processor has it, and each thread keeps its
-  registers (`docs/logs/k6-18-avx.log`; check 8 tests it on every push).
-  One of real size has still not run. K6's own gate, the full suite, is open.
+  registers (`docs/logs/k6-18-avx.log`; check 8 tests it on every push). **K6-19:** a trained language
+  model, SmolLM2-135M, runs on Nucleus from a pendrive image and gives the same answers as on Linux,
+  in QEMU (`docs/logs/k6-19-real-model.log`; by hand, `scripts/test-k6-model.sh`). It is too small to
+  be of use to NovaCore. K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)
 
