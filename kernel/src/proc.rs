@@ -11,7 +11,7 @@
 //! - Capability mediation on every kernel gate/syscall.
 
 use crate::cap::{CapSet, Resource};
-use crate::paging;
+use crate::paging::{self, Access};
 use crate::pmm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -505,12 +505,12 @@ pub fn spawn_user(name: &str, caps: CapSet, code: &[u8]) -> Result<usize, &'stat
         pmm::zero_frame(code_frame);
         let hhdm = crate::limine::hhdm_offset().ok_or("HHDM required")?;
         core::ptr::copy_nonoverlapping(code.as_ptr(), (hhdm + code_frame) as *mut u8, code.len());
-        paging::map_user_page(pml4, USER_CODE_VADDR, code_frame, false)?;
+        paging::map_user_page(pml4, USER_CODE_VADDR, code_frame, Access::Execute)?;
 
         // Allocate frame for user stack (4 KiB page at USER_STACK_PAGE = 0x007F_F000)
         let ustack_frame = pmm::alloc_frame().ok_or("failed to alloc user stack")?;
         pmm::zero_frame(ustack_frame);
-        paging::map_user_page(pml4, USER_STACK_PAGE, ustack_frame, true)?;
+        paging::map_user_page(pml4, USER_STACK_PAGE, ustack_frame, Access::Write)?;
 
         // Allocate guarded kernel stack for TSS.rsp0 transitions
         let kstack_top = alloc_process_kstack(pid)?;
@@ -726,11 +726,11 @@ pub fn spawn_user_linux(
         pmm::zero_frame(code_frame);
         let hhdm = crate::limine::hhdm_offset().ok_or("HHDM required")?;
         core::ptr::copy_nonoverlapping(code.as_ptr(), (hhdm + code_frame) as *mut u8, code.len());
-        paging::map_user_page(pml4, USER_CODE_VADDR, code_frame, false)?;
+        paging::map_user_page(pml4, USER_CODE_VADDR, code_frame, Access::Execute)?;
 
         let ustack_frame = pmm::alloc_frame().ok_or("failed to alloc user stack")?;
         pmm::zero_frame(ustack_frame);
-        paging::map_user_page(pml4, USER_STACK_PAGE, ustack_frame, true)?;
+        paging::map_user_page(pml4, USER_STACK_PAGE, ustack_frame, Access::Write)?;
 
         let user_rsp = setup_linux_stack(ustack_frame, argv, envp, auxv)?;
 
@@ -1369,7 +1369,7 @@ pub fn sys_brk(new_brk: u64) -> i64 {
                 None => return cur.brk as i64,
             };
             pmm::zero_frame(frame);
-            if paging::map_user_page(cur.cr3, vpage, frame, true).is_err() {
+            if paging::map_user_page(cur.cr3, vpage, frame, Access::Write).is_err() {
                 pmm::free_frame(frame);
                 return cur.brk as i64;
             }
@@ -1389,7 +1389,7 @@ pub fn sys_brk(new_brk: u64) -> i64 {
 
 /// Allocate anonymous memory pages in user address space.
 pub fn sys_mmap(addr: u64, len: u64, prot: u64) -> i64 {
-    if len == 0 {
+    if len == 0 || prot & PROT_EXEC != 0 {
         return ERR_INVAL;
     }
     let cur = current_process_mut();
@@ -1429,7 +1429,8 @@ pub fn sys_mmap(addr: u64, len: u64, prot: u64) -> i64 {
     // Decode protection bits (N4):
     // PROT_WRITE (bit 1) controls page writability.
     // Mappings without PROT_WRITE (e.g. PROT_READ = 1 or PROT_NONE = 0) are mapped read-only.
-    let writable = (prot & PROT_WRITE) != 0;
+    // PROT_EXEC was refused above: only a program's own code can run (K6-20).
+    let access = Access::data((prot & PROT_WRITE) != 0);
     let mut vpage = alloc_addr;
     let end = alloc_addr + aligned_len;
     while vpage < end {
@@ -1438,7 +1439,7 @@ pub fn sys_mmap(addr: u64, len: u64, prot: u64) -> i64 {
             None => return -12,
         };
         pmm::zero_frame(frame);
-        if paging::map_user_page(cur.cr3, vpage, frame, writable).is_err() {
+        if paging::map_user_page(cur.cr3, vpage, frame, access).is_err() {
             pmm::free_frame(frame);
             return -12;
         }
@@ -1474,7 +1475,10 @@ pub fn sys_mprotect(addr: u64, len: u64, prot: u64) -> i64 {
     if len == 0 {
         return 0;
     }
-    if !addr.is_multiple_of(4096) || !(USER_HEAP_BASE..USER_GUARD_PAGE).contains(&addr) {
+    if !addr.is_multiple_of(4096)
+        || !(USER_HEAP_BASE..USER_GUARD_PAGE).contains(&addr)
+        || prot & PROT_EXEC != 0
+    {
         return ERR_LINUX_EINVAL;
     }
     let aligned_len = match len.checked_add(4095) {
@@ -1489,14 +1493,14 @@ pub fn sys_mprotect(addr: u64, len: u64, prot: u64) -> i64 {
         return ERR_LINUX_EINVAL;
     }
     let cur = current_process();
-    let writable = (prot & PROT_WRITE) != 0;
+    let access = Access::data((prot & PROT_WRITE) != 0);
     let mut vpage = addr;
     while vpage < end {
         let ppage = match paging::translate_cr3(cur.cr3, vpage) {
             Some(p) => p,
             None => return -12, // -ENOMEM
         };
-        if paging::map_user_page(cur.cr3, vpage, ppage, writable).is_err() {
+        if paging::map_user_page(cur.cr3, vpage, ppage, access).is_err() {
             return -12;
         }
         vpage += 4096;
@@ -1938,6 +1942,7 @@ pub extern "C" fn syscall_dispatch(
     arg4: u64,
     frame_cs: u64,
 ) -> i64 {
+    crate::rights::entered(crate::rights::Way::Int80);
     let cur = current_process_mut();
     cur.last_syscall_cs = frame_cs;
     // Linux programs have their own table (linux.rs); native numbers mean

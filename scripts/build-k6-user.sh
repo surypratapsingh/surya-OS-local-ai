@@ -3,6 +3,7 @@
 # build/k6/: HELLO.ELF (kernel/user/hello-musl),
 # FSPROBE.ELF (kernel/user/fs-probe), THREADS.ELF (kernel/user/thread-probe),
 # SPAWN.ELF (kernel/user/spawn-probe), VECTORS.ELF (kernel/user/vector-probe),
+# RIGHTS.ELF (kernel/user/rights-probe),
 # MATHD.ELF (mathd-cli, sources
 # unchanged), mathd's test binaries (*.TST) and the files
 # they read, CLAIMS.TXT and expected.txt (tools/gen-k6-claims.py).
@@ -37,12 +38,15 @@ cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-ta
 cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
   --manifest-path kernel/user/vector-probe/Cargo.toml
 cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
+  --manifest-path kernel/user/rights-probe/Cargo.toml
+cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
   --manifest-path mathd/Cargo.toml --bin mathd-cli
 cp "$ROOT/build/k6-target/$TARGET/release/hello-musl" "$OUT/HELLO.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/fs-probe" "$OUT/FSPROBE.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/thread-probe" "$OUT/THREADS.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/spawn-probe" "$OUT/SPAWN.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/vector-probe" "$OUT/VECTORS.ELF"
+cp "$ROOT/build/k6-target/$TARGET/release/rights-probe" "$OUT/RIGHTS.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/mathd-cli" "$OUT/MATHD.ELF"
 # All of mathd's test binaries.
 cargo test --quiet --no-run --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \

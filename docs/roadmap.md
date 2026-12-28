@@ -231,7 +231,10 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   registers (`docs/logs/k6-18-avx.log`; check 8 tests it on every push). **K6-19:** a trained language
   model, SmolLM2-135M, runs on Nucleus from a pendrive image and gives the same answers as on Linux,
   in QEMU (`docs/logs/k6-19-real-model.log`; by hand, `scripts/test-k6-model.sh`). It is too small to
-  be of use to NovaCore. K6's own gate, the full suite, is open.
+  be of use to NovaCore. **K6-20:** only a program's code can run, not its data, stack or heap, and
+  where the processor can enforce it, the kernel can neither run a program's memory nor touch it by
+  the program's own address (`docs/logs/k6-20-memory-rights.log`; check 8 tests it on every push).
+  K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)
 

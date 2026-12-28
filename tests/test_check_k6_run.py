@@ -86,6 +86,17 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(len(self.problems(with_run.replace("kept", "lost"), linux)), 1)
         self.assertEqual(len(self.problems(no_avx.replace("K6_RUN_DONE", run + "K6_RUN_DONE"), linux)), 1)
 
+    def test_the_rights_run_may_be_missing_only_where_the_kernel_says_why(self):
+        run = "K6_RUN_BEGIN rights\r\nstack: signal 11\r\nK6_RUN_END rights exit=0\r\n"
+        linux = LINUX | {"rights": ("stack: signal 11\n", "exit=0")}
+        with_run = LOG.replace("K6_RUN_DONE", run + "K6_RUN_DONE")
+        no_nx = LOG.replace("K6_RUN_DONE", "linux gate:  SKIP rights: this processor has no NX\r\nK6_RUN_DONE")
+        self.assertEqual(self.problems(with_run, linux), [])
+        self.assertEqual(self.problems(no_nx, linux), [])
+        self.assertEqual(len(self.problems(LOG, linux)), 1)
+        self.assertEqual(len(self.problems(with_run.replace("signal 11", "result 42"), linux)), 1)
+        self.assertEqual(len(self.problems(no_nx.replace("SKIP rights", "SKIP vectors"), linux)), 1)
+
     def test_a_false_claim_verified_on_both_sides_is_still_a_problem(self):
         self.assertNotEqual(self.problems(LOG, expected=[False, False]), [])
 

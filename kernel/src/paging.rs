@@ -42,6 +42,7 @@ const PTE_PRESENT: u64 = 1 << 0;
 const PTE_WRITABLE: u64 = 1 << 1;
 pub const PTE_USER: u64 = 1 << 2;
 const PTE_HUGE: u64 = 1 << 7; // PS bit at PDPT/PD level
+const PTE_NX: u64 = 1 << 63; // no instruction fetch; reserved without EFER.NXE
 /// Bits 51:12 of a paging entry: the physical address field
 /// (SDM Vol. 3 §4.5, "physical address of the 4-KByte ... page table").
 const ADDR_MASK: u64 = 0x000F_FFFF_FFFF_F000;
@@ -799,6 +800,35 @@ pub fn active() -> bool {
     unsafe { ACTIVE }
 }
 
+/// What a program may do with one of its pages besides reading it. There is no
+/// page that can be both written and run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+    Execute,
+}
+
+impl Access {
+    pub fn data(writable: bool) -> Self {
+        if writable {
+            Access::Write
+        } else {
+            Access::Read
+        }
+    }
+
+    /// The leaf entry's bits.
+    fn bits(self) -> u64 {
+        let nx = if crate::rights::on().nx { PTE_NX } else { 0 };
+        match self {
+            Access::Read => nx,
+            Access::Write => nx | PTE_WRITABLE,
+            Access::Execute => 0,
+        }
+    }
+}
+
 /// Map one 4 KiB user page `vpage` -> `ppage` in the given PML4 table.
 /// `vpage` must be in the lower canonical half (PML4 index 0..255).
 /// Every level on the translation path has PTE_PRESENT, PTE_WRITABLE, and PTE_USER set.
@@ -806,7 +836,7 @@ pub fn map_user_page(
     pml4_phys: u64,
     vpage: u64,
     ppage: u64,
-    writable: bool,
+    access: Access,
 ) -> Result<(), &'static str> {
     assert!(pmm::ready(), "paging: pmm must init first");
     if vpage >= 0x0000_8000_0000_0000 {
@@ -896,7 +926,7 @@ pub fn map_user_page(
         };
 
         // PT entry (leaf)
-        let flags = PTE_PRESENT | PTE_USER | if writable { PTE_WRITABLE } else { 0 };
+        let flags = PTE_PRESENT | PTE_USER | access.bits();
         pmm::write_va(
             hhdm + pt_phys + (i_pt as u64) * 8,
             (ppage & ADDR_MASK) | flags,
