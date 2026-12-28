@@ -65,6 +65,7 @@ pub const ENOENT: i64 = -2;
 pub const EACCES: i64 = -13;
 pub const EMFILE: i64 = -24;
 pub const EROFS: i64 = -30;
+pub const EXDEV: i64 = -18;
 pub const ENAMETOOLONG: i64 = -36;
 pub const EBADF: i64 = -9;
 pub const EAGAIN: i64 = -11;

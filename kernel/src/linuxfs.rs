@@ -5,7 +5,8 @@
 //! per line, or `path<TAB>module<TAB>offset<TAB>length` for a part of a module
 //! that holds many files. Everything a program creates lives in RAM: 256 files and
 //! directories of at most 16 MiB, seen by it and the programs it started, and
-//! gone when it ends. Nothing here ever reaches a disk. K6-11 added pipes,
+//! gone when it ends. Nothing here ever reaches a disk. K6-17: a pendrive's
+//! FAT32 volume can be read below /disk (disk.rs). K6-11 added pipes,
 //! descriptors that a child inherits, and a working directory per process.
 //!
 //! Reading needs `fs:read`, creating, writing and removing need `fs:write`.
@@ -18,10 +19,12 @@
 //! poll, chdir, getcwd) and pipe(7).
 
 use crate::cap::Resource;
+use crate::disk;
+use crate::fat::{Cursor, FatError};
 use crate::linux::{
     EACCES, EAGAIN, EBADF, EEXIST, EFAULT, EFBIG, EINVAL, EIO, EISDIR, ELOOP, EMFILE, ENAMETOOLONG,
     ENFILE, ENOENT, ENOMEM, ENOSPC, ENOTDIR, ENOTEMPTY, ENOTTY, ENXIO, EPERM, EPIPE, ERANGE, EROFS,
-    ESPIPE, PAGE,
+    ESPIPE, EXDEV, PAGE,
 };
 use crate::linuxthread as threads;
 use crate::{pmm, proc};
@@ -199,6 +202,9 @@ enum What {
     /// /dev/urandom
     Random,
     Module(&'static [u8]),
+    /// A file of the disk and where it was last read, or a directory, whose path
+    /// is in DISK_PATHS.
+    Disk(OnDisk, Cursor),
     Ram(usize),
     /// A directory of the boot image.
     ModuleDir(&'static [u8]),
@@ -428,9 +434,76 @@ enum Target {
     /// /dev/urandom
     Random,
     Module(&'static [u8]),
+    Disk(OnDisk),
+    /// The disk could not be read, or makes no sense, on the way there.
+    Unreadable,
     Ram(usize),
     /// A directory that exists because a module file is below it: its path.
     ModuleDir(&'static [u8]),
+}
+
+/// What is needed of a directory entry of the disk.
+#[derive(Clone, Copy)]
+struct OnDisk {
+    /// First cluster of the data.
+    first: u32,
+    size: u32,
+    dir: bool,
+    ino: u64,
+    written: u64,
+}
+
+/// Where the disk is seen.
+const DISK: &[u8] = b"/disk";
+
+/// The path of an open directory of the disk, by the number of the open file.
+static mut DISK_PATHS: [Path; MAX_OPEN] = [Path::EMPTY; MAX_OPEN];
+
+fn disk_path(open: usize) -> &'static mut Path {
+    unsafe { &mut (*addr_of_mut!(DISK_PATHS))[open] }
+}
+
+fn on_disk(path: &[u8]) -> Option<Target> {
+    let volume = disk::volume()?;
+    if path == DISK {
+        return Some(Target::Disk(OnDisk {
+            first: volume.root_cluster(),
+            size: 0,
+            dir: true,
+            ino: dir_ino(path),
+            written: proc::boot_time(), // the root has no entry of its own
+        }));
+    }
+    if !is_below(path, DISK) {
+        return None;
+    }
+    match disk::lookup(&path[DISK.len() + 1..]) {
+        Ok(e) => Some(Target::Disk(OnDisk {
+            first: e.first_cluster,
+            size: e.size,
+            dir: e.is_dir(),
+            ino: disk_ino(path),
+            written: e.written(),
+        })),
+        Err(FatError::NotFound | FatError::NotADir) => None,
+        Err(_) => Some(Target::Unreadable),
+    }
+}
+
+/// The volume does not tell A from a, so the number must not either.
+fn disk_ino(path: &[u8]) -> u64 {
+    let mut lower = [0u8; PATH_MAX];
+    lower[..path.len()].copy_from_slice(path);
+    lower.make_ascii_lowercase();
+    dir_ino(&lower[..path.len()])
+}
+
+/// -EROFS for a change to what the directory of `path` holds, if it is on the disk.
+fn may_change(path: &Path) -> Result<(), i64> {
+    match find(path.parent()) {
+        Some(Target::Disk(d)) if d.dir => Err(EROFS),
+        _ => Ok(()),
+    }
 }
 
 fn module_bytes(needle: &str) -> Option<&'static [u8]> {
@@ -473,6 +546,9 @@ fn find(path: &[u8]) -> Option<Target> {
     if path.is_empty() {
         return Some(Target::ModuleDir(b""));
     }
+    if let Some(t) = on_disk(path) {
+        return Some(t);
+    }
     if path == home() {
         return Some(Target::ModuleDir(home()));
     }
@@ -488,7 +564,7 @@ fn find(path: &[u8]) -> Option<Target> {
 }
 
 /// The rows of the table, path and what follows it. The first three are there
-/// always, the third only for its directory.
+/// always, the third only for its directory, as is the disk's.
 fn entries() -> impl Iterator<Item = (&'static [u8], &'static [u8])> {
     let rows = table().split(|&b| b == b'\n').skip(1).filter_map(|line| {
         let tab = line.iter().position(|&b| b == b'\t')?;
@@ -497,6 +573,7 @@ fn entries() -> impl Iterator<Item = (&'static [u8], &'static [u8])> {
     [&b"/dev/null"[..], b"/dev/urandom", b"/tmp/"]
         .map(|path| (path, &b""[..]))
         .into_iter()
+        .chain(disk::volume().map(|_| (&b"/disk/"[..], &b""[..])))
         .chain(rows)
 }
 
@@ -539,8 +616,9 @@ fn dir_ino(path: &[u8]) -> u64 {
 
 fn is_dir(t: Target) -> bool {
     match t {
-        Target::Module(_) | Target::Null | Target::Random => false,
+        Target::Module(_) | Target::Null | Target::Random | Target::Unreadable => false,
         Target::ModuleDir(_) => true,
+        Target::Disk(d) => d.dir,
         Target::Ram(i) => ram()[i].kind == Kind::Dir,
     }
 }
@@ -548,6 +626,7 @@ fn is_dir(t: Target) -> bool {
 /// -ENOENT, or -ENOTDIR when the path goes through a file.
 fn missing(path: &Path) -> i64 {
     match find(path.parent()) {
+        Some(Target::Unreadable) => EIO,
         Some(t) if !is_dir(t) => ENOTDIR,
         _ => ENOENT,
     }
@@ -606,6 +685,7 @@ fn path_from(dirfd: u64, ptr: u64, follow: bool) -> Result<Path, i64> {
             path = *cwd(proc::current_pid());
         } else {
             match file(dirfd)?.what {
+                What::Disk(d, _) if d.dir => path = *disk_path(descriptor(dirfd)?.open),
                 What::Ram(i) if ram()[i].kind == Kind::Dir => path = ram()[i].path,
                 What::ModuleDir(dir) => path.join(dir)?,
                 What::Gone => return Err(ENOENT),
@@ -672,6 +752,7 @@ fn entry_changed(path: &Path) {
 }
 
 fn create(path: &Path, kind: Kind, mode: u64) -> Result<usize, i64> {
+    may_change(path)?;
     match find(path.parent()) {
         Some(t) if is_dir(t) => {}
         _ => return Err(missing(path)),
@@ -746,6 +827,7 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
         return Err(ENFILE);
     }
     let what = match find(path.bytes()) {
+        Some(Target::Unreadable) => return Err(EIO),
         Some(_) if new => return Err(EEXIST),
         Some(Target::Ram(i)) if ram()[i].kind == Kind::Link => return Err(ELOOP),
         Some(t) if is_dir(t) => {
@@ -755,7 +837,8 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
             match t {
                 Target::Ram(i) => What::Ram(i),
                 Target::ModuleDir(p) => What::ModuleDir(p),
-                _ => return Err(ENOTDIR), // is_dir knows only these two
+                Target::Disk(d) => What::Disk(d, Cursor::START),
+                _ => return Err(ENOTDIR), // is_dir knows only these three
             }
         }
         Some(_) if flags & O_DIRECTORY != 0 => return Err(ENOTDIR),
@@ -773,6 +856,12 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
             }
             What::Module(data)
         }
+        Some(Target::Disk(d)) => {
+            if write || flags & O_TRUNC != 0 {
+                return Err(EROFS);
+            }
+            What::Disk(d, Cursor::START)
+        }
         Some(Target::Null) => What::Null,
         Some(Target::Random) => What::Random,
         Some(Target::ModuleDir(_)) => return Err(EISDIR), // is_dir, above
@@ -789,7 +878,11 @@ fn open_inner(dirfd: u64, ptr: u64, flags: u64, mode: u64) -> Result<i64, i64> {
         nonblock: flags & O_NONBLOCK != 0,
         ..NO_FILE
     };
-    add_file(f, flags & O_CLOEXEC != 0).map(|fd| fd as i64)
+    let fd = add_file(f, flags & O_CLOEXEC != 0)?;
+    if matches!(what, What::Disk(d, _) if d.dir) {
+        *disk_path(descriptor(fd as u64)?.open) = path;
+    }
+    Ok(fd as i64)
 }
 
 pub fn close(fd: u64) -> i64 {
@@ -1166,10 +1259,43 @@ fn read_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
             })?;
             n
         }
+        What::Disk(d, _) if d.dir => return Err(EISDIR),
+        What::Disk(d, mut at) => {
+            let n = read_disk(d, &mut at, f.pos, buf, count)?;
+            f.what = What::Disk(d, at);
+            n
+        }
         What::Gone | What::ModuleDir(_) => return Err(EISDIR),
     };
     f.pos += n;
     Ok(n as i64)
+}
+
+/// As much as could be read, or the error if that is nothing.
+fn read_disk(d: OnDisk, at: &mut Cursor, pos: usize, buf: u64, count: usize) -> Result<usize, i64> {
+    // Interrupts are off and nothing below waits, so one buffer is enough.
+    static mut PART: [u8; 32768] = [0; 32768];
+    let part = unsafe { &mut *addr_of_mut!(PART) };
+    let volume = disk::volume().ok_or(EIO)?;
+    let count = count.min((d.size as usize).saturating_sub(pos));
+    let mut done = 0;
+    while done < count {
+        // Up to a border of the buffer's size, so that sectors stay whole.
+        let len = (part.len() - (pos + done) % part.len()).min(count - done);
+        let read = volume.read_on(d.first, d.size, at, pos + done, &mut part[..len]);
+        let given = read.map_err(|_| EIO).and_then(|n| {
+            let to = buf.checked_add(done as u64).ok_or(EFAULT)?;
+            proc::copy_to_user(to, &part[..n]).map_err(|_| EFAULT)?;
+            Ok(n)
+        });
+        match given {
+            Ok(n) if n == len => done += n,
+            Ok(n) => return Ok(done + n),
+            Err(e) if done == 0 => return Err(e),
+            Err(_) => break,
+        }
+    }
+    Ok(done)
 }
 
 /// Bytes from the CPU's random number generator, or -EIO if it has none: never
@@ -1253,6 +1379,7 @@ fn write_inner(fd: u64, buf: u64, count: u64) -> Result<i64, i64> {
 fn size_of(f: &File) -> usize {
     match f.what {
         What::Module(data) => data.len(),
+        What::Disk(d, _) => d.size as usize,
         What::Ram(i) => ram()[i].size,
         What::Gone
         | What::ModuleDir(_)
@@ -1364,6 +1491,17 @@ fn stat_ram(i: usize, out: u64) -> i64 {
     put_stat_links(out, links, i as u64 + 1, mode, node.size as u64, node.mtime)
 }
 
+/// As a volume mounted with noexec: programs run from the boot image only.
+const DISK_FILE_MODE: u32 = 0o644;
+
+fn stat_disk(d: OnDisk, out: u64) -> i64 {
+    let mode = match d.dir {
+        true => S_IFDIR | 0o755,
+        false => S_IFREG | DISK_FILE_MODE,
+    };
+    put_stat(out, d.ino, mode, d.size as u64, (d.written, 0))
+}
+
 /// stat, lstat and newfstatat. With
 /// AT_EMPTY_PATH, "" means `dirfd` itself.
 pub fn stat(dirfd: u64, path: u64, out: u64, flags: u64) -> i64 {
@@ -1397,6 +1535,8 @@ pub fn stat(dirfd: u64, path: u64, out: u64, flags: u64) -> i64 {
         Some(Target::Module(d)) => {
             put_stat(out, module_ino(d), module_mode(d), d.len() as u64, boot)
         }
+        Some(Target::Disk(d)) => stat_disk(d, out),
+        Some(Target::Unreadable) => EIO,
         Some(Target::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
         Some(Target::Random) => put_stat(out, 105, S_IFCHR, 0, boot),
         Some(Target::ModuleDir(p)) => put_stat(out, dir_ino(p), S_IFDIR | 0o755, 0, dirs),
@@ -1413,6 +1553,7 @@ pub fn fstat(fd: u64, out: u64) -> i64 {
             let dirs = unsafe { MODULE_DIRS_MTIME }.max(boot);
             put_stat(out, dir_ino(p), S_IFDIR | 0o755, 0, dirs)
         }
+        Ok(What::Disk(d, _)) => stat_disk(d, out),
         Ok(What::Null) => put_stat(out, 104, S_IFCHR, 0, boot),
         Ok(What::Random) => put_stat(out, 105, S_IFCHR, 0, boot),
         Ok(What::Console) => put_stat(out, 102, S_IFCHR, 0, boot),
@@ -1445,7 +1586,10 @@ pub fn access(dirfd: u64, path: u64, want: u64) -> i64 {
         let (mode, no) = match find(path.bytes()).ok_or_else(|| missing(&path))? {
             Target::Ram(i) => (ram()[i].mode >> 6, EACCES),
             Target::Null | Target::Random => (6, EACCES),
+            Target::Unreadable => return Err(EIO),
             Target::ModuleDir(_) => (5, EROFS),
+            Target::Disk(d) if d.dir => (5, EROFS),
+            Target::Disk(_) => (DISK_FILE_MODE >> 6 & 5, EROFS),
             Target::Module(d) => (module_mode(d) >> 6, EROFS),
         };
         match want & !(mode as u64) {
@@ -1456,24 +1600,30 @@ pub fn access(dirfd: u64, path: u64, want: u64) -> i64 {
     })())
 }
 
-/// statfs and fstatfs: free memory, as on tmpfs (statfs(2), struct statfs).
+/// Is this path, or this descriptor if there is none, a file of the disk?
+fn is_disk(path: Option<u64>, fd: u64) -> Result<bool, i64> {
+    let Some(ptr) = path else {
+        return Ok(matches!(file(fd)?.what, What::Disk(..)));
+    };
+    let path = path_at(AT_FDCWD as u64, ptr)?;
+    match find(path.bytes()).ok_or_else(|| missing(&path))? {
+        Target::Unreadable => Err(EIO),
+        t => Ok(matches!(t, Target::Disk(_))),
+    }
+}
+
+/// statfs and fstatfs: free memory, as on tmpfs (statfs(2), struct statfs). The
+/// disk gives its size and nothing free, as nothing can be written to it.
 pub fn statfs(path: Option<u64>, fd: u64, out: u64) -> i64 {
     const TMPFS_MAGIC: u64 = 0x0102_1994;
+    const MSDOS_MAGIC: u64 = 0x4d44;
     ret((|| {
         need(Resource::FsRead)?;
-        match path {
-            Some(ptr) => {
-                let path = path_at(AT_FDCWD as u64, ptr)?;
-                find(path.bytes()).ok_or_else(|| missing(&path))?;
-            }
-            None => {
-                file(fd)?;
-            }
-        }
+        let there = is_disk(path, fd)?;
         let free = pmm::frames_free();
         let nodes = ram().iter().filter(|n| n.kind == Kind::Free).count() as u64;
         // type, bsize, blocks, bfree, bavail, files, ffree, fsid, namelen, frsize
-        let words = [
+        let mut words = [
             TMPFS_MAGIC,
             PAGE,
             pmm::frames_usable(),
@@ -1485,6 +1635,21 @@ pub fn statfs(path: Option<u64>, fd: u64, out: u64) -> i64 {
             PATH_MAX as u64 - 1,
             PAGE,
         ];
+        if let (true, Some(volume)) = (there, disk::volume()) {
+            let (cluster, count) = (volume.cluster_bytes() as u64, volume.count_of_clusters());
+            words = [
+                MSDOS_MAGIC,
+                cluster,
+                count as u64,
+                0,
+                0,
+                0,
+                0,
+                0,
+                255,
+                cluster,
+            ];
+        }
         let mut b = [0u8; 120];
         for (to, word) in b.as_chunks_mut::<8>().0.iter_mut().zip(words) {
             *to = word.to_le_bytes();
@@ -1533,14 +1698,8 @@ pub fn flock(fd: u64, op: u64) -> i64 {
 pub fn chown(path: Option<u64>, fd: u64, user: u64, group: u64) -> i64 {
     ret((|| {
         need(Resource::FsWrite)?;
-        match path {
-            Some(ptr) => {
-                let path = path_at(AT_FDCWD as u64, ptr)?;
-                find(path.bytes()).ok_or_else(|| missing(&path))?;
-            }
-            None => {
-                file(fd)?;
-            }
+        if is_disk(path, fd)? {
+            return Err(EROFS);
         }
         let own = |id: u64| matches!(id as u32, 1000 | u32::MAX);
         if own(user) && own(group) {
@@ -1662,6 +1821,7 @@ pub fn unlinkat(dirfd: u64, path: u64, flags: u64) -> i64 {
     ret((|| {
         need(Resource::FsWrite)?;
         let path = link_at(dirfd, path)?;
+        may_change(&path)?;
         let want_dir = flags & AT_REMOVEDIR != 0;
         let t = find(path.bytes()).ok_or_else(|| missing(&path))?;
         match (want_dir, is_dir(t)) {
@@ -1699,6 +1859,11 @@ pub fn rename(from: u64, to: u64) -> i64 {
         need(Resource::FsWrite)?;
         let from = link_at(AT_FDCWD as u64, from)?;
         let to = link_at(AT_FDCWD as u64, to)?;
+        match (may_change(&from), may_change(&to)) {
+            (Ok(()), Ok(())) => {}
+            (Err(_), Err(_)) => return Err(EROFS),
+            _ => return Err(EXDEV),
+        }
         let i = match find(from.bytes()).ok_or_else(|| missing(&from))? {
             Target::Ram(i) if ram()[i].kind != Kind::Dir => i,
             Target::Ram(_) => return Err(EPERM),
@@ -1726,6 +1891,12 @@ pub fn getdents64(fd: u64, buf: u64, count: u64) -> i64 {
     ret((|| {
         let f = file(fd)?;
         let dir = match f.what {
+            What::Disk(d, mut at) if d.dir => {
+                let path = disk_path(descriptor(fd)?.open);
+                let done = disk_entries(d, path, &mut at, &mut f.pos, buf, count);
+                f.what = What::Disk(d, at);
+                return done;
+            }
             What::Ram(i) if ram()[i].kind == Kind::Dir => ram()[i].path.bytes(),
             What::ModuleDir(path) => path,
             What::Gone => return Err(ENOENT),
@@ -1770,24 +1941,89 @@ pub fn getdents64(fd: u64, buf: u64, count: u64) -> i64 {
                 f.pos += 1;
                 continue;
             };
-            let len = (19 + name.len() + 1).next_multiple_of(8);
-            if done + len as u64 > count {
-                if done == 0 {
-                    return Err(EINVAL);
-                }
+            let next = f.pos as u64 + 1;
+            if !put_entry(buf, count, &mut done, next, next, kind, name)? {
                 break;
             }
-            let mut e = [0u8; 19 + PATH_MAX + 8];
-            e[..8].copy_from_slice(&(f.pos as u64 + 1).to_le_bytes());
-            e[8..16].copy_from_slice(&(f.pos as u64 + 1).to_le_bytes());
-            e[16..18].copy_from_slice(&(len as u16).to_le_bytes());
-            e[18] = kind;
-            e[19..19 + name.len()].copy_from_slice(name);
-            let to = buf.checked_add(done).ok_or(EFAULT)?;
-            proc::copy_to_user(to, &e[..len]).map_err(|_| EFAULT)?;
-            done += len as u64;
             f.pos += 1;
         }
         Ok(done as i64)
     })())
+}
+
+/// Add one entry to a getdents64 buffer. False: it is full.
+fn put_entry(
+    buf: u64,
+    count: u64,
+    done: &mut u64,
+    ino: u64,
+    next: u64,
+    kind: u8,
+    name: &[u8],
+) -> Result<bool, i64> {
+    let len = (19 + name.len() + 1).next_multiple_of(8);
+    if *done + len as u64 > count {
+        return if *done == 0 { Err(EINVAL) } else { Ok(false) };
+    }
+    let mut head = [0u8; 19];
+    head[..8].copy_from_slice(&ino.to_le_bytes());
+    head[8..16].copy_from_slice(&next.to_le_bytes());
+    head[16..18].copy_from_slice(&(len as u16).to_le_bytes());
+    head[18] = kind;
+    let to = buf.checked_add(*done).ok_or(EFAULT)?;
+    let end = [0u8; 8];
+    let name_end = 19 + name.len();
+    for (at, bytes) in [
+        (0, &head[..]),
+        (19, name),
+        (name_end, &end[..len - name_end]),
+    ] {
+        let to = to.checked_add(at as u64).ok_or(EFAULT)?;
+        proc::copy_to_user(to, bytes).map_err(|_| EFAULT)?;
+    }
+    *done += len as u64;
+    Ok(true)
+}
+
+/// getdents64 for a directory of the disk: at `pos` 0 ".", at 1 "..", and from 2
+/// on what the volume has in its slots 0 and up.
+fn disk_entries(
+    d: OnDisk,
+    path: &Path,
+    at: &mut Cursor,
+    pos: &mut usize,
+    buf: u64,
+    count: u64,
+) -> Result<i64, i64> {
+    let mut done = 0u64;
+    for name in [&b"."[..], b".."].into_iter().skip(*pos) {
+        if !put_entry(buf, count, &mut done, d.ino, *pos as u64 + 1, DT_DIR, name)? {
+            return Ok(done as i64);
+        }
+        *pos += 1;
+    }
+    let volume = disk::volume().ok_or(EIO)?;
+    let mut result = Ok(true);
+    let read = volume.read_dir_from(d.first, at, *pos - 2, &mut |e, next| {
+        // A directory other than the root has "." and ".." on the disk too.
+        let name = e.name_str().as_bytes();
+        if e.is_volume_label() || matches!(name, b"." | b"..") {
+            return false;
+        }
+        let mut full = *path;
+        // A name that makes too long a path can be listed, but not opened.
+        let ino = full.join(name).map_or(1, |()| disk_ino(full.bytes()));
+        let kind = if e.is_dir() { DT_DIR } else { DT_REG };
+        let next = next + 2;
+        result = put_entry(buf, count, &mut done, ino, next as u64, kind, name);
+        if result == Ok(true) {
+            *pos = next;
+        }
+        result != Ok(true)
+    });
+    if done == 0 {
+        result?;
+        read.map_err(|_| EIO)?;
+    }
+    Ok(done as i64)
 }

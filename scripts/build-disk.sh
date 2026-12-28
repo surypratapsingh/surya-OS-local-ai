@@ -26,6 +26,9 @@ if [ "${NOVA_TEST:-0}" != "0" ]; then
   elif [ "$NOVA_TEST" = "llama" ]; then # K6-15, scripts/test-k6-llama.sh put the files in build/k6
     CONF="$KERNEL_DIR/limine-llama.conf"
     OUT="$REPO_ROOT/build/nova-llama.hdd"
+  elif [ "$NOVA_TEST" = "disk" ]; then # K6-17, scripts/test-k6-disk.sh put the files in build/k6
+    CONF="$KERNEL_DIR/limine-disk.conf"
+    OUT="$REPO_ROOT/build/nova-disk.hdd"
   fi
   KERNEL_ELF="$KERNEL_DIR/target/selftest/x86_64-unknown-none/$PROFILE/nucleus"
   if [ ! -f "$KERNEL_ELF" ]; then

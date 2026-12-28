@@ -1066,6 +1066,7 @@ fn run_listed() {
         ("process:spawn", true),
     ])
     .unwrap_or(CapSet::new());
+    crate::disk::mount();
     let free_before = pmm::frames_free();
     let list = module("RUNS.TXT").and_then(|t| core::str::from_utf8(t).ok());
     for line in list.unwrap_or("").lines() {

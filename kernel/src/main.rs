@@ -20,6 +20,7 @@ mod apps;
 mod cap;
 mod capselftest;
 mod console;
+mod disk;
 mod draw;
 mod elf;
 mod elfselftest;
@@ -277,7 +278,11 @@ extern "sysv64" fn kmain(_boot_info: *const u64) -> ! {
         }
 
         // K5a USB gate: xHCI and USB mass storage over PCI, reading FAT32 directly over USB.
-        xhciselftest::run();
+        // It wants the corpus on the pendrive, so not in an image that lists its own runs
+        // (linuxselftest.rs), which may have another one.
+        if limine::first_module_matching("/RUNS.TXT").is_none() {
+            xhciselftest::run();
+        }
         let (upassed, ufailed) = xhciselftest::summary();
         if ufailed != 0 {
             sprintln!(

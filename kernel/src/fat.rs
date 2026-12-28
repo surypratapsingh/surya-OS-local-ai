@@ -142,6 +142,18 @@ impl FatEntry {
     pub fn is_volume_label(&self) -> bool {
         self.attr & ATTR_VOLUME_ID != 0
     }
+    /// When it was last written, in seconds since 1970. The entry has local time
+    /// and no zone (sec 5): taken as UTC, as the clock is here.
+    pub fn written(&self) -> u64 {
+        let (d, t) = (self.wrt_date as u32, self.wrt_time as u32);
+        // Day and month start at 1; an entry without a date has 0 there.
+        let days =
+            crate::rtc::days_from_civil(1980 + (d >> 9), (d >> 5 & 15).max(1), (d & 31).max(1));
+        days as u64 * 86_400
+            + (t >> 11) as u64 * 3_600
+            + (t >> 5 & 63) as u64 * 60
+            + (t & 31) as u64 * 2
+    }
     pub fn is_hidden_or_system(&self) -> bool {
         self.attr & (ATTR_HIDDEN | ATTR_SYSTEM) != 0
     }
@@ -196,6 +208,8 @@ pub enum FatStorage {
     },
     BlockDevice {
         read_sector: fn(lba: u64, buf: &mut [u8; 512]) -> bool,
+        /// Many sectors at once, where the device can.
+        read_sectors: Option<fn(lba: u64, buf: &mut [u8]) -> bool>,
         total_len: usize,
     },
 }
@@ -207,6 +221,7 @@ impl FatStorage {
             FatStorage::BlockDevice {
                 read_sector,
                 total_len,
+                ..
             } if off < *total_len => {
                 let lba = (off / 512) as u64;
                 let (cached_lba, cache_buf) = unsafe { &mut *SECTOR_CACHE.0.get() };
@@ -223,6 +238,54 @@ impl FatStorage {
             _ => Err(FatError::ReadFailed),
         }
     }
+
+    /// `out.len()` bytes from `off` on. Whole sectors do not go through the
+    /// cache, which keeps the FAT sector of a file that is read on and on.
+    fn bytes(&self, off: usize, out: &mut [u8]) -> Result<(), FatError> {
+        let FatStorage::BlockDevice {
+            read_sectors: Some(read_sectors),
+            total_len,
+            ..
+        } = self
+        else {
+            for (i, b) in out.iter_mut().enumerate() {
+                *b = self.byte(off + i)?;
+            }
+            return Ok(());
+        };
+        let head = (off.next_multiple_of(512) - off).min(out.len());
+        let whole = (out.len() - head) / 512 * 512;
+        let (first, rest) = out.split_at_mut(head);
+        let (middle, last) = rest.split_at_mut(whole);
+        for (i, b) in first.iter_mut().enumerate() {
+            *b = self.byte(off + i)?;
+        }
+        if whole > 0 {
+            let from = off + head;
+            if from + whole > *total_len || !read_sectors((from / 512) as u64, middle) {
+                return Err(FatError::ReadFailed);
+            }
+        }
+        for (i, b) in last.iter_mut().enumerate() {
+            *b = self.byte(off + head + whole + i)?;
+        }
+        Ok(())
+    }
+}
+
+/// Where in its cluster chain a file was last read: `cluster` is number `index`
+/// of the chain. Cluster 0: nowhere yet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cursor {
+    index: usize,
+    cluster: u32,
+}
+
+impl Cursor {
+    pub const START: Cursor = Cursor {
+        index: 0,
+        cluster: 0,
+    };
 }
 
 pub struct FatVolume {
@@ -251,12 +314,22 @@ impl FatVolume {
         read_sector: fn(lba: u64, buf: &mut [u8; 512]) -> bool,
         total_sectors: u64,
     ) -> Result<FatVolume, FatError> {
+        Self::attach_disk(read_sector, None, total_sectors)
+    }
+
+    /// The same, for a device that can also read many sectors at once.
+    pub fn attach_disk(
+        read_sector: fn(lba: u64, buf: &mut [u8; 512]) -> bool,
+        read_sectors: Option<fn(lba: u64, buf: &mut [u8]) -> bool>,
+        total_sectors: u64,
+    ) -> Result<FatVolume, FatError> {
         unsafe {
             let (cached_lba, _) = &mut *SECTOR_CACHE.0.get();
             *cached_lba = u64::MAX;
         }
         Self::attach_storage(FatStorage::BlockDevice {
             read_sector,
+            read_sectors,
             total_len: (total_sectors as usize) * 512,
         })
     }
@@ -407,7 +480,7 @@ impl FatVolume {
         Ok(off)
     }
 
-    fn cluster_bytes(&self) -> usize {
+    pub fn cluster_bytes(&self) -> usize {
         self.sec_per_clus as usize * self.bytes_per_sector as usize
     }
 
@@ -430,7 +503,7 @@ impl FatVolume {
         &self,
         first: u32,
         bytes: usize,
-        mut f: impl FnMut(usize) -> Result<bool, FatError>,
+        mut f: impl FnMut(usize, u32) -> Result<bool, FatError>,
     ) -> Result<(), FatError> {
         self.read_failed.set(false);
         let mut c = first;
@@ -439,7 +512,7 @@ impl FatVolume {
                 return Err(FatError::ClusterOutOfRange);
             }
             let off = self.cluster_offset(c)?;
-            if self.checked(f(off))? {
+            if self.checked(f(off, c))? {
                 return Ok(());
             }
             let next = self.checked(Ok(self.fat_entry(c)))?;
@@ -470,7 +543,7 @@ impl FatVolume {
         }
         let cb = self.cluster_bytes();
         let mut written = 0usize;
-        self.for_each_cluster(e.first_cluster, size, |off| {
+        self.for_each_cluster(e.first_cluster, size, |off, _| {
             let take = core::cmp::min(cb, size - written);
             for i in 0..take {
                 out[written + i] = self.u8_at(off + i);
@@ -504,7 +577,7 @@ impl FatVolume {
         let to_read = core::cmp::min(out.len(), size - offset);
         let mut read_bytes = 0usize;
         let mut file_pos = 0usize;
-        self.for_each_cluster(first_cluster, size, |off| {
+        self.for_each_cluster(first_cluster, size, |off, _| {
             let clus_start = file_pos;
             let clus_end = file_pos + cb;
             let target_start = offset + read_bytes;
@@ -528,6 +601,79 @@ impl FatVolume {
         Ok(read_bytes)
     }
 
+    /// The cluster after `c` in its chain. The end is `ChainLoop`: who asks has
+    /// not come to the end of the file yet. One outside the volume is refused
+    /// here, as `read_run` does not look at each cluster of a run again.
+    fn next_cluster(&self, c: u32) -> Result<u32, FatError> {
+        let next = self.checked(Ok(self.fat_entry(c)))?;
+        if next >= EOC_MIN || next == FREE_CLUSTER {
+            return Err(FatError::ChainLoop);
+        }
+        self.cluster_offset(next)?;
+        Ok(next)
+    }
+
+    /// Like `read_file_offset`, for reading a large file piece by piece: `at`
+    /// remembers the place in the chain, which is not walked from its start
+    /// again, and clusters next to each other are read at once. Fewer bytes than
+    /// asked for before the end of the file: the rest cannot be read.
+    pub fn read_on(
+        &self,
+        first_cluster: u32,
+        size: u32,
+        at: &mut Cursor,
+        offset: usize,
+        out: &mut [u8],
+    ) -> Result<usize, FatError> {
+        let (size, cb) = (size as usize, self.cluster_bytes());
+        if size.div_ceil(cb) > self.count_of_clusters as usize {
+            return Err(FatError::ChainLoop); // longer than the volume
+        }
+        let want = out.len().min(size.saturating_sub(offset));
+        self.read_failed.set(false);
+        let mut done = 0;
+        while done < want {
+            match self.read_run(first_cluster, at, offset + done, &mut out[done..want]) {
+                Ok(n) => done += n,
+                Err(e) if done == 0 => return Err(e),
+                Err(_) => break, // the next call says what is wrong
+            }
+        }
+        Ok(done)
+    }
+
+    /// The part of `read_on` that lies in clusters next to each other. `out` is
+    /// not empty and does not go past the end of the file.
+    fn read_run(
+        &self,
+        first_cluster: u32,
+        at: &mut Cursor,
+        offset: usize,
+        out: &mut [u8],
+    ) -> Result<usize, FatError> {
+        let cb = self.cluster_bytes();
+        let (index, inside) = (offset / cb, offset % cb);
+        if at.cluster == 0 || at.index > index {
+            *at = Cursor {
+                index: 0,
+                cluster: first_cluster,
+            };
+        }
+        while at.index < index {
+            at.cluster = self.next_cluster(at.cluster)?;
+            at.index += 1;
+        }
+        let from = self.cluster_offset(at.cluster)? + inside;
+        let mut n = (cb - inside).min(out.len());
+        while n < out.len() && self.next_cluster(at.cluster) == Ok(at.cluster + 1) {
+            at.cluster += 1;
+            at.index += 1;
+            n = (n + cb).min(out.len());
+        }
+        self.storage.bytes(from, &mut out[..n])?;
+        Ok(n)
+    }
+
     /// Read file content starting at `offset` up to `out.len()` bytes.
     pub fn read_file_at(
         &self,
@@ -547,13 +693,36 @@ impl FatVolume {
         cluster: u32,
         f: &mut dyn FnMut(&FatEntry) -> bool,
     ) -> Result<(), FatError> {
+        self.read_dir_from(cluster, &mut { Cursor::START }, 0, &mut |e, _| f(e))
+    }
+
+    /// The same from slot number `start` on, a slot being 32 bytes. `f` is also
+    /// given the number of the slot after the entry, which is where to go on;
+    /// `at` remembers where in the chain that is.
+    pub fn read_dir_from(
+        &self,
+        cluster: u32,
+        at: &mut Cursor,
+        start: usize,
+        f: &mut dyn FnMut(&FatEntry, usize) -> bool,
+    ) -> Result<(), FatError> {
+        let slots = self.cluster_bytes() / DIRENT_SIZE;
+        if at.cluster == 0 || at.index * slots > start {
+            *at = Cursor { index: 0, cluster };
+        }
+        let (from, mut index) = (at.cluster, at.index);
+        let rest = DIR_MAX_BYTES.saturating_sub(index * self.cluster_bytes());
+
         let mut lfn_units = [0u16; LFN_MAX_UNITS];
         let mut lfn_have = 0usize; // units assembled so far
         let mut lfn_seq_expected = 0u8;
         let mut lfn_checksum = 0u8;
 
-        self.for_each_cluster(cluster, DIR_MAX_BYTES, |base| {
-            for slot in 0..self.cluster_bytes() / DIRENT_SIZE {
+        self.for_each_cluster(from, rest, |base, cluster| {
+            *at = Cursor { index, cluster };
+            let first_slot = index * slots;
+            index += 1;
+            for slot in start.saturating_sub(first_slot).min(slots)..slots {
                 let off = base + slot * DIRENT_SIZE;
                 let first = self.u8_at(off);
                 if first == 0x00 {
@@ -691,7 +860,7 @@ impl FatVolume {
                     e.name_len = w;
                 }
                 lfn_have = 0;
-                if f(&e) {
+                if f(&e, first_slot + slot + 1) {
                     return Ok(true);
                 }
             }
