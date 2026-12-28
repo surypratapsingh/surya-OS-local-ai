@@ -226,8 +226,10 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   into the kernel (`docs/logs/k6-16-direction-flag.log`). **K6-17:** programs read the files of a
   FAT32 pendrive below `/disk`, read-only, with the same bytes, listings and errors as on Linux, and
   llama.cpp loads its small test model from there (`docs/logs/k6-17-disk.log`; by hand,
-  `scripts/test-k6-disk.sh`). So a model no longer has to be part of the boot image; one of real size
-  has still not run, nor has a real pendrive been read. K6's own gate, the full suite, is open.
+  `scripts/test-k6-disk.sh`). So a model no longer has to be part of the boot image; no real pendrive
+  has been read. **K6-18:** programs may use AVX where the processor has it, and each thread keeps its
+  registers (`docs/logs/k6-18-avx.log`; check 8 tests it on every push).
+  One of real size has still not run. K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)
 

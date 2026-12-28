@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """K6-8 verdict: programs on Nucleus against the same files on Linux.
 
-The selftest image runs HELLO.ELF, FSPROBE.ELF, THREADS.ELF and SPAWN.ELF once, each mathd
+The selftest image runs HELLO.ELF, FSPROBE.ELF, THREADS.ELF and SPAWN.ELF once, VECTORS.ELF
+twice where the processor has AVX, each mathd
 test binary (*.TST) twice (one test thread, then four), and MATHD.ELF once per line of
 CLAIMS.TXT in ring 3, and prints their output between K6_RUN_BEGIN and
 K6_RUN_END (kernel/src/linuxselftest.rs). This runs the same files with the
@@ -42,6 +43,9 @@ ANY_ORDER = "@4"
 
 def settle(label: str, output: str) -> str:
     return "".join(sorted(output.splitlines(keepends=True))) if label.endswith(ANY_ORDER) else output
+
+
+NO_AVX = "linux gate:  SKIP vectors: this processor has no AVX"
 
 
 TESTS_OK = re.compile(r"^test result: ok\. (\d+) passed; 0 failed", re.M)
@@ -86,6 +90,9 @@ def linux_run(image: Path, argv: list[str], cwd: str | None = None) -> tuple[str
 
 def compare(name: str, log: str, linux: dict[str, tuple[str, str]], expected: list[bool]) -> list[str]:
     guest = guest_runs(log)
+    if NO_AVX in log.replace("\r\n", "\n").split("\n"):
+        linux = {label: run for label, run in linux.items() if not label.startswith("vectors")}
+        print(f"{name}: SKIP vectors: a processor without AVX")
     problems = [f"{name}: run {label} missing on Nucleus" for label in linux if label not in guest]
     problems += [f"{name}: unexpected run {label}" for label in guest if label not in linux]
     for label, want in linux.items():
@@ -146,6 +153,11 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as scratch:
         linux["spawn"] = linux_run(k6 / "SPAWN.ELF", ["spawn-probe"], scratch)
     linux["threads"] = linux_run(k6 / "THREADS.ELF", ["thread-probe"])
+    linux["vectors"] = linux_run(k6 / "VECTORS.ELF", ["vector-probe"])
+    linux["vectors-next"] = linux_run(k6 / "VECTORS.ELF", ["vector-probe", "after a program"])
+    if linux["vectors"][0] == "no AVX\n":
+        print("FAIL: K6-18 needs a Linux host whose processor has AVX")
+        return 1
     linux["hello"] = linux_run(k6 / "HELLO.ELF", ["hello-musl", "one", "two words"])
     problems: list[str] = []
     for log in logs:

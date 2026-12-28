@@ -1174,6 +1174,25 @@ fn run_programs() {
         .unwrap_or(CapSet::new());
         run_one("spawn", caps, spawn, &["spawn-probe"]);
     }
+    if let Some(vectors) = module("VECTORS.ELF") {
+        // Asked of the processor, not of fpu.rs: if that leaves AVX off by
+        // mistake, the program says so and the comparison with Linux fails.
+        let has = core::arch::x86_64::__cpuid(1).ecx;
+        if has & (1 << 26) != 0 && has & (1 << 28) != 0 {
+            let caps = CapSet::from_manifest(&[("fs:read", true), ("process:spawn", true)])
+                .unwrap_or(CapSet::new());
+            run_one("vectors", caps, vectors, &["vector-probe"]);
+            // The last program ended with every register full.
+            run_one(
+                "vectors-next",
+                caps,
+                vectors,
+                &["vector-probe", "after a program"],
+            );
+        } else {
+            sprintln!("linux gate:  SKIP vectors: this processor has no AVX");
+        }
+    }
     // mathd's own test binaries, unmodified: every module named *.TST.
     let mut tests = 0u64;
     for i in 0..limine::module_count() {

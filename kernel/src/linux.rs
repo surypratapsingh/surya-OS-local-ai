@@ -185,20 +185,6 @@ pub fn init() {
     }
 }
 
-/// x87, MMX and SSE registers as the System V ABI says a program starts
-/// (section 3.4.1: FCW 0x37F, MXCSR 0x1F80), and nothing of the last program
-/// left in them.
-pub fn reset_fpu() {
-    #[repr(align(16))]
-    struct Image([u8; 512]);
-    let mut image = Image([0; 512]);
-    image.0[0..2].copy_from_slice(&0x037Fu16.to_le_bytes());
-    image.0[24..28].copy_from_slice(&0x1F80u32.to_le_bytes());
-    unsafe {
-        core::arch::asm!("fxrstor [{}]", in(reg) image.0.as_ptr(), options(nostack, readonly));
-    }
-}
-
 /// Called with every TSS.rsp0 change, so both ways into ring 0 use the
 /// current process's kernel stack.
 pub fn set_kernel_stack(top: u64) {

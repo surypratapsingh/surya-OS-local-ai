@@ -168,7 +168,11 @@ for ENTRY in "${CASES[@]}"; do
   IMG="${ENTRY#*:}"; IMG="${IMG%:$MEDIA:$EXPECT_RC:$PATTERN}"
   run_case "SeaBIOS/$KIND" "$IMG" "$MEDIA" "$EXPECT_RC" "$PATTERN"
   if [ ${#UEFI_ARGS[@]} -gt 0 ]; then
-    run_case "OVMF/$KIND" "$IMG" "$MEDIA" "$EXPECT_RC" "$PATTERN" "${UEFI_ARGS[@]}"
+    # The selftest on two machines: an old one (BIOS, QEMU's default processor)
+    # and a new one (UEFI, every extension QEMU has, so also AVX: K6-18).
+    CPU=()
+    [ "$KIND" = selftest ] && CPU=(-cpu max)
+    run_case "OVMF/$KIND" "$IMG" "$MEDIA" "$EXPECT_RC" "$PATTERN" "${UEFI_ARGS[@]}" "${CPU[@]}"
   else
     echo "--- OVMF/EDK2 firmware not found; UEFI case skipped"
   fi

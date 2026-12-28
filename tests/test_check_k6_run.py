@@ -76,6 +76,16 @@ class CompareTests(unittest.TestCase):
                 self.assertEqual(len(same), problems)
                 self.assertEqual(len(self.problems(log, LINUX | {label: ("a\nc\n", "exit=0")})), 1)
 
+    def test_the_avx_runs_may_be_missing_only_where_the_kernel_says_why(self):
+        run = "K6_RUN_BEGIN vectors\r\nkept\r\nK6_RUN_END vectors exit=0\r\n"
+        linux = LINUX | {"vectors": ("kept\n", "exit=0")}
+        with_run, no_avx = LOG.replace("K6_RUN_DONE", run + "K6_RUN_DONE"), LOG.replace("K6_RUN_DONE", k6.NO_AVX + "\r\nK6_RUN_DONE")
+        self.assertEqual(self.problems(with_run, linux), [])
+        self.assertEqual(self.problems(no_avx, linux), [])
+        self.assertEqual(len(self.problems(LOG, linux)), 1)
+        self.assertEqual(len(self.problems(with_run.replace("kept", "lost"), linux)), 1)
+        self.assertEqual(len(self.problems(no_avx.replace("K6_RUN_DONE", run + "K6_RUN_DONE"), linux)), 1)
+
     def test_a_false_claim_verified_on_both_sides_is_still_a_problem(self):
         self.assertNotEqual(self.problems(LOG, expected=[False, False]), [])
 
