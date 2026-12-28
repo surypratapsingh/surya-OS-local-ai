@@ -1,0 +1,58 @@
+The UEFI boots of kernel/scripts/test-boot.sh did not run under UEFI (found and fixed 2026-12-28)
+
+WHAT WAS WRONG: the script looks for the UEFI firmware (OVMF, EDK2), puts QEMU's arguments for it into UEFI_ARGS, and
+then called run_case "OVMF/..." without them. So the cases OVMF/hdd and OVMF/selftest of check 8 booted the same way as
+the SeaBIOS ones, since the first commit (a57faf7, 2026-09-22). Every "PASS (OVMF/hdd)" and "PASS (OVMF/selftest)" in
+older logs is a second run under SeaBIOS. NOT affected: the OVMF boots of scripts/test-atomic-install.sh and
+scripts/test-recovery.sh, which do pass the arguments. They look for the boot marker only, so the self-test (threads,
+Linux programs, USB, fonts, sound) had never run under UEFI.
+
+WHAT CHANGED: the arguments are passed, and each case says which firmware it wants and looks for the line that EDK2
+writes on the serial port when it starts something ("BdsDxe: starting"), so the name cannot be wrong again.
+snapshot=on for the image and the pendrive: EDK2 without a place for its settings writes them on the disks it finds. One
+UEFI boot changed 1906 bytes of nova-selftest.hdd, and the pendrive is the committed kernel/src/fat32_corpus.img.
+UEFI cases get 10 seconds more, because the firmware takes about 3 of its own before it starts Limine (below).
+
+THE OLD MISTAKE PUT BACK (12 s limit, only nova.hdd):
+$ bash kernel/scripts/test-boot.sh | grep "FAIL\|PASS"
+    nova> PASS (SeaBIOS/hdd)
+    nova> FAIL (OVMF/hdd) — it ran under SeaBIOS
+
+THE FIXED SCRIPT, commit d5605df and this change, QEMU 8.2.2 without KVM, Ubuntu's ovmf 2024.02-2ubuntu0.10 (unpacked in
+a folder of its own, so in the copy that ran the path of OVMF.fd was changed):
+$ bash kernel/scripts/test-boot.sh | grep "PASS\|FAIL\|exit="
+--- SeaBIOS/hdd: exit=124 serial tail:
+    nova> PASS (SeaBIOS/hdd)
+--- OVMF/hdd: exit=124 serial tail:
+    nova> PASS (OVMF/hdd)
+--- SeaBIOS/selftest: exit=33 serial tail:
+PASS: 440.0 Hz tone verified by Goertzel filter
+PASS (SeaBIOS/selftest)
+--- OVMF/selftest: exit=33 serial tail:
+PASS: 440.0 Hz tone verified by Goertzel filter
+PASS (OVMF/selftest)
+$ grep -a "BdsDxe: starting" build/serial-OVMF-selftest.log
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+$ python3 tools/check-k6-run.py build/k6 build/serial-OVMF-selftest.log build/serial-SeaBIOS-selftest.log
+serial-OVMF-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+serial-OVMF-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+serial-OVMF-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+serial-SeaBIOS-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+The images and fat32_corpus.img had the same SHA-256 afterwards.
+
+THE TIME, both at once, seconds from the start of QEMU:
+bios 44.4: boot report 4.8, K6_RUN_BEGIN 11.2, K6_RUN_DONE 44.3
+uefi 47.0: BdsDxe: starting 2.8, boot report 7.5, K6_RUN_BEGIN 13.4, K6_RUN_DONE 46.9
+
+ALSO UNDER UEFI, by hand: the pendrive of K6-17 (docs/logs/k6-17-disk.log), whose controller the firmware uses first:
+uefi-mbr.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 mbr
+uefi-gpt.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 gpt
+
+CORRECTED: README.md, docs/roadmap.md, docs/hardware-matrix.md (row 2) and docs/release-v0.1.0-rc1.md named the wrong runs.
+Old logs are left as they are.
+NOT TESTED: real firmware, Secure Boot, the script on Windows (its firmware path is another one), the image nova.iso.

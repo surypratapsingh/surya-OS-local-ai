@@ -87,17 +87,24 @@ to_win() {
   command -v cygpath >/dev/null 2>&1 && cygpath -w "$1" 2>/dev/null || echo "$1"
 }
 
+# name (firmware/image) image media exit-code pattern [QEMU arguments for the firmware]
 run_case() {
   local name="$1" image="$2" media="$3" expect_rc="$4" pattern="$5"; shift 5
+  local limit="${NOVA_BOOT_TIMEOUT:-60}"
+  # EDK2 needs time of its own before it starts Limine: 3 s where a selftest
+  # boot takes 44 s (docs/logs/uefi-boots.log). The kernel gets no more than before.
+  [ "${name%%/*}" = OVMF ] && limit=$((limit + 10))
   # Per-case QEMU stderr capture: without it an empty-serial failure is
   # undiagnosable (the CI-1 lesson — 4 CI failures had zero evidence).
   local ERRLOG="$BUILD/qemu-stderr-${name//\//-}.log"
   local KEEP="$BUILD/serial-${name//\//-}.log"
   rm -f "$LOG" "$ERRLOG" "$KEEP"
   local img_arg="$(to_win "$image")"
+  # snapshot=on: EDK2 without a place for its settings writes them as a file on
+  # the disks it finds, and later stages check the image.
   local USB_ARGS=()
   if [ -f "$REPO_ROOT/kernel/src/fat32_corpus.img" ]; then
-    USB_ARGS=(-device qemu-xhci,id=xhci -drive "if=none,id=pendrive,format=raw,file=$(to_win "$REPO_ROOT/kernel/src/fat32_corpus.img")" -device usb-storage,bus=xhci.0,drive=pendrive)
+    USB_ARGS=(-device qemu-xhci,id=xhci -drive "if=none,id=pendrive,format=raw,snapshot=on,file=$(to_win "$REPO_ROOT/kernel/src/fat32_corpus.img")" -device usb-storage,bus=xhci.0,drive=pendrive)
   fi
   local AUDIO_ARGS=()
   local AUDIO_WAV="$BUILD/tone-${name//\//-}.wav"
@@ -105,8 +112,8 @@ run_case() {
   if [ "$expect_rc" -eq 33 ]; then
     AUDIO_ARGS=(-device intel-hda -device hda-output,audiodev=audio0 -audiodev "wav,id=audio0,path=$(to_win "$AUDIO_WAV")")
   fi
-  timeout "${NOVA_BOOT_TIMEOUT:-60}" "$QEMU_BIN" -M q35 -m 512M "$@" "${USB_ARGS[@]}" "${AUDIO_ARGS[@]}" \
-    -drive "file=$img_arg,$media" \
+  timeout "$limit" "$QEMU_BIN" -M q35 -m 512M "$@" "${USB_ARGS[@]}" "${AUDIO_ARGS[@]}" \
+    -drive "file=$img_arg,$media,snapshot=on" \
     -serial "file:$(to_win "$LOG")" -display none -no-reboot \
     -device isa-debug-exit,iobase=0x501,iosize=0x02 >"$ERRLOG" 2>&1
   local rc=$?
@@ -115,6 +122,14 @@ run_case() {
   cp "$LOG" "$KEEP" 2>/dev/null
   echo "--- $name: exit=$rc serial tail:"
   tail -6 "$LOG" 2>/dev/null | sed 's/^/    /'
+  # EDK2 says on the serial line what it starts, SeaBIOS says nothing there.
+  local firmware=SeaBIOS
+  grep -aq "BdsDxe: starting" "$LOG" && firmware=OVMF
+  if [ "$firmware" != "${name%%/*}" ]; then
+    echo "FAIL ($name) — it ran under $firmware"
+    FAILED=1
+    return
+  fi
   local case_failed=0
   if grep -q "$pattern" "$LOG" && [ "$rc" -eq "$expect_rc" ]; then
     if [ "$expect_rc" -eq 33 ]; then
@@ -153,7 +168,7 @@ for ENTRY in "${CASES[@]}"; do
   IMG="${ENTRY#*:}"; IMG="${IMG%:$MEDIA:$EXPECT_RC:$PATTERN}"
   run_case "SeaBIOS/$KIND" "$IMG" "$MEDIA" "$EXPECT_RC" "$PATTERN"
   if [ ${#UEFI_ARGS[@]} -gt 0 ]; then
-    run_case "OVMF/$KIND" "$IMG" "$MEDIA" "$EXPECT_RC" "$PATTERN"
+    run_case "OVMF/$KIND" "$IMG" "$MEDIA" "$EXPECT_RC" "$PATTERN" "${UEFI_ARGS[@]}"
   else
     echo "--- OVMF/EDK2 firmware not found; UEFI case skipped"
   fi

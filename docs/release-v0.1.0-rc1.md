@@ -16,7 +16,7 @@ Never ship `nova-selftest.hdd` to a user: its kernel can power the machine off o
 
 ## CI on 84828ed
 
-- `check` run 49102884539: `check: ALL PASSED`, 15 of 15 stages. Boots: SeaBIOS/hdd, OVMF/hdd, SeaBIOS/selftest, OVMF/selftest all PASS, 440 Hz tone verified on both selftests. Extract: `docs/logs/ci-49102884539-boot.log`.
+- `check` run 49102884539: `check: ALL PASSED`, 15 of 15 stages. Boots: SeaBIOS/hdd, OVMF/hdd, SeaBIOS/selftest, OVMF/selftest all PASS, 440 Hz tone verified on both selftests. Extract: `docs/logs/ci-49102884539-boot.log`. **Correction 2026-12-28:** the two `OVMF` boots of this list ran under SeaBIOS, because the script did not pass the UEFI firmware (`docs/logs/uefi-boots.log`). This image itself has not been booted under UEFI; images installed from the same kernel sources were, by the update tests of the same run (`split-root-committed/OVMF`, `installed-r2/OVMF`).
 - `repro` run 49102884522: Linux and Windows builds byte-identical (table above).
 - `mathd` run 47351953036 (on 1e58639): success. The `mathd/` tree is identical on 1e58639 and 84828ed (tree `952bfab`), so the workflow did not need to run again.
 

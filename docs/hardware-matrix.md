@@ -67,12 +67,15 @@ interactive keypress where a keyboard was attached.
 | # | Machine | Firmware | Mode | Secure Boot | Result | Evidence |
 |---|---------|----------|------|-------------|--------|----------|
 | 1 | QEMU x86_64 (dev host, Windows; QEMU version not recorded in the log) | SeaBIOS | BIOS | n/a (SeaBIOS has none) | PASS | `docs/logs/w2-check-full.log` stage 8, `SeaBIOS/hdd` + `SeaBIOS/selftest` |
-| 2 | QEMU x86_64 (dev host, Windows; QEMU version not recorded in the log) | OVMF (edk2) | UEFI | off — no keys enrolled in the test firmware | PASS | `docs/logs/w2-check-full.log` stage 8, `OVMF/hdd` + `OVMF/selftest` |
+| 2 | QEMU 8.2.2 x86_64 (cloud container, Linux) | OVMF (edk2) | UEFI | off — no keys enrolled in the test firmware | PASS | `docs/logs/uefi-boots.log` |
 | 3 | `<machine model>` | vendor firmware | BIOS | `<state>` | UNTESTED | — |
 | 4 | `<machine model>` | vendor firmware | UEFI | `<state>` | UNTESTED | — |
 | 5 | `<machine model>` | vendor firmware | UEFI | on, vendor keys | UNTESTED | — |
 
-The QEMU serial tails those rows cite, copied exactly from
+**Corrected 2026-12-28.** Row 2 used to cite the two `OVMF` cases below. They ran under
+SeaBIOS: the script never passed the UEFI firmware to QEMU (`docs/logs/uefi-boots.log`).
+
+The QEMU serial tails row 1 cites, copied exactly from
 `docs/logs/w2-check-full.log` stage 8 (commit `46771d6`, run 2026-09-24):
 
 ```
