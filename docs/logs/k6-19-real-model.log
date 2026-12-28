@@ -1,0 +1,93 @@
+K6-19: a real language model on Nucleus (2026-12-28)
+
+WHAT IS NEW: a trained model has answered on Nucleus for the first time. scripts/test-k6-model.sh downloads
+SmolLM2-135M-Instruct (Hugging Face, Q4_K_M, 105454144 bytes, Apache-2.0: that licence is stored with it), pinned by
+SHA-256 and never committed, puts it on a FAT32 pendrive image, and boots Nucleus with it. llama.cpp reads it from /disk.
+The oracle is Linux: the same programs, arguments and model file, in an otherwise empty root directory. The likeliest word
+is always taken, so every byte must be equal. Two equal failures would prove nothing, so tools/check-k6-model.py also
+asks for answers that only a trained model gives: Paris, and exactly Tokyo and Japan as JSON.
+
+$ bash scripts/test-k6-model.sh
+model image 1: QEMU exit=33 (33 = clean)
+model image 2: QEMU exit=33 (33 = clean)
+serial-model-1.log: model-text: 'The capital of France is Paris. Paris is a city that is known for its historical landmarks, art museums, fashion, and culture. It is' exit=0
+serial-model-1.log: model-text-avx: 'The capital of France is Paris. Paris is a city that is known for its historical landmarks, art museums, and cultural institutions. It is also' exit=0
+serial-model-1.log: 2 of 2 runs identical to Linux
+serial-model-2.log: model-chat: 'The capital of France is Paris. It is located in the northern part of the' exit=0
+serial-model-2.log: model-json: '{"city":"Tokyo","country":"Japan"} [end of text]' exit=0
+serial-model-2.log: 2 of 2 runs identical to Linux
+PASS: K6-19
+
+FAULTS PLANTED in the checker's input (tests/test_check_k6_model.py, in check.sh): another word, exit code, missing run,
+unknown run, unknown call, unfinished, leak, failed gate, and two equal wrong answers. All are problems.
+
+THE LIMIT OF 1 GiB: one memory request could be 1 GiB at most (MAX_RANGE in kernel/src/linux.rs), and llama.cpp asks for
+the whole model at once. So no model over 1 GiB could be loaded. It is 16 GiB now. By hand, not in a script:
+SmolLM2-1.7B-Instruct Q8_0, 1820414624 bytes, SHA-256
+0f3fb091804c48a561b42a4ca1be9ce2c353017187f74c48f52299cae790abe5, same catalogue, tag 1.7b-q8_0; -m 3G -cpu max, LLAMAVX.ELF,
+4 tokens after "The capital of France is":
+  before: E ggml_aligned_malloc: insufficient memory (attempted to allocate 1734.38 MB), exit=1
+  after:
+    The capital of France is Paris.
+    The
+    16.57.789.556 I common_perf_print:        load time =  212187.85 ms
+    16.57.789.612 I common_perf_print: prompt eval time =  483449.47 ms /     5 tokens (96689.89 ms per token,     0.01 tokens per second)
+    16.57.789.662 I common_perf_print:        eval time =  320861.69 ms /     3 runs   (106953.90 ms per token,     0.01 tokens per second)
+    K6_RUN_END big exit=0
+    K6_LISTED_DONE frames_free_before=769988 frames_free_after=769988
+  Linux writes the same words, at 3.33 tokens per second with one thread. Here each AVX2 instruction is imitated, so
+  these times say nothing about a real processor. This kernel did not yet have the skipping described below.
+
+A larger limit makes some calls longer, and interrupts are off during a call. So munmap now skips what has no page table,
+and mmap refuses at once what cannot fit, where it filled all memory first. Measured in QEMU without KVM, -m 512M, in
+thousands of ticks of a 2.1 GHz clock, each with the start and end of a small program:
+                                  before     now
+  munmap of 16 GiB of nothing     523704    1639
+  mmap of more than is free      1017043    1843
+Two checks were added to the gate. FAULTS PLANTED in the skipping, each alone: not aligned; 1 GiB where 2 MiB is right;
+everything skipped. All 3 fail "munmap of 8 GiB finds the one page mapped in it". NOT caught: mmap without the early
+refusal, because only its speed differs, and no test measures speed.
+
+THE REST, with this kernel:
+$ python3 tools/check-k6-run.py build/k6 build/serial-*-selftest.log
+serial-OVMF-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+serial-OVMF-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+serial-OVMF-selftest.log: 193 of 193 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+serial-SeaBIOS-selftest.log: SKIP vectors: a processor without AVX
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+serial-SeaBIOS-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+serial-SeaBIOS-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+$ bash scripts/test-k6-python.sh
+python image: QEMU exit=33 (33 = clean)
+serial-python.log: 3 of 3 Python runs identical to Linux (146 lines of output)
+PASS: K6-12
+$ bash scripts/test-k6-llama.sh
+llama image: QEMU exit=33 (33 = clean)
+serial-llama.log: 12 of 12 llama.cpp runs identical to Linux (3354 characters); 4 different texts from 4 runs with /dev/urandom; 6 different answers to a JSON schema
+PASS: K6-15
+$ bash scripts/test-k6-disk.sh
+Partition #1 contains a vfat signature.
+make-k6-disks: 1463 files; 'in pieces.bin' in 34/31/31 parts (mbr/gpt/plain)
+mbr: QEMU exit=33 (33 = clean)
+serial-disk-mbr.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 mbr
+gpt: QEMU exit=33 (33 = clean)
+serial-disk-gpt.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 gpt
+plain: QEMU exit=33 (33 = clean)
+serial-disk-plain.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 plain
+$ bash scripts/test-k6-novacore.sh
+novacore image 1: QEMU exit=33 (33 = clean)
+novacore image 2: QEMU exit=33 (33 = clean)
+novacore image 3: QEMU exit=33 (33 = clean)
+NovaCore on Nucleus: 569 tests from 38 of 38 files: 536 ok, 20 skipped, 13 not ok; 568 have the same verdict on Linux
+  2 not ok on Linux either: Word files need zlib, which this Python was built without
+  10 not ok on Linux either: its stand-in program is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+PASS: K6-13
+
+WHAT THIS DOES NOT SHOW: useful answers for NovaCore. This model is too small for it: on Linux, asked by NovaCore, it only
+repeats the instructions it was given. No real processor and no real pendrive took part. The speed on Nucleus on a real
+processor is not measured. Memory for a model is cleared with interrupts off, so while a large one loads, keys are not read.

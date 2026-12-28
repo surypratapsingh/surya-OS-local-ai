@@ -1,0 +1,60 @@
+K6-18: AVX registers for Linux programs on Nucleus (2026-12-28)
+
+WHAT IS NEW: kernel/src/fpu.rs turns AVX on where the processor has it (CR4.OSXSAVE, XCR0 = x87, SSE, AVX), and keeps the
+832 bytes of x87, SSE and AVX registers of each thread with XSAVE and XRSTOR. A program starts with fresh ones, now also
+Nucleus's own programs, which got what the last program had left in the SSE registers. Without AVX everything is as
+before, with FXSAVE. AVX-512 and AMX stay off, and programs are told so.
+
+WHY: llama.cpp with AVX2 is several times faster. On Linux, one thread of this machine's processor, SmolLM2-135M, the same
+source built both ways by scripts/build-k6-llama.sh (tokens per second: reading the prompt, writing):
+  LLAMA.ELF    SSE2             11.54    10.11
+  LLAMAVX.ELF  AVX2, FMA, F16C 113.13    50.17
+NovaCore's prompt with it took 75 s to answer with SSE2. NOT measured on Nucleus on a real processor. In QEMU without KVM
+AVX2 is not faster, because each instruction is imitated.
+
+THE TEST: kernel/user/vector-probe, on Nucleus and on Linux. Six threads each fill 16 AVX registers, an x87 register and
+both control words with their own values, and hold them while the others run, giving the processor up 2000 times or having
+it taken away by the timer. A program ends, and another becomes a new one with execve, with every register full: the next
+finds none of it. A new thread gets the control words of the one that made it.
+In CI: check 8 boots the self-test on an old machine (BIOS, no AVX: the probe is skipped, and the log says so) and on a new
+one (UEFI, -cpu max). Whether to skip is asked of the processor, not of fpu.rs.
+$ python3 tools/check-k6-run.py build/k6 avx.log old.log
+avx.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+avx.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+avx.log: 193 of 193 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+old.log: SKIP vectors: a processor without AVX
+old.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, one test thread
+old.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+old.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+
+FAULTS PLANTED, each alone, -cpu max. All 11 differ from Linux:
+  AVX left off; saved with FXSAVE; upper halves not saved; upper halves not restored; nothing restored at a switch;
+  registers kept over execve; registers kept for the next program; a program started with FXRSTOR as before; AVX not in
+  XCR0; MXCSR wrong at the start; a new thread without its creator's control words.
+  The last two were NOT caught by the first version of the probe. It now prints the control words.
+
+ALSO: the self-test boots with 6 GB of memory (-m 6G, UEFI, -cpu max), 1544174 pages free, exit=33. All tests before used
+512 MB to 1 GB, which leaves nothing above 4 GiB.
+
+THE REST, QEMU without KVM, with this kernel on processors without AVX:
+$ bash scripts/test-k6-python.sh
+serial-python.log: 3 of 3 Python runs identical to Linux (146 lines of output)
+PASS: K6-12
+$ bash scripts/test-k6-llama.sh
+serial-llama.log: 12 of 12 llama.cpp runs identical to Linux (3354 characters); 4 different texts from 4 runs with /dev/urandom; 6 different answers to a JSON schema
+PASS: K6-15
+$ bash scripts/test-k6-novacore.sh
+novacore image 1: QEMU exit=33 (33 = clean)
+novacore image 2: QEMU exit=33 (33 = clean)
+novacore image 3: QEMU exit=33 (33 = clean)
+NovaCore on Nucleus: 569 tests from 38 of 38 files: 535 ok, 20 skipped, 14 not ok; 567 have the same verdict on Linux
+  2 not ok on Linux either: Word files need zlib, which this Python was built without
+  10 not ok on Linux either: its stand-in program is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+FAIL: test_metamorph.TestMetamorphPart2.test_snapshot_id_collision_raises: ok on Linux, bad on Nucleus
+That one failure is not the kernel's: the test makes two snapshots and expects the same name, but the name holds the second
+(novacore/src/novacore/metamorph.py), and a new second began between them. The file run 6 more times on this kernel: 6 of 6
+ok, and the next full run, for K6-19, does not have it. The test is not changed: that is the owner's decision.
+
+NOT TESTED: a real processor. QEMU 8.2.2 without KVM does not raise unmasked SSE exceptions and has no AVX-512.

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# K6-15: build llama.cpp's llama-completion for Nucleus as build/k6-llama/LLAMA.ELF:
-# one static program with musl, for the CPU only and for x86-64 without
-# extensions (SSE2), because Nucleus keeps no AVX registers. The source is
-# unmodified but for one line, see FLUSH.
+# K6-15, K6-18: build llama.cpp's llama-completion for Nucleus, static with musl
+# and for the CPU only, twice: build/k6-llama/LLAMA.ELF for every x86-64
+# processor (SSE2), and LLAMAVX.ELF for one with AVX2, FMA, F16C and BMI2 (Intel
+# since 2013, AMD since 2015). The source is unmodified but for one line, see FLUSH.
 #
 # Downloads the source from PyPI: the source package of llama-cpp-python, which
 # carries a complete llama.cpp, pinned by SHA-256. Like the Python and the C
 # compiler of scripts/build-k6-python.sh it is used only to test the kernel and
-# not committed, and check.sh and CI do not run this. About 2 minutes on 4
-# CPUs; it does nothing if the result is already there. Needs cmake and ninja.
+# not committed, and check.sh and CI do not run this. About 4 minutes on 4
+# CPUs; it does nothing if the results are already there. Needs cmake and ninja.
 set -euo pipefail
 
 VERSION=0.3.38
@@ -17,7 +17,7 @@ SOURCE_SHA256=0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/build/k6-llama"
 [ "$(uname -sm)" = "Linux x86_64" ] || { echo "SKIP K6-15: llama.cpp is built on x86-64 Linux only"; exit 2; }
-if [ -f "$OUT/LLAMA.ELF" ]; then
+if [ -f "$OUT/LLAMA.ELF" ] && [ -f "$OUT/LLAMAVX.ELF" ]; then
   echo "build-k6-llama: already built: $OUT"
   exit 0
 fi
@@ -25,7 +25,7 @@ for tool in cmake ninja; do
   command -v "$tool" >/dev/null 2>&1 || { echo "SKIP K6-15: $tool not installed"; exit 2; }
 done
 bash "$ROOT/scripts/build-k6-python.sh" # brings the zig C++ compiler
-mkdir -p "$OUT/make"
+mkdir -p "$OUT"
 
 TARBALL="$OUT/llama_cpp_python-$VERSION.tar.gz"
 if [ ! -f "$TARBALL" ]; then
@@ -55,14 +55,21 @@ for tool in cc c++ ar ranlib; do
   chmod +x "$OUT/z$tool"
 done
 
-off() { for name in "$@"; do printf -- '-D%s=OFF\n' "$name"; done; }
-mapfile -t OFF < <(off BUILD_SHARED_LIBS GGML_NATIVE GGML_SSE42 GGML_AVX GGML_AVX2 GGML_FMA GGML_F16C GGML_BMI2 \
-  GGML_OPENMP GGML_LLAMAFILE LLAMA_BUILD_TESTS LLAMA_BUILD_SERVER LLAMA_BUILD_UI LLAMA_OPENSSL)
-cmake -S "$OUT/src/vendor/llama.cpp" -B "$OUT/make" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=x86_64 "${OFF[@]}" \
-  -DCMAKE_C_COMPILER="$OUT/zcc" -DCMAKE_CXX_COMPILER="$OUT/zc++" -DCMAKE_AR="$OUT/zar" -DCMAKE_RANLIB="$OUT/zranlib" \
-  -DCMAKE_C_FLAGS=-fno-sanitize=undefined -DCMAKE_CXX_FLAGS=-fno-sanitize=undefined \
-  -DCMAKE_EXE_LINKER_FLAGS="-static -no-pie -s" > "$OUT/cmake.log" 2>&1 || { tail -5 "$OUT/cmake.log"; exit 1; }
-cmake --build "$OUT/make" --target llama-completion > "$OUT/make.log" 2>&1 || { tail -5 "$OUT/make.log"; exit 1; }
-cp "$OUT/make/bin/llama-completion" "$OUT/LLAMA.ELF"
-ls -l "$OUT/LLAMA.ELF"
+all() { local value="$1" name; shift; for name in "$@"; do printf -- '-D%s=%s\n' "$name" "$value"; done; }
+mapfile -t OFF < <(all OFF BUILD_SHARED_LIBS GGML_NATIVE GGML_OPENMP GGML_LLAMAFILE LLAMA_BUILD_TESTS LLAMA_BUILD_SERVER \
+  LLAMA_BUILD_UI LLAMA_OPENSSL)
+build() { # name of the program, folder, ON or OFF for what the processor can
+  local make="$OUT/$2" extensions
+  [ ! -f "$OUT/$1" ] || return 0
+  mapfile -t extensions < <(all "$3" GGML_SSE42 GGML_AVX GGML_AVX2 GGML_FMA GGML_F16C GGML_BMI2)
+  cmake -S "$OUT/src/vendor/llama.cpp" -B "$make" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=x86_64 "${OFF[@]}" "${extensions[@]}" \
+    -DCMAKE_C_COMPILER="$OUT/zcc" -DCMAKE_CXX_COMPILER="$OUT/zc++" -DCMAKE_AR="$OUT/zar" -DCMAKE_RANLIB="$OUT/zranlib" \
+    -DCMAKE_C_FLAGS=-fno-sanitize=undefined -DCMAKE_CXX_FLAGS=-fno-sanitize=undefined \
+    -DCMAKE_EXE_LINKER_FLAGS="-static -no-pie -s" > "$make.cmake.log" 2>&1 || { tail -5 "$make.cmake.log"; exit 1; }
+  cmake --build "$make" --target llama-completion > "$make.log" 2>&1 || { tail -5 "$make.log"; exit 1; }
+  cp "$make/bin/llama-completion" "$OUT/$1"
+  ls -l "$OUT/$1"
+}
+build LLAMA.ELF make OFF
+build LLAMAVX.ELF make-avx ON

@@ -224,6 +224,28 @@ fn run_hostile() -> (u64, u64) {
         "munmap of the whole address space is refused",
     );
 
+    // p = mmap(0x240200000, 0x1000, 3, MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE);
+    // write to p; munmap(0x100001000, 8 GiB) == 0 or exit(1); write to p
+    let r = run_code(&[
+        0xb8, 0x9, 0x0, 0x0, 0x0, 0x48, 0xbf, 0x0, 0x0, 0x20, 0x40, 0x2, 0x0, 0x0, 0x0, 0xbe, 0x0,
+        0x10, 0x0, 0x0, 0xba, 0x3, 0x0, 0x0, 0x0, 0x41, 0xba, 0x32, 0x0, 0x0, 0x0, 0xf, 0x5, 0x48,
+        0x89, 0xc3, 0xc6, 0x3, 0x1, 0xb8, 0xb, 0x0, 0x0, 0x0, 0x48, 0xbf, 0x0, 0x10, 0x0, 0x0, 0x1,
+        0x0, 0x0, 0x0, 0x48, 0xbe, 0x0, 0x0, 0x0, 0x0, 0x2, 0x0, 0x0, 0x0, 0xf, 0x5, 0x85, 0xc0,
+        0x75, 0x3, 0xc6, 0x3, 0x1, 0xbf, 0x1, 0x0, 0x0, 0x0, 0xb8, 0x3c, 0x0, 0x0, 0x0, 0xf, 0x5,
+    ]);
+    check(
+        matches!(r, ProcessExitReason::Fault { vector: 14, cr2, .. } if cr2 == 0x2_4020_0000),
+        "munmap of 8 GiB finds the one page mapped in it",
+    );
+
+    // mmap(0, one page more than is free, 3, MAP_ANONYMOUS | MAP_PRIVATE)
+    let too_much = (pmm::frames_free() + 1) * linux::PAGE;
+    let r = one_call(CapSet::new(), 9, [0, too_much, 3, 0x22]);
+    check(
+        r == errno(12),
+        "mmap of more memory than there is is -ENOMEM",
+    );
+
     // mov eax, 158; mov edi, 0x1002; mov rsi, 1 << 63; syscall
     let r = rax_after(&[
         0xB8, 158, 0, 0, 0, 0xBF, 2, 0x10, 0, 0, 0x48, 0xBE, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x0F, 0x05,
@@ -1173,6 +1195,25 @@ fn run_programs() {
         ])
         .unwrap_or(CapSet::new());
         run_one("spawn", caps, spawn, &["spawn-probe"]);
+    }
+    if let Some(vectors) = module("VECTORS.ELF") {
+        // Asked of the processor, not of fpu.rs: if that leaves AVX off by
+        // mistake, the program says so and the comparison with Linux fails.
+        let has = core::arch::x86_64::__cpuid(1).ecx;
+        if has & (1 << 26) != 0 && has & (1 << 28) != 0 {
+            let caps = CapSet::from_manifest(&[("fs:read", true), ("process:spawn", true)])
+                .unwrap_or(CapSet::new());
+            run_one("vectors", caps, vectors, &["vector-probe"]);
+            // The last program ended with every register full.
+            run_one(
+                "vectors-next",
+                caps,
+                vectors,
+                &["vector-probe", "after a program"],
+            );
+        } else {
+            sprintln!("linux gate:  SKIP vectors: this processor has no AVX");
+        }
     }
     // mathd's own test binaries, unmodified: every module named *.TST.
     let mut tests = 0u64;

@@ -28,6 +28,7 @@ mod excselftest;
 mod fat;
 mod fatselftest;
 mod font;
+mod fpu;
 mod framebuffer;
 mod gdt;
 mod hda;
@@ -193,6 +194,7 @@ extern "sysv64" fn kmain(_boot_info: *const u64) -> ! {
     apic::init();
     // K6-8: the `syscall` instruction, for Linux programs.
     linux::init();
+    fpu::init();
 
     if autotest {
         // K3 FAT32 gate: mounts the corpus module and checks entries,

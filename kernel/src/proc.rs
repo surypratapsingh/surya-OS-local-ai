@@ -992,8 +992,8 @@ pub fn run_user_process(pid: usize) -> ProcessExitReason {
         switch_to(pid);
 
         let proc = &mut PROCESS_TABLE[pid];
+        crate::fpu::reset();
         if proc.linux {
-            crate::linux::reset_fpu();
             crate::linuxthread::begin(pid, proc.kstack_top);
         }
 

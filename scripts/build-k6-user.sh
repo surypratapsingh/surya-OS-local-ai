@@ -2,7 +2,7 @@
 # K6-8: build the static musl programs the selftest image runs in ring 3, into
 # build/k6/: HELLO.ELF (kernel/user/hello-musl),
 # FSPROBE.ELF (kernel/user/fs-probe), THREADS.ELF (kernel/user/thread-probe),
-# SPAWN.ELF (kernel/user/spawn-probe),
+# SPAWN.ELF (kernel/user/spawn-probe), VECTORS.ELF (kernel/user/vector-probe),
 # MATHD.ELF (mathd-cli, sources
 # unchanged), mathd's test binaries (*.TST) and the files
 # they read, CLAIMS.TXT and expected.txt (tools/gen-k6-claims.py).
@@ -35,11 +35,14 @@ cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-ta
 cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
   --manifest-path kernel/user/spawn-probe/Cargo.toml
 cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
+  --manifest-path kernel/user/vector-probe/Cargo.toml
+cargo build --quiet --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \
   --manifest-path mathd/Cargo.toml --bin mathd-cli
 cp "$ROOT/build/k6-target/$TARGET/release/hello-musl" "$OUT/HELLO.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/fs-probe" "$OUT/FSPROBE.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/thread-probe" "$OUT/THREADS.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/spawn-probe" "$OUT/SPAWN.ELF"
+cp "$ROOT/build/k6-target/$TARGET/release/vector-probe" "$OUT/VECTORS.ELF"
 cp "$ROOT/build/k6-target/$TARGET/release/mathd-cli" "$OUT/MATHD.ELF"
 # All of mathd's test binaries.
 cargo test --quiet --no-run --release --target "$TARGET" --target-dir "$ROOT/build/k6-target" \

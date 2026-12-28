@@ -5,7 +5,7 @@
 //! (`proc::run_user_process` returns when the first one has ended, which also
 //! ends all others), so there is one thread table. The process slot in proc.rs keeps
 //! what threads share: address space, capabilities, files. A slot here keeps
-//! what they do not: kernel stack, FS base, x87/SSE registers, waiting state.
+//! what they do not: kernel stack, FS base, x87/SSE/AVX registers, waiting state.
 //!
 //! Switching happens on kernel stacks: a thread that gives up the CPU stops
 //! inside `switch_stack` and carries on from there. Interrupts are off in the
@@ -22,6 +22,7 @@
 //! groups, priority inheritance, more than one CPU.
 
 use crate::cap::Resource;
+use crate::fpu;
 use crate::linux::{EACCES, EAGAIN, ECHILD, EFAULT, EINVAL, ENOSYS, EPERM, ESRCH};
 use crate::proc::{self, ProcessExitReason, ProcessState};
 use core::ptr::{addr_of, addr_of_mut};
@@ -57,10 +58,6 @@ enum State {
     Waiting,
 }
 
-#[repr(C, align(16))]
-#[derive(Clone, Copy)]
-struct Fpu([u8; 512]);
-
 #[derive(Clone, Copy)]
 struct Thread {
     state: State,
@@ -76,7 +73,7 @@ struct Thread {
     wait_mask: u32,
     deadline: u64,
     timed_out: bool,
-    fpu: Fpu,
+    fpu: fpu::Registers,
 }
 
 const EMPTY: Thread = Thread {
@@ -92,7 +89,7 @@ const EMPTY: Thread = Thread {
     wait_mask: 0,
     deadline: NEVER,
     timed_out: false,
-    fpu: Fpu([0; 512]),
+    fpu: fpu::EMPTY,
 };
 
 static mut THREADS: [Thread; MAX_THREADS] = [EMPTY; MAX_THREADS];
@@ -248,9 +245,9 @@ fn switch(to: usize) {
     unsafe {
         let prev = &mut *addr_of_mut!(THREADS[from]);
         prev.fs_base = proc::rdmsr(proc::MSR_FS_BASE);
-        core::arch::asm!("fxsave [{}]", in(reg) prev.fpu.0.as_mut_ptr(), options(nostack));
+        fpu::save(&mut prev.fpu);
         CURRENT = to;
-        core::arch::asm!("fxrstor [{}]", in(reg) next.fpu.0.as_ptr(), options(nostack, readonly));
+        fpu::restore(&next.fpu);
         proc::wrmsr(proc::MSR_FS_BASE, next.fs_base);
         if next.pid != proc::current_pid() {
             proc::set_current_pid(next.pid);
@@ -388,7 +385,7 @@ fn new_thread(pid: usize, tid: u32, stack: Option<u64>) -> Option<&'static mut T
     child.kstack_top = top;
     unsafe {
         child.fs_base = proc::rdmsr(proc::MSR_FS_BASE);
-        core::arch::asm!("fxsave [{}]", in(reg) child.fpu.0.as_mut_ptr(), options(nostack));
+        fpu::save(&mut child.fpu);
         let frame = top - ENTRY_FRAME;
         core::ptr::copy_nonoverlapping(
             (parent.kstack_top - ENTRY_FRAME) as *const u64,
@@ -467,7 +464,7 @@ pub fn start_image(cr3: u64, entry: u64, rsp: u64) {
         *frame.add(14) = 0x202;
         *frame.add(15) = rsp;
     }
-    crate::linux::reset_fpu();
+    fpu::reset();
 }
 
 pub fn gettid() -> i64 {
