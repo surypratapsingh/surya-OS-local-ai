@@ -1122,6 +1122,34 @@ Piper are the better-quality options.
 > two models and the transcript is committed. The gate is zero wrong actions on
 > the capabilities that run without confirmation; accuracy alone is not.
 
+## N3b · Act only when two routers agree — lead (claude)
+
+NOVA's own model and a general model make different mistakes. On the N3 set,
+which this idea came from, Qwen3.5 0.8B alone gave 39 answers that would act
+wrongly without asking, NOVA's own model 4, and the two together 0.
+
+> **Rule.** NOVA's own model (`intent/`) answers first. If it says chat, it is
+> chat. If it names an action, a second router, a general model, gets the same
+> prompt. NOVA acts only if both give the same action with the same arguments
+> (`same_answer`). Anything else, also a second router that fails, is chat.
+>
+> **Fixed on 2026-12-28, before any router was scored on the new set:**
+> 1. `novacore/eval/commands2.jsonl`, 208 lines written by hand by the lead (64
+>    commands, 144 chat), committed with this text. No line repeats one of the
+>    earlier sets, the generated data or the prompt's examples.
+> 2. The second model is chosen on the N3 set (`commands.jsonl`) only, among
+>    Qwen3.5 0.8B, 2B, 4B and 9B, all Q4_K_M: fewest answers that would act
+>    wrongly without asking, then most lines right, then the smaller file.
+> 3. **Gate**, measured once, on `commands2.jsonl`: no wrong and no false action
+>    that would run without asking (as in N3), and at least 70% of the commands
+>    right, so that a router that never acts does not pass. `intent/data/test6.jsonl`,
+>    which neither model nor this rule was tuned on, is reported next to it.
+>
+> **Done when** the rule is in `novacore/src/novacore/router.py` with tests, the
+> planted breaks are caught, and the log says whether the gate is met. The
+> default stays: no router, and `confirm_all_actions = true`. N3 itself stays
+> open: it asks for the owner's computer.
+
 ## N4 · NOVA's own command model, trained from scratch — lead (claude)
 
 The owner asked on 2026-10-31 for the lead to "do the most difficult part: make

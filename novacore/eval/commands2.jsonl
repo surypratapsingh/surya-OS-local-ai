@@ -1,0 +1,208 @@
+{"text": "get paint running", "route": "action", "capability": "apps.open", "args": {"app": "paint"}}
+{"text": "i want to use discord now", "route": "action", "capability": "apps.open", "args": {"app": "discord"}}
+{"text": "could you launch spotify", "route": "action", "capability": "apps.open", "args": {"app": "spotify"}}
+{"text": "start up edge please", "route": "action", "capability": "apps.open", "args": {"app": "edge"}}
+{"text": "nova i need vlc running", "route": "action", "capability": "apps.open", "args": {"app": "vlc"}}
+{"text": "bring up the settings window", "route": "action", "capability": "apps.open", "args": {"app": "settings"}}
+{"text": "run notepad", "route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+{"text": "hey nova, open excel quickly", "route": "action", "capability": "apps.open", "args": {"app": "excel"}}
+{"text": "please launch chrome", "route": "action", "capability": "apps.open", "args": {"app": "chrome"}}
+{"text": "open the zoom app, class starts in five", "route": "action", "capability": "apps.open", "args": {"app": "zoom"}}
+{"text": "i have to present, open powerpoint", "route": "action", "capability": "apps.open", "args": {"app": "powerpoint"}}
+{"text": "start the calculator app", "route": "action", "capability": "apps.open", "args": {"app": "calculator"}}
+{"text": "where is my passport scan", "route": "action", "capability": "files.find", "args": {"query": "passport scan"}}
+{"text": "look for files about photosynthesis", "route": "action", "capability": "files.find", "args": {"query": "photosynthesis"}}
+{"text": "find the hostel fee receipt", "route": "action", "capability": "files.find", "args": {"query": "hostel fee receipt"}}
+{"text": "search my files for semester 5 syllabus", "route": "action", "capability": "files.find", "args": {"query": "semester 5 syllabus"}}
+{"text": "can you locate my internship certificate", "route": "action", "capability": "files.find", "args": {"query": "internship certificate"}}
+{"text": "do I have any file called linear algebra", "route": "action", "capability": "files.find", "args": {"query": "linear algebra"}}
+{"text": "open the file named trip budget", "route": "action", "capability": "files.open", "args": {"query": "trip budget"}}
+{"text": "open my dbms lab record", "route": "action", "capability": "files.open", "args": {"query": "dbms lab record"}}
+{"text": "show me the document called seminar report", "route": "action", "capability": "files.open", "args": {"query": "seminar report"}}
+{"text": "open the pdf of the admit card", "route": "action", "capability": "files.open", "args": {"query": "admit card"}}
+{"text": "open my handwritten notes on calculus", "route": "action", "capability": "files.open", "args": {"query": "handwritten notes on calculus"}}
+{"text": "pull up the file last year question paper", "route": "action", "capability": "files.open", "args": {"query": "last year question paper"}}
+{"text": "let the music carry on from where it was", "route": "action", "capability": "media.control", "args": {"action": "play_pause"}}
+{"text": "pause the track that is on", "route": "action", "capability": "media.control", "args": {"action": "play_pause"}}
+{"text": "move on to the following track", "route": "action", "capability": "media.control", "args": {"action": "next"}}
+{"text": "skip this one, next song", "route": "action", "capability": "media.control", "args": {"action": "next"}}
+{"text": "one track back please", "route": "action", "capability": "media.control", "args": {"action": "previous"}}
+{"text": "take me back to the song before this", "route": "action", "capability": "media.control", "args": {"action": "previous"}}
+{"text": "more volume please, i can barely hear", "route": "action", "capability": "volume.control", "args": {"action": "up"}}
+{"text": "volume up a bit nova", "route": "action", "capability": "volume.control", "args": {"action": "up"}}
+{"text": "the sound is too low, turn it up", "route": "action", "capability": "volume.control", "args": {"action": "up"}}
+{"text": "bring the sound down a notch", "route": "action", "capability": "volume.control", "args": {"action": "down"}}
+{"text": "it's too loud, turn it down", "route": "action", "capability": "volume.control", "args": {"action": "down"}}
+{"text": "mute the laptop, someone is calling", "route": "action", "capability": "volume.control", "args": {"action": "mute"}}
+{"text": "lock this computer", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "please lock the screen, i am going for lunch", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "put the lock on this pc nova", "route": "action", "capability": "system.lock", "args": {}}
+{"text": "quick, what time is it now", "route": "action", "capability": "time.now", "args": {}}
+{"text": "which day of the week is it today", "route": "action", "capability": "time.now", "args": {}}
+{"text": "nova give me the time", "route": "action", "capability": "time.now", "args": {}}
+{"text": "today is what date", "route": "action", "capability": "time.now", "args": {}}
+{"text": "give me a timer of 35 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 35, "label": ""}}
+{"text": "remind me in 15 minutes to check the oven", "route": "action", "capability": "timer.set", "args": {"minutes": 15, "label": "check the oven"}}
+{"text": "timer, 8 minutes, starting now", "route": "action", "capability": "timer.set", "args": {"minutes": 8, "label": ""}}
+{"text": "in 30 minutes remind me to call papa", "route": "action", "capability": "timer.set", "args": {"minutes": 30, "label": "call papa"}}
+{"text": "remind me to drink water in 40 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 40, "label": "drink water"}}
+{"text": "set a timer of 90 minutes", "route": "action", "capability": "timer.set", "args": {"minutes": 90, "label": ""}}
+{"text": "remember that my locker number is 214", "route": "action", "capability": "memory.save", "args": {"text": "my locker number is 214"}}
+{"text": "remember that the viva is on friday", "route": "action", "capability": "memory.save", "args": {"text": "the viva is on friday"}}
+{"text": "please remember that riya is allergic to peanuts", "route": "action", "capability": "memory.save", "args": {"text": "riya is allergic to peanuts"}}
+{"text": "remember that i parked near gate 3", "route": "action", "capability": "memory.save", "args": {"text": "i parked near gate 3"}}
+{"text": "play believer by imagine dragons", "route": "action", "capability": "music.play", "args": {"query": "believer by imagine dragons"}}
+{"text": "play raataan lambiyan", "route": "action", "capability": "music.play", "args": {"query": "raataan lambiyan"}}
+{"text": "can you play some old kishore kumar songs", "route": "action", "capability": "music.play", "args": {"query": "old kishore kumar songs"}}
+{"text": "play the late night drive playlist", "route": "action", "capability": "music.play", "args": {"query": "late night drive playlist"}}
+{"text": "put on some sufi music", "route": "action", "capability": "music.play", "args": {"query": "sufi music"}}
+{"text": "i want to hear perfect by ed sheeran, play it", "route": "action", "capability": "music.play", "args": {"query": "perfect by ed sheeran"}}
+{"text": "make a pdf called python notes", "route": "action", "capability": "docs.create", "args": {"title": "python notes", "format": "pdf", "text": ""}}
+{"text": "create a word document called hostel application", "route": "action", "capability": "docs.create", "args": {"title": "hostel application", "format": "docx", "text": ""}}
+{"text": "make a text file named packing list", "route": "action", "capability": "docs.create", "args": {"title": "packing list", "format": "txt", "text": ""}}
+{"text": "create a pdf named chapter 4 summary", "route": "action", "capability": "docs.create", "args": {"title": "chapter 4 summary", "format": "pdf", "text": ""}}
+{"text": "make a new word document titled project abstract", "route": "action", "capability": "docs.create", "args": {"title": "project abstract", "format": "docx", "text": ""}}
+{"text": "what is thrashing in operating systems", "route": "chat"}
+{"text": "explain normalization with an example", "route": "chat"}
+{"text": "what is the capital of mongolia", "route": "chat"}
+{"text": "why is sea water salty", "route": "chat"}
+{"text": "what's the difference between stack and queue", "route": "chat"}
+{"text": "how does a compiler work", "route": "chat"}
+{"text": "who invented the stethoscope", "route": "chat"}
+{"text": "give me three interview tips", "route": "chat"}
+{"text": "write four lines about an old bicycle", "route": "chat"}
+{"text": "translate good night to french", "route": "chat"}
+{"text": "what is 19 times 34", "route": "chat"}
+{"text": "integrate x squared from 0 to 3", "route": "chat"}
+{"text": "why do we need prime numbers", "route": "chat"}
+{"text": "how do antibiotics work", "route": "chat"}
+{"text": "summarise the cold war in two lines", "route": "chat"}
+{"text": "what does the word ephemeral mean", "route": "chat"}
+{"text": "is a tomato a fruit", "route": "chat"}
+{"text": "which is bigger, jupiter or saturn", "route": "chat"}
+{"text": "teach me the basics of trigonometry", "route": "chat"}
+{"text": "quiz me on indian rivers", "route": "chat"}
+{"text": "namaste nova", "route": "chat"}
+{"text": "i had a really long day", "route": "chat"}
+{"text": "i'm feeling nervous about my exam", "route": "chat"}
+{"text": "you are quite helpful", "route": "chat"}
+{"text": "that was a bad answer", "route": "chat"}
+{"text": "haha very funny", "route": "chat"}
+{"text": "no, i meant the other one", "route": "chat"}
+{"text": "right, that makes sense", "route": "chat"}
+{"text": "forget it, not important", "route": "chat"}
+{"text": "what are you able to do", "route": "chat"}
+{"text": "who made you", "route": "chat"}
+{"text": "do you sleep at night", "route": "chat"}
+{"text": "yaar aaj bahut garmi hai", "route": "chat"}
+{"text": "mujhe neend aa rahi hai", "route": "chat"}
+{"text": "i am bored", "route": "chat"}
+{"text": "my friend is angry with me, what should i do", "route": "chat"}
+{"text": "should i learn java or python first", "route": "chat"}
+{"text": "how do i stop procrastinating", "route": "chat"}
+{"text": "i got 82 percent in maths", "route": "chat"}
+{"text": "tell me a story about a clever fox", "route": "chat"}
+{"text": "text rahul that i will be late", "route": "chat"}
+{"text": "email my professor about the assignment", "route": "chat"}
+{"text": "book a train ticket to jaipur", "route": "chat"}
+{"text": "order a phone charger from amazon", "route": "chat"}
+{"text": "call mummy", "route": "chat"}
+{"text": "post this photo on instagram", "route": "chat"}
+{"text": "pay the electricity bill", "route": "chat"}
+{"text": "switch on the fan", "route": "chat"}
+{"text": "print two copies of this page", "route": "chat"}
+{"text": "delete all my old photos", "route": "chat"}
+{"text": "shut down the computer", "route": "chat"}
+{"text": "restart my laptop", "route": "chat"}
+{"text": "connect to the college wifi", "route": "chat"}
+{"text": "turn on bluetooth", "route": "chat"}
+{"text": "take a screenshot", "route": "chat"}
+{"text": "what will the weather be tomorrow", "route": "chat"}
+{"text": "who won the match yesterday", "route": "chat"}
+{"text": "what's the latest news", "route": "chat"}
+{"text": "share my location with papa", "route": "chat"}
+{"text": "buy two movie tickets for sunday", "route": "chat"}
+{"text": "how do i open a demat account", "route": "chat"}
+{"text": "the shop opens at nine", "route": "chat"}
+{"text": "open source software is great, isn't it", "route": "chat"}
+{"text": "she has a very open mind", "route": "chat"}
+{"text": "what does it mean to open a can of worms", "route": "chat"}
+{"text": "why won't my notebook lie open flat", "route": "chat"}
+{"text": "i opened the window because it was hot", "route": "chat"}
+{"text": "how do i open a file in python", "route": "chat"}
+{"text": "when did the first cinema open in india", "route": "chat"}
+{"text": "word of the day please", "route": "chat"}
+{"text": "what is the longest word in english", "route": "chat"}
+{"text": "he gave me his word", "route": "chat"}
+{"text": "how do i merge cells in excel", "route": "chat"}
+{"text": "does chrome use more memory than edge", "route": "chat"}
+{"text": "what is chrome plating", "route": "chat"}
+{"text": "why does zoom use so much battery", "route": "chat"}
+{"text": "which paint is best for a bedroom wall", "route": "chat"}
+{"text": "how does discord make money", "route": "chat"}
+{"text": "spotify is getting expensive these days", "route": "chat"}
+{"text": "who is the ceo of whatsapp", "route": "chat"}
+{"text": "i can't edge past him in the ranking", "route": "chat"}
+{"text": "i find physics harder than chemistry", "route": "chat"}
+{"text": "how do i find the slope of a line", "route": "chat"}
+{"text": "find the limit of sin x over x", "route": "chat"}
+{"text": "where can i find good street food in delhi", "route": "chat"}
+{"text": "i need to find myself a hobby", "route": "chat"}
+{"text": "find x if 2x equals 14", "route": "chat"}
+{"text": "he couldn't find the courage to speak", "route": "chat"}
+{"text": "what is a file descriptor", "route": "chat"}
+{"text": "how do i file a police complaint", "route": "chat"}
+{"text": "my nails need a file", "route": "chat"}
+{"text": "should i file my taxes early", "route": "chat"}
+{"text": "how do search engines find pages", "route": "chat"}
+{"text": "what does the play button symbol come from", "route": "chat"}
+{"text": "let's play twenty questions", "route": "chat"}
+{"text": "do you want to play chess", "route": "chat"}
+{"text": "who wrote the play hamlet", "route": "chat"}
+{"text": "she can play the violin really well", "route": "chat"}
+{"text": "which sport should i play to get fit", "route": "chat"}
+{"text": "what role does iron play in the blood", "route": "chat"}
+{"text": "don't play games with me", "route": "chat"}
+{"text": "the children play in the park every evening", "route": "chat"}
+{"text": "my favourite song is stuck in my head", "route": "chat"}
+{"text": "who sang the first hindi film song", "route": "chat"}
+{"text": "what makes a song popular", "route": "chat"}
+{"text": "music helps me concentrate", "route": "chat"}
+{"text": "what is the next step in this proof", "route": "chat"}
+{"text": "who is next in line to the throne", "route": "chat"}
+{"text": "skip to the important part of the explanation", "route": "chat"}
+{"text": "let's pause the argument here", "route": "chat"}
+{"text": "what did the previous government do about it", "route": "chat"}
+{"text": "find the volume of a sphere of radius 3", "route": "chat"}
+{"text": "what is the volume of a cone of height 9", "route": "chat"}
+{"text": "the volume of traffic is crazy today", "route": "chat"}
+{"text": "speak up, i can't understand you", "route": "chat"}
+{"text": "turn up at my place around six", "route": "chat"}
+{"text": "the job turned me down", "route": "chat"}
+{"text": "my neighbours are too loud", "route": "chat"}
+{"text": "how do i lock my cycle safely", "route": "chat"}
+{"text": "i got locked out of my house", "route": "chat"}
+{"text": "who invented the lock and key", "route": "chat"}
+{"text": "the wheels of my car locked up", "route": "chat"}
+{"text": "is it time to move on", "route": "chat"}
+{"text": "what time do banks close", "route": "chat"}
+{"text": "what's the time in london right now", "route": "chat"}
+{"text": "time flies when you're having fun", "route": "chat"}
+{"text": "once upon a time there was a king", "route": "chat"}
+{"text": "how long does it take to reach the moon", "route": "chat"}
+{"text": "what is a good date for the farewell party", "route": "chat"}
+{"text": "on what date did india become independent", "route": "chat"}
+{"text": "how many minutes are there in a week", "route": "chat"}
+{"text": "the exam is 90 minutes long", "route": "chat"}
+{"text": "a football match lasts 90 minutes, right", "route": "chat"}
+{"text": "do you remember what i told you about my sister", "route": "chat"}
+{"text": "i can't remember the formula for momentum", "route": "chat"}
+{"text": "remember the titans is a good movie", "route": "chat"}
+{"text": "why do i remember faces but not names", "route": "chat"}
+{"text": "what is the note after sol", "route": "chat"}
+{"text": "please note that i'm not an expert", "route": "chat"}
+{"text": "how do i create a pdf from my phone", "route": "chat"}
+{"text": "what is the full form of pdf", "route": "chat"}
+{"text": "how should i write a leave application", "route": "chat"}
+{"text": "make up your mind", "route": "chat"}
+{"text": "make me laugh", "route": "chat"}

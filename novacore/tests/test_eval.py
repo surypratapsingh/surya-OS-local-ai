@@ -155,19 +155,23 @@ class CrossCheckTests(unittest.TestCase):
 
 
 class CommandSetTests(unittest.TestCase):
+    SET = "commands.jsonl"
+    STATED = {"apps.open": 12, "files.find": 6, "files.open": 5, "media.control": 6, "volume.control": 6,
+              "system.lock": 3, "time.now": 3, "timer.set": 6, "memory.save": 4, "music.play": 7,
+              "docs.create": 6, "chat": 56}  # novacore/eval/README.md
+    LINES = 120
+    EARLIER = ("test.jsonl", "test2.jsonl", "test3.jsonl", "dev-hand.jsonl")
+
     def setUp(self) -> None:
-        self.rows = run_eval.load_rows(EVAL / "commands.jsonl")
+        self.rows = run_eval.load_rows(EVAL / self.SET)
         self.apps = json.loads((EVAL / "apps.json").read_text(encoding="utf-8"))["apps"]
 
     def test_counts_match_the_readme(self) -> None:
-        stated = {"apps.open": 12, "files.find": 6, "files.open": 5, "media.control": 6, "volume.control": 6,
-                  "system.lock": 3, "time.now": 3, "timer.set": 6, "memory.save": 4, "music.play": 7,
-                  "docs.create": 6, "chat": 56}  # novacore/eval/README.md
         counted: dict[str, int] = {}
         for row in self.rows:
             counted[row.get("capability", "chat")] = counted.get(row.get("capability", "chat"), 0) + 1
-        self.assertEqual(stated, counted)
-        self.assertEqual(120, len(self.rows))
+        self.assertEqual(self.STATED, counted)
+        self.assertEqual(self.LINES, len(self.rows))
 
     def test_every_expected_action_passes_the_brokers_rules_and_no_line_is_a_prompt_example(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -187,13 +191,24 @@ class CommandSetTests(unittest.TestCase):
 
     def test_no_line_repeats_an_earlier_set_or_the_generated_data(self) -> None:
         earlier: set[str] = set()
-        for name in ("test.jsonl", "test2.jsonl", "test3.jsonl", "dev-hand.jsonl"):
+        for name in self.EARLIER:
             for line in (ROOT / "intent" / "data" / name).read_text(encoding="utf-8").splitlines():
                 earlier.add(json.loads(line)["text"].casefold().strip())
         for name in ("train.tsv", "dev.tsv"):
             for line in (ROOT / "intent" / "data" / name).read_text(encoding="utf-8").splitlines():
                 earlier.add(line.split("\t")[1].casefold().strip())
         self.assertEqual(set(), {row["text"].casefold().strip() for row in self.rows} & earlier)
+
+
+class SecondCommandSetTests(CommandSetTests):
+    """The set of work order N3b, against every set before it."""
+
+    SET = "commands2.jsonl"
+    STATED = {"apps.open": 12, "files.find": 6, "files.open": 6, "media.control": 6, "volume.control": 6,
+              "system.lock": 3, "time.now": 4, "timer.set": 6, "memory.save": 4, "music.play": 6,
+              "docs.create": 5, "chat": 144}  # novacore/eval/README.md
+    LINES = 208
+    EARLIER = (*CommandSetTests.EARLIER, "test4.jsonl", "test5.jsonl", "test6.jsonl", "../../novacore/eval/commands.jsonl")
 
 
 if __name__ == "__main__":
