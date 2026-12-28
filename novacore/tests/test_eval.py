@@ -39,13 +39,14 @@ run_eval = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(run_eval)  # type: ignore[union-attr]
 
 
-def _config(folder: Path, router: list[str]) -> Path:
+def _config(folder: Path, router: list[str], second: list[str] | None = None) -> Path:
     path = folder / "config.toml"
     path.write_text(
         f"[model]\ncommand = {json.dumps([sys.executable, str(HERE / 'fake_runner.py')])}\n"
         "timeout_seconds = 10\nmax_output_chars = 1000\n\n"
         f"[router]\ncommand = {json.dumps(router)}\nuse_stdin = true\ntimeout_seconds = 60\nmax_output_chars = 2000\n\n"
-        "[conversation]\nhistory_turns = 2\nmemory_results = 2\n\n[storage]\nstate_dir = \"state\"\n",
+        + (f"[second_router]\ncommand = {json.dumps(second)}\ntimeout_seconds = 60\nmax_output_chars = 2000\n\n" if second else "")
+        + "[conversation]\nhistory_turns = 2\nmemory_results = 2\n\n[storage]\nstate_dir = \"state\"\n",
         encoding="utf-8",
     )
     return path
@@ -125,6 +126,27 @@ class HandCountedTests(unittest.TestCase):
                               "--limit", "5"])
         self.assertEqual(0, status)  # the first five lines are all right
         self.assertIn("(5 lines; PARTIAL: the first 5 of 11)", text)
+
+    def test_a_second_router_takes_actions_away(self) -> None:
+        # The STUB names an action the parser takes for 9 of the 11 lines (4 right, 3 false, 2 wrong), chat for
+        # one, and one is refused. A second router that always says chat leaves the 4 chat lines right.
+        stub = [sys.executable, str(HERE / "STUB_router_runner.py"), "{schema_file}"]
+        never = [sys.executable, "-c", "print('{\"route\":\"chat\"}')"]
+        status, text = _main(["--config", str(_config(self.base, stub, never)), "--set", str(self.set), "--apps", str(self.apps)])
+        self.assertEqual(0, status)
+        self.assertIn("right 4, missed 7, wrong actions 0, false actions 0", text)
+        self.assertIn("actions the second router did not confirm (answered as chat): 9", text)
+        self.assertIn("refused by the strict parser (answered as chat): 1", text)
+        self.assertIn("second router command: ", text)
+        # The same router twice changes nothing.
+        status, text = _main(["--config", str(_config(self.base, stub, stub)), "--set", str(self.set), "--apps", str(self.apps)])
+        self.assertEqual(1, status)
+        self.assertIn("right 5, missed 1, wrong actions 2, false actions 3", text)
+        # One that fails measures nothing.
+        gone = [str(self.base / "no-such-runner"), "{schema_file}"]
+        status, text = _main(["--config", str(_config(self.base, stub, gone)), "--set", str(self.set), "--apps", str(self.apps)])
+        self.assertEqual(2, status)
+        self.assertIn("RUN INVALID: the runner failed on 9 of 11 lines", text)
 
     def test_a_runner_that_fails_makes_the_run_invalid_never_a_pass(self) -> None:
         config = _config(self.base, [str(self.base / "no-such-runner"), "{schema_file}"])

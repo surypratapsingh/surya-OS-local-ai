@@ -241,6 +241,26 @@ class CliTests(unittest.TestCase):
             [("time.now", True), ("files.find", True), ("memory.save", True), ("apps.open", True)], kinds
         )
 
+    def test_with_a_second_router_only_what_both_name_runs(self) -> None:
+        # The first router names time.now and apps.open; the second one knows the time only.
+        second = [sys.executable, "-c",
+                  "import sys; words = sys.stdin.read().split('Owner: ')[-1]; "
+                  "print('{\"route\":\"action\",\"capability\":\"time.now\",\"args\":{}}' "
+                  "if words.startswith('what time') else '{\"route\":\"chat\"}')"]
+        text = self.config.read_text(encoding="utf-8")
+        self.config.write_text(
+            text.replace("[desktop]\n", f"[second_router]\ncommand = {json.dumps(second)}\n"
+                         "timeout_seconds = 10\nmax_output_chars = 2000\n\n[desktop]\n"),
+            encoding="utf-8",
+        )
+        transcript = self._run(["--config", str(self.config)], ["what time is it", "start probe", "/quit"])
+        self.assertIn("It is ", transcript)
+        self.assertIn("[router: the second router did not confirm apps.open; answered as chat]", transcript)
+        self.assertNotIn('Started "probe".', transcript)
+        self.assertEqual(["time.now"], [event["capability"]["name"] for event in _events(self.state / "events.jsonl")])
+        time.sleep(0.5)
+        self.assertFalse(self.marker.exists(), "the program ran although only one router named it")
+
     def test_one_shot_run_cannot_confirm(self) -> None:
         output = self._run(["--config", str(self.config), "--message", "remember one-shot note"])
         self.assertIn('NOVA would save this note: "one-shot note"', output)

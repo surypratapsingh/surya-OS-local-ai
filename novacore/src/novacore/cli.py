@@ -8,7 +8,6 @@ propose one listed desktop action; the broker and the owner decide.
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -17,12 +16,12 @@ from .agent import NovaAgent
 from .assistant import Assistant
 from .capabilities import CATALOGUE, CapabilityBroker
 from .companion import Companion
-from .config import SCHEMA_FILE_TOKEN, ConfigError, RuntimeConfig, load_config
+from .config import ConfigError, RuntimeConfig, load_config
 from .demand import DemandStore
 from .desktop import DesktopBridge, host_platform
 from .llm import LocalCommandBackend
 from .memory import MemoryStore
-from .router import Router, write_schema_file
+from .router import build_router
 from .skills import RecipeRegistry
 from .teaching import TeachingStore, training_lines
 from .study import StudySession
@@ -83,9 +82,7 @@ def _runtime(config: RuntimeConfig) -> tuple[Assistant, UpdateProposalStore, Dem
     router = None
     if config.router is not None:
         actions = bridge.action_specs() if bridge is not None else []
-        schema_path = write_schema_file(config.state_dir / "router", actions)
-        command = tuple(str(schema_path) if part == SCHEMA_FILE_TOKEN else part for part in config.router.command)
-        router = Router(LocalCommandBackend(replace(config.router, command=command), config.state_dir), actions)
+        router = build_router(config.router, config.second_router, actions, config.state_dir)
     agent = None
     if config.agent is not None and bridge is not None:
         agent = NovaAgent(

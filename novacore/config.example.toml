@@ -38,6 +38,7 @@ max_output_chars = 8000
 # command = ["C:/tools/llama-completion.exe", "-m", "C:/models/router.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0"]
 # use_stdin = false
 # timeout_seconds = 60
+# max_output_chars = 2000
 
 # Optional (N1): what the desktop bridge may touch. Nothing outside it.
 [desktop]

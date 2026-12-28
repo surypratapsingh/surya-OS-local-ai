@@ -103,6 +103,17 @@ class LoadConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "state_dir"):
             self.load(GOOD.replace('state_dir = "state"', ""))
 
+    def test_a_second_router_needs_a_first_and_follows_its_rules(self) -> None:
+        router = '[router]\ncommand = ["one", "{schema_file}"]\ntimeout_seconds = 5\nmax_output_chars = 100\n'
+        second = router.replace("[router]", "[second_router]").replace("one", "two")
+        self.assertIsNone(self.load(GOOD + router).second_router)
+        both = self.load(GOOD + router + second)
+        self.assertEqual((("one", "{schema_file}"), ("two", "{schema_file}")), (both.router.command, both.second_router.command))
+        with self.assertRaisesRegex(ConfigError, "there is no \\[router\\]"):
+            self.load(GOOD + second)
+        with self.assertRaisesRegex(ConfigError, "second_router.timeout_seconds"):
+            self.load(GOOD + router + second.replace("timeout_seconds = 5", "timeout_seconds = 0"))
+
 
 if __name__ == "__main__":
     unittest.main()
