@@ -1,9 +1,11 @@
 # Local models for NOVA on a 16 GB laptop (work order N3)
 
 > **Status, 2026-11-02 (lead, claude).** Written from pages found by web search
-> on 2026-11-02. **Nothing here was downloaded or run** where this was written:
-> Hugging Face is not reachable from that environment, and the primary model
-> cards on huggingface.co and ai.google.dev failed to load. Of the pages listed
+> on 2026-11-02, before anything was downloaded: Hugging Face is not reachable
+> from that environment, and the primary model cards on huggingface.co and
+> ai.google.dev failed to load. **On 2026-12-28 four Qwen3.5 models were
+> downloaded and scored as the router** ("Measured", below), on a Linux server
+> processor, not on the owner's laptop. Everything else is as it was written. Of the pages listed
 > at the end, only the llama.cpp pull request was read directly. Every file
 > size below is a size a named page lists. Every speed or memory figure is an
 > **estimate** and says so. On the owner's laptop, the N3 eval
@@ -45,6 +47,34 @@ switch it on, keep `confirm_all_actions = true` until a router meets the gate. L
 - If the chat model and the router are the **same file**, it is cached once.
   On 16 GB, that is the simplest choice.
 
+## Measured on 2026-12-28 (N3b)
+
+Qwen3.5, all Q4_K_M, as the `[router]` with the llama.cpp flags in
+`novacore/config.example.toml`, on the 120 lines of
+`novacore/eval/commands.jsonl` (`docs/logs/n3b-two-routers.log`). Linux, four
+processor cores at 2.1 GHz, no graphics card.
+
+| Router | File | Commands right (64) | Chat lines right (56) | Wrong or false actions that would run without asking | Seconds per line (median) |
+|---|---|---|---|---|---|
+| NOVA's own model (v6) | 1.7 MB, in this repository | 57 | 52 | 4 | 0.09 |
+| Qwen3.5 0.8B | 0.53 GB | 46 | 33 | 39 | 3.3 |
+| Qwen3.5 2B | 1.28 GB | 45 | 49 | 15 | 4.2 |
+| Qwen3.5 4B | 2.74 GB | 59 | 46 | 12 | 9.8 |
+| Qwen3.5 9B | 5.68 GB | 64 | 48 | 5 | 16.6 |
+
+**No model alone meets the gate**, so keep `confirm_all_actions = true`.
+The files came from Docker Hub's public catalogue (`ai/qwen3.5`, tags
+`0.8b-q4_K_M` to `9b-q4_K_M`); their SHA-256 sums are in the log.
+
+The seconds are with llama.cpp's `--prompt-cache`: the part of the router's
+prompt that is always the same was read once and saved. Without it the 0.8B
+model needed 5.9 s, and gave the same 120 answers. NovaCore cannot make that
+file yet; the log says how it was made.
+
+If NOVA acts only when its own model and one of these agree (N3b), no wrong
+action without asking is left on this set, with any of the four. The idea came
+from this set, so that proves nothing yet; it is being measured on a new one.
+
 ## Candidates
 
 The licences and sizes below come from the pages in "Sources". They are not
@@ -77,8 +107,8 @@ to turn thinking off, or replies will be slow. Not checked here.
    (for example Qwen3.5 4B and Qwen3.5 9B, both Q4_K_M) into `C:/models`.
    NovaCore never downloads anything.
 3. For each candidate, copy `novacore/config.example.toml` and point `[router]`
-   at it. The commented llama.cpp lines there are the starting point. They are
-   UNVERIFIED: the flags were read from llama.cpp's source, not run.
+   at it. The commented llama.cpp lines there are the starting point. They were
+   run on Linux with these models; on Windows they are UNVERIFIED.
 4. Score each one:
 
        $env:PYTHONPATH = "novacore/src"
