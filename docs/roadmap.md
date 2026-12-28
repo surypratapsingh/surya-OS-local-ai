@@ -219,11 +219,14 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   llama.cpp runs on Nucleus: the same static `llama-completion` writes the same text as on Linux in
   12 of 12 runs, also where a JSON schema limits it, and NovaCore uses it to turn typed words into an
   action that runs after a yes (`docs/logs/k6-15-llama.log`; by hand, `scripts/test-k6-llama.sh`).
-  The test model is a small one with random weights: **no real model has run on Nucleus**, and none
-  can be loaded yet other than as a part of the boot image. NovaCore's tests now number 569, 568 as on
-  Linux. **K6-16:** a program that copied backwards at the wrong moment could damage another one's
+  The test model is a small one with random weights: **no real model has run on Nucleus**. NovaCore's
+  tests now number 569, 568 as on Linux. **K6-16:** a program that copied backwards at the wrong moment could damage another one's
   memory, and any program could stop the machine with 3 bytes; both fixed, with a test for each way
-  into the kernel (`docs/logs/k6-16-direction-flag.log`). K6's own gate, the full suite, is open.
+  into the kernel (`docs/logs/k6-16-direction-flag.log`). **K6-17:** programs read the files of a
+  FAT32 pendrive below `/disk`, read-only, with the same bytes, listings and errors as on Linux, and
+  llama.cpp loads its small test model from there (`docs/logs/k6-17-disk.log`; by hand,
+  `scripts/test-k6-disk.sh`). So a model no longer has to be part of the boot image; one of real size
+  has still not run, nor has a real pendrive been read. K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)
 

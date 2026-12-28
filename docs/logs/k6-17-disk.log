@@ -1,0 +1,79 @@
+K6-17: Linux programs on Nucleus read a pendrive's files, read-only, below /disk (2026-12-28)
+
+WHAT IS NEW: kernel/src/disk.rs finds the first FAT32 volume on the USB drive (the whole drive, a primary MBR partition
+or a GPT partition) and kernel/src/linuxfs.rs shows it as /disk to programs with fs:read. Before, a program only saw what
+the boot image carried. Nothing can be written there: every try is EROFS (EXDEV for a rename across), and no program is
+started from there (EACCES), as with a read-only noexec mount. What cannot be read is EIO.
+
+THE TEST: scripts/test-k6-disk.sh. mkfs.fat 4.2, sfdisk 2.39.3, sgdisk 1.0.10 and mtools 4.0.43 make three pendrives with
+1463 files, fsck.fat finds nothing wrong with them, and the same programs run on Nucleus and on Linux with the same files:
+walk over everything (SHA-256, size, time, kind and number of each file), 300 reads of random size from random places,
+relative names, 30 things that must fail, and llama.cpp reading its (small, random) test model from the pendrive.
+$ bash scripts/test-k6-disk.sh
+make-k6-disks: 1463 files; 'in pieces.bin' in 34/31/31 parts (mbr/gpt/plain)
+mbr: QEMU exit=33 (33 = clean)
+serial-disk-mbr.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 mbr
+gpt: QEMU exit=33 (33 = clean)
+serial-disk-gpt.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 gpt
+plain: QEMU exit=33 (33 = clean)
+serial-disk-plain.log: 3 of 3 runs as expected (426 lines)
+PASS: K6-17 plain
+
+A BUG THIS FOUND in the USB driver (K5a): read_blocks asked the drive for up to 32 KiB at once, but its buffer was one
+page, 4 KiB. The drive wrote the rest over whatever memory came next. Nothing had read more than one sector at a time, so
+it never showed; the first program that did reset the machine:
+  1119: v=0d e=0000 i=0 cpl=0 IP=0008:3c6d94ae1c940d82   (a return address made of file bytes)
+The buffer is now one piece of 32 KiB. CI's usb gate has a new check, many sectors at once against one at a time. It
+catches a mistake in how a long read is split; it does NOT catch the small buffer (planted: it passed), the test above does.
+After a failed read the driver now stops reading instead of taking a late answer for the next one's.
+
+FAULTS PLANTED, each alone. The checker failed on 16 of 17:
+  MBR entry off by one; GPT entry read 8 bytes on; clusters taken as next to each other; no way back in a file; the bytes
+  before the first whole sector lost; directory slots off by one; creating below /disk; the 4 KiB buffer; an error given as
+  data; A and a as two files; files shown as executable; minutes wrong; EROFS for a rename across; an entry listed again
+  and again; the volume's label listed; a chain followed out of the volume (reading my own change over showed
+  that this one was a real mistake: 512 bytes that belong to no file were given to the program; now EIO).
+  Not caught: a chain that runs into a free cluster not being an error of its own. Nothing changes, because cluster 0 is
+  then refused as out of range.
+  "Minutes wrong" was caught only after the test files got different times of day; all had 22:13 before.
+
+A BAD SECTOR (QEMU's blkdebug, by hand; the program reads /disk/big.bin, 5,000,001 bytes, bad from byte 2,499,584 on):
+xhci:       sector 8477: CswStatusFailed; no more reads
+read 2490368 then EIO
+b28e54a61d6d983cb7918fffae390a346de76cd199c653567c02700ffc33ac66     (SHA-256 of the first 2,490,368 bytes of the file)
+/disk/lower.txt EIO
+
+THE REST, QEMU without KVM. K6-12, K6-13 and K6-15 ran before the last fix (a chain followed out of the volume), which
+only /disk uses:
+$ python3 tools/check-k6-run.py build/k6 build/serial-u-selftest.log          (with the corpus pendrive attached)
+serial-u-selftest.log: 12 of 12 mathd test binaries pass on Nucleus, 108 tests, four test threads
+serial-u-selftest.log: 191 of 191 runs identical to Linux; 69 of 69 true claims Verified, 0 of 94 false claims Verified
+PASS: K6-8
+$ bash scripts/test-k6-python.sh
+serial-python.log: 3 of 3 Python runs identical to Linux (146 lines of output)
+PASS: K6-12
+$ bash scripts/test-k6-llama.sh
+serial-llama.log: 12 of 12 llama.cpp runs identical to Linux (3354 characters); 4 different texts from 4 runs with /dev/urandom; 6 different answers to a JSON schema
+PASS: K6-15
+$ bash scripts/test-k6-novacore.sh          (nothing else running during test_voice)
+NovaCore on Nucleus: 569 tests from 38 of 38 files: 536 ok, 20 skipped, 13 not ok; 568 have the same verdict on Linux
+  2 not ok on Linux either: Word files need zlib, which this Python was built without
+  10 not ok on Linux either: its stand-in program is a shell script, and there is no /bin/sh
+  1 not ok on Nucleus only: it opens a socket to see that the check notices, and Nucleus has no network
+PASS: K6-13
+
+AND THE SAME WITH UP TO 6 EMULATORS ON 4 PROCESSORS, once: 14 not ok, one of them new,
+  test_voice.WaitingOfferCliTests.test_an_offer_left_waiting_expires_and_a_late_yes_confirms_nothing
+The test's speaker says a command, waits 4 seconds and says "yes"; the offer is good for 1 second from when it is shown.
+On a machine so slow that the offer takes more than 3 seconds to appear, that "yes" is in time and the note is saved,
+which is right. At half speed it fails 5 of 5 times with this kernel and 1 of 1 with the one before it; at full speed
+1 of 4 and 1 of 3. So the test counts on speed, not the kernel. Not changed: the owner decides about tests.
+
+WHAT IT DOES NOT DO:
+  - after one bad sector nothing more is read until the next start (the driver cannot reset the drive's endpoints);
+  - names: a path is at most 256 bytes here; mmap of a file is refused, on the pendrive as elsewhere;
+  - only the first FAT32 volume of the first drive, 512-byte sectors, found when the test image starts;
+  - a damaged long name still makes its folder unreadable (docs/logs/k6-16-direction-flag.log).
+NOT TESTED: a real pendrive, real hardware, a real model.
