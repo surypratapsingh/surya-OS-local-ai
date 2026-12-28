@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
 from novacore.config import ConfigError, load_config
 
+EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
 GOOD = """
 [model]
 command = ["runner", "--flag"]
@@ -102,6 +106,37 @@ class LoadConfigTests(unittest.TestCase):
                 self.load(GOOD.replace('"state"', bad))
         with self.assertRaisesRegex(ConfigError, "state_dir"):
             self.load(GOOD.replace('state_dir = "state"', ""))
+
+    def test_a_second_router_needs_a_first_and_follows_its_rules(self) -> None:
+        router = '[router]\ncommand = ["one", "{schema_file}"]\ntimeout_seconds = 5\nmax_output_chars = 100\n'
+        second = router.replace("[router]", "[second_router]").replace("one", "two")
+        self.assertIsNone(self.load(GOOD + router).second_router)
+        both = self.load(GOOD + router + second)
+        self.assertEqual((("one", "{schema_file}"), ("two", "{schema_file}")), (both.router.command, both.second_router.command))
+        with self.assertRaisesRegex(ConfigError, "there is no \\[router\\]"):
+            self.load(GOOD + second)
+        with self.assertRaisesRegex(ConfigError, "second_router.timeout_seconds"):
+            self.load(GOOD + router + second.replace("timeout_seconds = 5", "timeout_seconds = 0"))
+
+    def test_the_example_with_both_routers_switched_on_loads(self) -> None:
+        # The owner removes "# " from the five lines of each block. The example's
+        # paths are Windows ones; elsewhere "C:/" is not absolute, so "/" stands for it.
+        # Its folders must exist, so this test's own folder stands for them.
+        text = EXAMPLE.read_text(encoding="utf-8")
+        if os.name != "nt":
+            text = text.replace('"C:/', '"/')
+        text, folders = re.subn(r"(?m)^folders = .*$", lambda _: f"folders = [{json.dumps(str(self.dir))}]", text)
+        self.assertEqual(1, folders)
+        self.assertEqual((None, None), (self.load(text).router, self.load(text).second_router))
+        for table in ("[router]", "[second_router]"):
+            start = text.index(f"# {table}\n")
+            block = "".join(text[start:].splitlines(keepends=True)[:5])
+            text = text.replace(block, block.replace("# ", ""))
+        config = self.load(text)
+        self.assertIn("nova-intent.bin", " ".join(config.router.command))
+        self.assertIn("{prompt_file}", config.second_router.command)
+        self.assertFalse(config.second_router.use_stdin)
+        self.assertTrue(config.desktop.confirm_all_actions)
 
 
 if __name__ == "__main__":

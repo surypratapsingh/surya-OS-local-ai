@@ -39,13 +39,14 @@ run_eval = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(run_eval)  # type: ignore[union-attr]
 
 
-def _config(folder: Path, router: list[str]) -> Path:
+def _config(folder: Path, router: list[str], second: list[str] | None = None) -> Path:
     path = folder / "config.toml"
     path.write_text(
         f"[model]\ncommand = {json.dumps([sys.executable, str(HERE / 'fake_runner.py')])}\n"
         "timeout_seconds = 10\nmax_output_chars = 1000\n\n"
         f"[router]\ncommand = {json.dumps(router)}\nuse_stdin = true\ntimeout_seconds = 60\nmax_output_chars = 2000\n\n"
-        "[conversation]\nhistory_turns = 2\nmemory_results = 2\n\n[storage]\nstate_dir = \"state\"\n",
+        + (f"[second_router]\ncommand = {json.dumps(second)}\ntimeout_seconds = 60\nmax_output_chars = 2000\n\n" if second else "")
+        + "[conversation]\nhistory_turns = 2\nmemory_results = 2\n\n[storage]\nstate_dir = \"state\"\n",
         encoding="utf-8",
     )
     return path
@@ -126,6 +127,27 @@ class HandCountedTests(unittest.TestCase):
         self.assertEqual(0, status)  # the first five lines are all right
         self.assertIn("(5 lines; PARTIAL: the first 5 of 11)", text)
 
+    def test_a_second_router_takes_actions_away(self) -> None:
+        # The STUB names an action the parser takes for 9 of the 11 lines (4 right, 3 false, 2 wrong), chat for
+        # one, and one is refused. A second router that always says chat leaves the 4 chat lines right.
+        stub = [sys.executable, str(HERE / "STUB_router_runner.py"), "{schema_file}"]
+        never = [sys.executable, "-c", "print('{\"route\":\"chat\"}')"]
+        status, text = _main(["--config", str(_config(self.base, stub, never)), "--set", str(self.set), "--apps", str(self.apps)])
+        self.assertEqual(0, status)
+        self.assertIn("right 4, missed 7, wrong actions 0, false actions 0", text)
+        self.assertIn("actions the second router did not confirm (answered as chat): 9", text)
+        self.assertIn("refused by the strict parser (answered as chat): 1", text)
+        self.assertIn("second router command: ", text)
+        # The same router twice changes nothing.
+        status, text = _main(["--config", str(_config(self.base, stub, stub)), "--set", str(self.set), "--apps", str(self.apps)])
+        self.assertEqual(1, status)
+        self.assertIn("right 5, missed 1, wrong actions 2, false actions 3", text)
+        # One that fails measures nothing.
+        gone = [str(self.base / "no-such-runner"), "{schema_file}"]
+        status, text = _main(["--config", str(_config(self.base, stub, gone)), "--set", str(self.set), "--apps", str(self.apps)])
+        self.assertEqual(2, status)
+        self.assertIn("RUN INVALID: the runner failed on 9 of 11 lines", text)
+
     def test_a_runner_that_fails_makes_the_run_invalid_never_a_pass(self) -> None:
         config = _config(self.base, [str(self.base / "no-such-runner"), "{schema_file}"])
         status, text = _main(["--config", str(config), "--set", str(self.set), "--apps", str(self.apps)])
@@ -155,19 +177,23 @@ class CrossCheckTests(unittest.TestCase):
 
 
 class CommandSetTests(unittest.TestCase):
+    SET = "commands.jsonl"
+    STATED = {"apps.open": 12, "files.find": 6, "files.open": 5, "media.control": 6, "volume.control": 6,
+              "system.lock": 3, "time.now": 3, "timer.set": 6, "memory.save": 4, "music.play": 7,
+              "docs.create": 6, "chat": 56}  # novacore/eval/README.md
+    LINES = 120
+    EARLIER = ("test.jsonl", "test2.jsonl", "test3.jsonl", "dev-hand.jsonl")
+
     def setUp(self) -> None:
-        self.rows = run_eval.load_rows(EVAL / "commands.jsonl")
+        self.rows = run_eval.load_rows(EVAL / self.SET)
         self.apps = json.loads((EVAL / "apps.json").read_text(encoding="utf-8"))["apps"]
 
     def test_counts_match_the_readme(self) -> None:
-        stated = {"apps.open": 12, "files.find": 6, "files.open": 5, "media.control": 6, "volume.control": 6,
-                  "system.lock": 3, "time.now": 3, "timer.set": 6, "memory.save": 4, "music.play": 7,
-                  "docs.create": 6, "chat": 56}  # novacore/eval/README.md
         counted: dict[str, int] = {}
         for row in self.rows:
             counted[row.get("capability", "chat")] = counted.get(row.get("capability", "chat"), 0) + 1
-        self.assertEqual(stated, counted)
-        self.assertEqual(120, len(self.rows))
+        self.assertEqual(self.STATED, counted)
+        self.assertEqual(self.LINES, len(self.rows))
 
     def test_every_expected_action_passes_the_brokers_rules_and_no_line_is_a_prompt_example(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -187,13 +213,24 @@ class CommandSetTests(unittest.TestCase):
 
     def test_no_line_repeats_an_earlier_set_or_the_generated_data(self) -> None:
         earlier: set[str] = set()
-        for name in ("test.jsonl", "test2.jsonl", "test3.jsonl", "dev-hand.jsonl"):
+        for name in self.EARLIER:
             for line in (ROOT / "intent" / "data" / name).read_text(encoding="utf-8").splitlines():
                 earlier.add(json.loads(line)["text"].casefold().strip())
         for name in ("train.tsv", "dev.tsv"):
             for line in (ROOT / "intent" / "data" / name).read_text(encoding="utf-8").splitlines():
                 earlier.add(line.split("\t")[1].casefold().strip())
         self.assertEqual(set(), {row["text"].casefold().strip() for row in self.rows} & earlier)
+
+
+class SecondCommandSetTests(CommandSetTests):
+    """The set of work order N3b, against every set before it."""
+
+    SET = "commands2.jsonl"
+    STATED = {"apps.open": 12, "files.find": 6, "files.open": 6, "media.control": 6, "volume.control": 6,
+              "system.lock": 3, "time.now": 4, "timer.set": 6, "memory.save": 4, "music.play": 6,
+              "docs.create": 5, "chat": 144}  # novacore/eval/README.md
+    LINES = 208
+    EARLIER = (*CommandSetTests.EARLIER, "test4.jsonl", "test5.jsonl", "test6.jsonl", "../../novacore/eval/commands.jsonl")
 
 
 if __name__ == "__main__":

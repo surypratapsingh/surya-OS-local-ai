@@ -30,14 +30,30 @@ max_output_chars = 8000
 # max_output_chars = 2000
 
 # Alternative: a downloaded model through llama.cpp. The flags were run with the
-# llama.cpp that scripts/build-k6-llama.sh builds, on Linux, with a test model of
-# random weights (docs/logs/k6-15-llama.log); UNVERIFIED on Windows and with a
-# real model. A llama-completion without the line that script adds can lose the
-# end of its answer; NovaCore then treats the words as chat.
+# llama.cpp that scripts/build-k6-llama.sh builds, on Linux, with four Qwen3.5
+# models (docs/logs/n3b-two-routers.log); UNVERIFIED on Windows. None of the four
+# met the gate alone. A llama-completion without the line that script adds can
+# lose the end of its answer; NovaCore then treats the words as chat.
 # -jf limits the answer to the JSON Schema NovaCore writes to {schema_file}.
 # command = ["C:/tools/llama-completion.exe", "-m", "C:/models/router.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0"]
 # use_stdin = false
 # timeout_seconds = 60
+# max_output_chars = 2000
+
+# Optional (N3b): a second opinion. When [router] proposes an action, this one is
+# asked too, and NOVA acts only if both give the same action with the same
+# arguments; anything else is chat. NOVA's own model above with Qwen3.5 9B
+# (Q4_K_M, 5.7 GB, not included) met the gate once, on 208 new lines, on Linux:
+# no action that would run wrongly without asking, 45 of 64 commands right
+# (docs/local-models.md). It added about 19 seconds to each action there, on a
+# processor without a graphics card. Keep confirm_all_actions = true until you
+# have measured it on your own computer. To use it, remove the "# " from the next
+# five lines and from the five [router] lines above.
+# [second_router]
+# command = ["C:/tools/llama-completion.exe", "-m", "C:/models/Qwen3.5-9B-Q4_K_M.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0"]
+# use_stdin = false
+# timeout_seconds = 120
+# max_output_chars = 2000
 
 # Optional (N1): what the desktop bridge may touch. Nothing outside it.
 [desktop]

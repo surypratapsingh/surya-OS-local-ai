@@ -35,3 +35,21 @@ that guided a change is spent, and the next comparison needs a new set.
 (an action where chat was right) on the capabilities that run without
 confirmation, which here is every capability except `memory.save`. Accuracy
 alone does not pass.
+
+## The second set, for two routers that must agree (N3b)
+
+`commands2.jsonl` holds 208 lines (64 commands, 144 chat), written by hand by
+the lead (claude) on 2026-12-28 for work order N3b, before any router was
+scored on them. The first draft had 44 lines that repeated an earlier set or
+the generated data, the second 4; they were reworded before the set was
+committed. The rule above holds for this set too.
+
+- 64 commands: `apps.open` 12, `files.find` 6, `files.open` 6,
+  `media.control` 6, `volume.control` 6, `system.lock` 3, `time.now` 4,
+  `timer.set` 6, `memory.save` 4, `music.play` 6, `docs.create` 5.
+- 144 chat lines: questions and conversation, requests NOVA cannot carry out
+  here, and lines that use an action's words in another sense.
+
+It was scored on 2026-12-28 with one pair, NOVA's own model and Qwen3.5 9B
+(`docs/logs/n3b-two-routers.log`). A pair changed because of that result needs
+a new set.

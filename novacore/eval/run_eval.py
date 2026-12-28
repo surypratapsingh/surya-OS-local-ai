@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from dataclasses import replace
 from datetime import UTC, datetime
 import json
 from pathlib import Path
@@ -38,12 +37,11 @@ import tempfile
 import time
 
 from novacore.capabilities import CATALOGUE
-from novacore.config import SCHEMA_FILE_TOKEN, ConfigError, DesktopConfig, load_config
+from novacore.config import ConfigError, DesktopConfig, load_config
 from novacore.desktop import DesktopBridge
 from novacore.intent import same_answer
-from novacore.llm import LocalCommandBackend
 from novacore.memory import MemoryStore
-from novacore.router import CHAT_ROUTE, Router, write_schema_file
+from novacore.router import CHAT_ROUTE, NOT_CONFIRMED, build_router
 
 HERE = Path(__file__).resolve().parent
 RUNNER_FAILED = "router unavailable"  # the note Router.route() gives when the runner fails (router.py)
@@ -104,14 +102,16 @@ def score(rows: list[dict], answers: list[tuple[dict, str, float]]) -> dict[str,
         "outcomes": dict(outcomes),
         "per_capability": {k: (right_per_capability[k], per_capability[k]) for k in sorted(per_capability)},
         "refused_by_parser": sum(1 for line in lines if line["parser_note"]
-                                 and not line["parser_note"].startswith(RUNNER_FAILED)),
-        "runner_failed": sum(1 for line in lines if line["parser_note"].startswith(RUNNER_FAILED)),
+                                 and not line["parser_note"].startswith((RUNNER_FAILED, NOT_CONFIRMED))),
+        "not_confirmed": sum(1 for line in lines if line["parser_note"].startswith(NOT_CONFIRMED)),
+        # Also a second router's failure, which stands inside its NOT_CONFIRMED note.
+        "runner_failed": sum(1 for line in lines if RUNNER_FAILED in line["parser_note"]),
         "gate_failures": gate,
         "details": lines,
     }
 
 
-def run(config_path: Path, set_path: Path, apps_path: Path, limit: int | None) -> tuple[dict, list[str]]:
+def run(config_path: Path, set_path: Path, apps_path: Path, limit: int | None) -> tuple[dict, list[list[str]]]:
     config = load_config(config_path)
     if config.router is None:
         raise ConfigError(f"{config_path} has no [router] table; there is no router to score")
@@ -128,9 +128,7 @@ def run(config_path: Path, set_path: Path, apps_path: Path, limit: int | None) -
                                 confirm_all_actions=True, documents_folder=base, spotify_search=True)
         bridge = DesktopBridge(desktop, NoPlatform(), memory=MemoryStore(base / "memories.jsonl"))
         actions = bridge.action_specs()
-        schema = write_schema_file(base / "router", actions)
-        command = tuple(str(schema) if part == SCHEMA_FILE_TOKEN else part for part in config.router.command)
-        router = Router(LocalCommandBackend(replace(config.router, command=command), base), actions)
+        router = build_router(config.router, config.second_router, actions, base)
         for row in rows:
             started = time.monotonic()
             route = router.route(row["text"])
@@ -140,13 +138,14 @@ def run(config_path: Path, set_path: Path, apps_path: Path, limit: int | None) -
             else:
                 got = {"route": "action", "capability": route.capability, "args": dict(route.args)}
             answers.append((got, route.note, seconds))
-    return score(rows, answers), list(config.router.command)
+    return score(rows, answers), [list(c.command) for c in (config.router, config.second_router) if c is not None]
 
 
-def report(result: dict, command: list[str], set_path: Path, limit: int | None, total: int) -> str:
+def report(result: dict, runners: list[list[str]], set_path: Path, limit: int | None, total: int) -> str:
     out = [
         f"N3 router eval, {datetime.now(UTC).isoformat(timespec='seconds')}",
-        f"router command: {json.dumps(command)}",
+        f"router command: {json.dumps(runners[0])}",
+        *[f"second router command: {json.dumps(command)}" for command in runners[1:]],
         f"set: {set_path} ({result['lines']} lines"
         + (f"; PARTIAL: the first {result['lines']} of {total}" if limit is not None and result["lines"] < total else "")
         + ")",
@@ -166,6 +165,7 @@ def report(result: dict, command: list[str], set_path: Path, limit: int | None, 
         f"right {outcomes.get('right', 0)}, missed {outcomes.get('missed', 0)}, "
         f"wrong actions {outcomes.get('WRONG ACTION', 0)}, false actions {outcomes.get('FALSE ACTION', 0)}",
         f"outputs refused by the strict parser (answered as chat): {result['refused_by_parser']}",
+        *([f"actions the second router did not confirm (answered as chat): {result['not_confirmed']}"] if runners[1:] else []),
         f"seconds per line: median {statistics.median(seconds):.2f}, max {max(seconds):.2f}" if seconds else "",
         f"wrong or false actions that would run without asking: {result['gate_failures']}",
         verdict(result),
@@ -200,11 +200,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         total = len(load_rows(arguments.set))
-        result, command = run(arguments.config, arguments.set, arguments.apps, arguments.limit)
+        result, runners = run(arguments.config, arguments.set, arguments.apps, arguments.limit)
     except (ConfigError, ValueError, OSError) as error:
         print(f"run_eval: {error}", file=sys.stderr)
         return 2
-    print(report(result, command, arguments.set, arguments.limit, total))
+    print(report(result, runners, arguments.set, arguments.limit, total))
     if arguments.transcript is not None:
         with arguments.transcript.open("x", encoding="utf-8", newline="\n") as handle:
             for line in result["details"]:

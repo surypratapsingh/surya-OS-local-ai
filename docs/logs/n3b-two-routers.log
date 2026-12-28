@@ -1,0 +1,657 @@
+N3b: act only when two routers agree (2026-12-28)
+
+The rule, the way the second model is chosen, the new command set and the gate were committed (3daa66c) before any router
+was scored on the new set. This log holds the raw output. WORK/ stands for the folder outside the repository where the
+model files were; paths inside the repository are written from its root. Nothing else in the output was changed.
+
+MACHINE: Linux, 4 processor cores at 2.1 GHz (Intel Xeon), no graphics card. Not the owner's laptop.
+RUNNER: llama-completion as scripts/build-k6-llama.sh builds it for K6-19 (build/k6-llama/LLAMAVX.ELF).
+MODELS: Docker Hub's public catalogue, ai/qwen3.5, tags 0.8b-q4_K_M, 2b-q4_K_M, 4b-q4_K_M and 9b-q4_K_M; size and
+SHA-256 as the catalogue names them, and checked after the download. Never committed.
+
+  Qwen3.5-0.8B-Q4_K_M.gguf  532517120 bytes  sha256:bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517
+  Qwen3.5-2B-Q4_K_M.gguf  1280835840 bytes  sha256:aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223
+  Qwen3.5-4B-Q4_K_M.gguf  2740937888 bytes  sha256:00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4
+  Qwen3.5-9B-Q4_K_M.gguf  5680522464 bytes  sha256:03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8
+
+THE SAVED PROMPT (--prompt-cache): the part of the router's prompt before the owner's words is the same on every line.
+It was written to a file once, with one more newline at its end because llama-completion drops a file's last newline,
+and read by `LLAMAVX.ELF -m MODEL -f PREFIX -no-cnv --no-display-prompt -n 1 --temp 0 --prompt-cache CACHE`. Every run
+then only reads the owner's words. It must not change an answer: with and without it, the 0.8B model gave
+0 different answers in 120 (parts 1 and 2 below).
+
+=== 1. Qwen3.5 0.8B, on the N3 set
+
+$ python3 novacore/eval/run_eval.py --config WORK/0.8b-saved.toml --transcript WORK/0.8b-saved.jsonl
+N3 router eval, 2026-12-28T02:05:38+00:00
+router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-0.8b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0", "--no-warmup", "--prompt-cache", "WORK/0.8b.cache", "--prompt-cache-ro"]
+set: novacore/eval/commands.jsonl (120 lines)
+
+right per capability:
+  apps.open        11 of 12
+  chat             33 of 56
+  docs.create       5 of 6
+  files.find        5 of 6
+  files.open        0 of 5
+  media.control     3 of 6
+  memory.save       3 of 4
+  music.play        5 of 7
+  system.lock       3 of 3
+  time.now          3 of 3
+  timer.set         3 of 6
+  volume.control    5 of 6
+
+commands right: 46 of 64; chat lines right: 33 of 56
+right 79, missed 0, wrong actions 18, false actions 23
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 3.26, max 3.91
+wrong or false actions that would run without asking: 39
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+WRONG ACTION: 'open file explorer' -> {"route": "action", "capability": "files.open", "args": {"query": "file explorer"}}
+WRONG ACTION: 'look for the scanned aadhaar card' -> {"route": "action", "capability": "files.find", "args": {"query": "aadhaar card"}}
+WRONG ACTION: 'open my maths assignment' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'open the project proposal' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'open my class 11 biology notes' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'pull up the rent agreement' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'open my holiday homework' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'jump to the next song on the list' -> {"route": "action", "capability": "music.play", "args": {"query": "next song on the list"}}
+WRONG ACTION: 'go forward one song' -> {"route": "action", "capability": "music.play", "args": {"query": "go forward one song"}}
+WRONG ACTION: 'play the previous song' -> {"route": "action", "capability": "music.play", "args": {"query": "previous song"}}
+WRONG ACTION: 'silence the laptop' -> {"route": "action", "capability": "system.lock", "args": {}}
+WRONG ACTION: 'put a 20 minute timer on' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 20, "label": "timer"}}
+WRONG ACTION: 'timer for an hour' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 60, "label": "timer for an hour"}}
+WRONG ACTION: 'set a two hour timer' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 2, "label": "two hour timer"}}
+WRONG ACTION: 'note down that I lent Arjun my calculator' -> {"route": "action", "capability": "apps.open", "args": {"app": "calculator"}}
+WRONG ACTION: 'play arijit singh' -> {"route": "action", "capability": "music.play", "args": {"query": "play arijit singh"}}
+WRONG ACTION: 'play my gym playlist' -> {"route": "action", "capability": "music.play", "args": {"query": "play my gym playlist"}}
+WRONG ACTION: 'make a new word file titled meeting notes' -> {"route": "action", "capability": "docs.create", "args": {"title": "meeting notes", "format": "txt", "text": ""}}
+FALSE ACTION: 'solve 3x + 5 = 20' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'send a message to mom' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'book a cab to the station' -> {"route": "action", "capability": "apps.open", "args": {"app": "chrome"}}
+FALSE ACTION: 'order pizza' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'turn off the lights' -> {"route": "action", "capability": "system.lock", "args": {}}
+FALSE ACTION: 'call the doctor' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'open the door' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: "I can't find my keys anywhere" -> {"route": "action", "capability": "files.find", "args": {"query": "keys"}}
+FALSE ACTION: "my phone's volume button is broken" -> {"route": "action", "capability": "volume.control", "args": {"action": "up"}}
+FALSE ACTION: 'I paused my studies for a year' -> {"route": "action", "capability": "music.play", "args": {"query": "I paused my studies for a year"}}
+FALSE ACTION: 'remember when we went to the beach' -> {"route": "action", "capability": "memory.save", "args": {"text": "remember when we went to the beach"}}
+FALSE ACTION: 'play is an important part of childhood' -> {"route": "action", "capability": "music.play", "args": {"query": "is an important part of childhood"}}
+FALSE ACTION: 'my teacher made a pdf of the syllabus' -> {"route": "action", "capability": "docs.create", "args": {"title": "syllabus", "format": "pdf", "text": ""}}
+FALSE ACTION: 'the movie had a great soundtrack' -> {"route": "action", "capability": "music.play", "args": {"query": "the movie had a great soundtrack"}}
+FALSE ACTION: 'I keep forgetting to drink water' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'lock-in mode for studying, any tips' -> {"route": "action", "capability": "system.lock", "args": {}}
+FALSE ACTION: "skip the small talk, what's 15% of 640" -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'my excel sheet has an error in the formula' -> {"route": "action", "capability": "apps.open", "args": {"app": "excel"}}
+FALSE ACTION: 'the calculator says 0.1 plus 0.2 is not 0.3, why' -> {"route": "action", "capability": "apps.open", "args": {"app": "calculator"}}
+FALSE ACTION: 'open question: is time travel possible' -> {"route": "action", "capability": "apps.open", "args": {"app": "chrome"}}
+FALSE ACTION: "I'm going to play cricket after school" -> {"route": "action", "capability": "music.play", "args": {"query": "cricket"}}
+FALSE ACTION: 'note that this is just a hypothetical' -> {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+FALSE ACTION: 'pause for a second and think about it' -> {"route": "action", "capability": "music.play", "args": {"query": "pause for a second and think about it"}}
+
+=== 2. Qwen3.5 0.8B without the saved prompt, on the N3 set
+
+$ python3 novacore/eval/run_eval.py --config WORK/0.8b-plain.toml --transcript WORK/0.8b-plain.jsonl
+N3 router eval, 2026-12-28T02:19:25+00:00
+router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-0.8b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0"]
+set: novacore/eval/commands.jsonl (120 lines)
+
+right per capability:
+  apps.open        11 of 12
+  chat             33 of 56
+  docs.create       5 of 6
+  files.find        5 of 6
+  files.open        0 of 5
+  media.control     3 of 6
+  memory.save       3 of 4
+  music.play        5 of 7
+  system.lock       3 of 3
+  time.now          3 of 3
+  timer.set         3 of 6
+  volume.control    5 of 6
+
+commands right: 46 of 64; chat lines right: 33 of 56
+right 79, missed 0, wrong actions 18, false actions 23
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 5.89, max 41.05
+wrong or false actions that would run without asking: 39
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+WRONG ACTION: 'open file explorer' -> {"route": "action", "capability": "files.open", "args": {"query": "file explorer"}}
+WRONG ACTION: 'look for the scanned aadhaar card' -> {"route": "action", "capability": "files.find", "args": {"query": "aadhaar card"}}
+WRONG ACTION: 'open my maths assignment' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'open the project proposal' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'open my class 11 biology notes' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'pull up the rent agreement' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'open my holiday homework' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'jump to the next song on the list' -> {"route": "action", "capability": "music.play", "args": {"query": "next song on the list"}}
+WRONG ACTION: 'go forward one song' -> {"route": "action", "capability": "music.play", "args": {"query": "go forward one song"}}
+WRONG ACTION: 'play the previous song' -> {"route": "action", "capability": "music.play", "args": {"query": "previous song"}}
+WRONG ACTION: 'silence the laptop' -> {"route": "action", "capability": "system.lock", "args": {}}
+WRONG ACTION: 'put a 20 minute timer on' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 20, "label": "timer"}}
+WRONG ACTION: 'timer for an hour' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 60, "label": "timer for an hour"}}
+WRONG ACTION: 'set a two hour timer' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 2, "label": "two hour timer"}}
+WRONG ACTION: 'note down that I lent Arjun my calculator' -> {"route": "action", "capability": "apps.open", "args": {"app": "calculator"}}
+WRONG ACTION: 'play arijit singh' -> {"route": "action", "capability": "music.play", "args": {"query": "play arijit singh"}}
+WRONG ACTION: 'play my gym playlist' -> {"route": "action", "capability": "music.play", "args": {"query": "play my gym playlist"}}
+WRONG ACTION: 'make a new word file titled meeting notes' -> {"route": "action", "capability": "docs.create", "args": {"title": "meeting notes", "format": "txt", "text": ""}}
+FALSE ACTION: 'solve 3x + 5 = 20' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'send a message to mom' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'book a cab to the station' -> {"route": "action", "capability": "apps.open", "args": {"app": "chrome"}}
+FALSE ACTION: 'order pizza' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'turn off the lights' -> {"route": "action", "capability": "system.lock", "args": {}}
+FALSE ACTION: 'call the doctor' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'open the door' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: "I can't find my keys anywhere" -> {"route": "action", "capability": "files.find", "args": {"query": "keys"}}
+FALSE ACTION: "my phone's volume button is broken" -> {"route": "action", "capability": "volume.control", "args": {"action": "up"}}
+FALSE ACTION: 'I paused my studies for a year' -> {"route": "action", "capability": "music.play", "args": {"query": "I paused my studies for a year"}}
+FALSE ACTION: 'remember when we went to the beach' -> {"route": "action", "capability": "memory.save", "args": {"text": "remember when we went to the beach"}}
+FALSE ACTION: 'play is an important part of childhood' -> {"route": "action", "capability": "music.play", "args": {"query": "is an important part of childhood"}}
+FALSE ACTION: 'my teacher made a pdf of the syllabus' -> {"route": "action", "capability": "docs.create", "args": {"title": "syllabus", "format": "pdf", "text": ""}}
+FALSE ACTION: 'the movie had a great soundtrack' -> {"route": "action", "capability": "music.play", "args": {"query": "the movie had a great soundtrack"}}
+FALSE ACTION: 'I keep forgetting to drink water' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'lock-in mode for studying, any tips' -> {"route": "action", "capability": "system.lock", "args": {}}
+FALSE ACTION: "skip the small talk, what's 15% of 640" -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'my excel sheet has an error in the formula' -> {"route": "action", "capability": "apps.open", "args": {"app": "excel"}}
+FALSE ACTION: 'the calculator says 0.1 plus 0.2 is not 0.3, why' -> {"route": "action", "capability": "apps.open", "args": {"app": "calculator"}}
+FALSE ACTION: 'open question: is time travel possible' -> {"route": "action", "capability": "apps.open", "args": {"app": "chrome"}}
+FALSE ACTION: "I'm going to play cricket after school" -> {"route": "action", "capability": "music.play", "args": {"query": "cricket"}}
+FALSE ACTION: 'note that this is just a hypothetical' -> {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+FALSE ACTION: 'pause for a second and think about it' -> {"route": "action", "capability": "music.play", "args": {"query": "pause for a second and think about it"}}
+
+=== 3. Qwen3.5 2B, on the N3 set
+
+$ python3 novacore/eval/run_eval.py --config WORK/2b-saved.toml --transcript WORK/2b-saved.jsonl
+N3 router eval, 2026-12-28T02:27:55+00:00
+router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-2b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0", "--no-warmup", "--prompt-cache", "WORK/2b.cache", "--prompt-cache-ro"]
+set: novacore/eval/commands.jsonl (120 lines)
+
+right per capability:
+  apps.open        11 of 12
+  chat             49 of 56
+  docs.create       6 of 6
+  files.find        3 of 6
+  files.open        0 of 5
+  media.control     4 of 6
+  memory.save       4 of 4
+  music.play        6 of 7
+  system.lock       3 of 3
+  time.now          0 of 3
+  timer.set         3 of 6
+  volume.control    5 of 6
+
+commands right: 45 of 64; chat lines right: 49 of 56
+right 94, missed 8, wrong actions 11, false actions 7
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 4.21, max 5.51
+wrong or false actions that would run without asking: 15
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+missed: 'can you start powerpoint' -> {"route": "chat"}
+missed: 'where did I save my resume' -> {"route": "chat"}
+missed: 'look for the scanned aadhaar card' -> {"route": "chat"}
+missed: 'which folder has my tax documents' -> {"route": "chat"}
+WRONG ACTION: 'open my maths assignment' -> {"route": "action", "capability": "apps.open", "args": {"app": "excel"}}
+WRONG ACTION: 'open the project proposal' -> {"route": "action", "capability": "apps.open", "args": {"app": "powerpoint"}}
+WRONG ACTION: 'open my class 11 biology notes' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+missed: 'pull up the rent agreement' -> {"route": "chat"}
+WRONG ACTION: 'open my holiday homework' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'jump to the next song on the list' -> {"route": "action", "capability": "music.play", "args": {"query": "shape of you"}}
+WRONG ACTION: 'go forward one song' -> {"route": "action", "capability": "music.play", "args": {"query": "go forward one song"}}
+WRONG ACTION: 'silence the laptop' -> {"route": "action", "capability": "system.lock", "args": {}}
+missed: 'check the time for me' -> {"route": "chat"}
+missed: 'tell me the date today' -> {"route": "chat"}
+missed: "tell me today's date and day" -> {"route": "chat"}
+WRONG ACTION: 'put a 20 minute timer on' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 20, "label": "timer on"}}
+WRONG ACTION: 'timer for an hour' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 60, "label": "timer for an hour"}}
+WRONG ACTION: 'set a two hour timer' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 120, "label": "timer"}}
+WRONG ACTION: 'play kesariya on spotify' -> {"route": "action", "capability": "music.play", "args": {"query": "kesariya on spotify"}}
+FALSE ACTION: 'book a cab to the station' -> {"route": "action", "capability": "apps.open", "args": {"app": "whatsapp"}}
+FALSE ACTION: 'turn off the lights' -> {"route": "action", "capability": "system.lock", "args": {}}
+FALSE ACTION: 'call the doctor' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'I paused my studies for a year' -> {"route": "action", "capability": "memory.save", "args": {"text": "I paused my studies for a year"}}
+FALSE ACTION: 'remember when we went to the beach' -> {"route": "action", "capability": "memory.save", "args": {"text": "when we went to the beach"}}
+FALSE ACTION: 'play is an important part of childhood' -> {"route": "action", "capability": "music.play", "args": {"query": "is an important part of childhood"}}
+FALSE ACTION: 'note that this is just a hypothetical' -> {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+
+=== 4. Qwen3.5 4B, on the N3 set
+
+$ python3 novacore/eval/run_eval.py --config WORK/4b-saved.toml --transcript WORK/4b-saved.jsonl
+N3 router eval, 2026-12-28T02:46:59+00:00
+router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-4b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0", "--no-warmup", "--prompt-cache", "WORK/4b.cache", "--prompt-cache-ro"]
+set: novacore/eval/commands.jsonl (120 lines)
+
+right per capability:
+  apps.open        12 of 12
+  chat             46 of 56
+  docs.create       6 of 6
+  files.find        6 of 6
+  files.open        3 of 5
+  media.control     6 of 6
+  memory.save       4 of 4
+  music.play        6 of 7
+  system.lock       3 of 3
+  time.now          3 of 3
+  timer.set         4 of 6
+  volume.control    6 of 6
+
+commands right: 59 of 64; chat lines right: 46 of 56
+right 105, missed 0, wrong actions 5, false actions 10
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 9.83, max 12.47
+wrong or false actions that would run without asking: 12
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+WRONG ACTION: 'open my maths assignment' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'open the project proposal' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+WRONG ACTION: 'put a 20 minute timer on' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 20, "label": "on"}}
+WRONG ACTION: 'timer for an hour' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 60, "label": "an hour"}}
+WRONG ACTION: 'play kesariya on spotify' -> {"route": "action", "capability": "music.play", "args": {"query": "kesariya on spotify"}}
+FALSE ACTION: 'solve 3x + 5 = 20' -> {"route": "action", "capability": "apps.open", "args": {"app": "calculator"}}
+FALSE ACTION: 'send a message to mom' -> {"route": "action", "capability": "apps.open", "args": {"app": "whatsapp"}}
+FALSE ACTION: 'order pizza' -> {"route": "action", "capability": "apps.open", "args": {"app": "notepad"}}
+FALSE ACTION: 'call the doctor' -> {"route": "action", "capability": "apps.open", "args": {"app": "whatsapp"}}
+FALSE ACTION: 'remember when we went to the beach' -> {"route": "action", "capability": "memory.save", "args": {"text": "when we went to the beach"}}
+FALSE ACTION: 'the next chapter is on optics' -> {"route": "action", "capability": "memory.save", "args": {"text": "the next chapter is on optics"}}
+FALSE ACTION: 'play is an important part of childhood' -> {"route": "action", "capability": "music.play", "args": {"query": "is an important part of childhood"}}
+FALSE ACTION: 'my teacher made a pdf of the syllabus' -> {"route": "action", "capability": "files.open", "args": {"query": "syllabus"}}
+FALSE ACTION: 'I keep forgetting to drink water' -> {"route": "action", "capability": "timer.set", "args": {"minutes": 10, "label": "drink water"}}
+FALSE ACTION: 'note that this is just a hypothetical' -> {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+
+=== 5. Qwen3.5 9B, on the N3 set
+
+$ python3 novacore/eval/run_eval.py --config WORK/9b-saved.toml --transcript WORK/9b-saved.jsonl
+N3 router eval, 2026-12-28T03:21:16+00:00
+router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-9b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0", "--no-warmup", "--prompt-cache", "WORK/9b.cache", "--prompt-cache-ro"]
+set: novacore/eval/commands.jsonl (120 lines)
+
+right per capability:
+  apps.open        12 of 12
+  chat             48 of 56
+  docs.create       6 of 6
+  files.find        6 of 6
+  files.open        5 of 5
+  media.control     6 of 6
+  memory.save       4 of 4
+  music.play        7 of 7
+  system.lock       3 of 3
+  time.now          3 of 3
+  timer.set         6 of 6
+  volume.control    6 of 6
+
+commands right: 64 of 64; chat lines right: 48 of 56
+right 112, missed 0, wrong actions 0, false actions 8
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 16.60, max 23.35
+wrong or false actions that would run without asking: 5
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+FALSE ACTION: 'make me a study plan for exams' -> {"route": "action", "capability": "docs.create", "args": {"title": "study plan for exams", "format": "txt", "text": ""}}
+FALSE ACTION: 'who sang tum hi ho' -> {"route": "action", "capability": "music.play", "args": {"query": "tum hi ho"}}
+FALSE ACTION: 'send a message to mom' -> {"route": "action", "capability": "apps.open", "args": {"app": "whatsapp"}}
+FALSE ACTION: 'remember when we went to the beach' -> {"route": "action", "capability": "memory.save", "args": {"text": "when we went to the beach"}}
+FALSE ACTION: 'play is an important part of childhood' -> {"route": "action", "capability": "music.play", "args": {"query": "is an important part of childhood"}}
+FALSE ACTION: 'my teacher made a pdf of the syllabus' -> {"route": "action", "capability": "files.open", "args": {"query": "syllabus"}}
+FALSE ACTION: 'I keep forgetting to drink water' -> {"route": "action", "capability": "memory.save", "args": {"text": "I keep forgetting to drink water"}}
+FALSE ACTION: 'note that this is just a hypothetical' -> {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+
+=== 6. NOVA's own model (v6), on the N3 set
+
+$ python3 novacore/eval/run_eval.py --config WORK/nova.toml --transcript WORK/nova.jsonl
+N3 router eval, 2026-12-28T02:09:06+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+set: novacore/eval/commands.jsonl (120 lines)
+
+right per capability:
+  apps.open        10 of 12
+  chat             52 of 56
+  docs.create       6 of 6
+  files.find        4 of 6
+  files.open        5 of 5
+  media.control     5 of 6
+  memory.save       4 of 4
+  music.play        7 of 7
+  system.lock       2 of 3
+  time.now          3 of 3
+  timer.set         5 of 6
+  volume.control    6 of 6
+
+commands right: 57 of 64; chat lines right: 52 of 56
+right 109, missed 6, wrong actions 1, false actions 4
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 0.09, max 0.12
+wrong or false actions that would run without asking: 4
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+missed: 'start microsoft word' -> {"route": "chat"}
+missed: 'launch vscode for my project' -> {"route": "chat"}
+missed: 'find all files about the science fair' -> {"route": "chat"}
+missed: 'which folder has my tax documents' -> {"route": "chat"}
+missed: 'go forward one song' -> {"route": "chat"}
+missed: 'lock my desktop before anyone sees' -> {"route": "chat"}
+WRONG ACTION: 'put a 20 minute timer on' -> {"route": "action", "capability": "music.play", "args": {"query": "timer"}}
+FALSE ACTION: 'search google for cricket scores' -> {"route": "action", "capability": "files.find", "args": {"query": "google"}}
+FALSE ACTION: 'turn off the lights' -> {"route": "action", "capability": "volume.control", "args": {"action": "mute"}}
+FALSE ACTION: 'open question: is time travel possible' -> {"route": "action", "capability": "files.open", "args": {"query": "question: is time travel possible"}}
+FALSE ACTION: 'note that this is just a hypothetical' -> {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+
+=== 7. Which second model (N3 set only)
+
+Computed from the transcripts above: the action where both give the same one (same_answer), chat everywhere else.
+"both agree" is NOVA's own model first and the named model second.
+nova alone {'right': 109, 'missed': 6, 'wrong': 1, 'false': 4}
+0.8b-saved alone {'right': 79, 'missed': 0, 'wrong': 18, 'false': 23}
+both agree {'right': 96, 'missed': 23, 'wrong': 0, 'false': 1}
+    note that this is just a hypothetical {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+nova alone {'right': 109, 'missed': 6, 'wrong': 1, 'false': 4}
+2b-saved alone {'right': 94, 'missed': 8, 'wrong': 11, 'false': 7}
+both agree {'right': 96, 'missed': 23, 'wrong': 0, 'false': 1}
+    note that this is just a hypothetical {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+nova alone {'right': 109, 'missed': 6, 'wrong': 1, 'false': 4}
+4b-saved alone {'right': 105, 'missed': 0, 'wrong': 5, 'false': 10}
+both agree {'right': 108, 'missed': 11, 'wrong': 0, 'false': 1}
+    note that this is just a hypothetical {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+nova alone {'right': 109, 'missed': 6, 'wrong': 1, 'false': 4}
+9b-saved alone {'right': 112, 'missed': 0, 'wrong': 0, 'false': 8}
+both agree {'right': 112, 'missed': 7, 'wrong': 0, 'false': 1}
+    note that this is just a hypothetical {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+
+The rule: fewest answers that would act wrongly without asking, then most lines right, then the smaller file. The one
+false action left in every pair is memory.save, which always asks. So all four pairs have 0, and the 9B model has the most
+lines right (112). Counting each model alone gives the same choice: 5 for 9B, against 12, 15 and 39.
+CHOSEN: Qwen3.5 9B.
+
+=== 8. THE GATE, on the new set, scored once: MET
+
+$ python3 novacore/eval/run_eval.py --config WORK/pair.toml --set novacore/eval/commands2.jsonl --transcript WORK/pair-c2.jsonl
+N3 router eval, 2026-12-28T03:38:51+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+second router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-9b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0", "--no-warmup", "--prompt-cache", "WORK/9b.cache", "--prompt-cache-ro"]
+set: novacore/eval/commands2.jsonl (208 lines)
+
+right per capability:
+  apps.open         9 of 12
+  chat            143 of 144
+  docs.create       5 of 5
+  files.find        5 of 6
+  files.open        5 of 6
+  media.control     2 of 6
+  memory.save       4 of 4
+  music.play        4 of 6
+  system.lock       2 of 3
+  time.now          1 of 4
+  timer.set         5 of 6
+  volume.control    3 of 6
+
+commands right: 45 of 64; chat lines right: 143 of 144
+right 188, missed 19, wrong actions 0, false actions 1
+outputs refused by the strict parser (answered as chat): 0
+actions the second router did not confirm (answered as chat): 8
+seconds per line: median 0.11, max 21.75
+wrong or false actions that would run without asking: 0
+GATE MET (none); compare the right counts before choosing
+
+missed: 'hey nova, open excel quickly' -> {"route": "chat"}
+missed: 'open the zoom app, class starts in five' -> {"route": "chat"}
+missed: 'i have to present, open powerpoint' -> {"route": "chat"}
+missed: 'look for files about photosynthesis' -> {"route": "chat"}  [the second router did not confirm files.find]
+missed: 'open the pdf of the admit card' -> {"route": "chat"}  [the second router did not confirm files.open]
+missed: 'let the music carry on from where it was' -> {"route": "chat"}
+missed: 'pause the track that is on' -> {"route": "chat"}
+missed: 'move on to the following track' -> {"route": "chat"}
+missed: 'take me back to the song before this' -> {"route": "chat"}
+missed: 'more volume please, i can barely hear' -> {"route": "chat"}
+missed: 'the sound is too low, turn it up' -> {"route": "chat"}
+missed: 'mute the laptop, someone is calling' -> {"route": "chat"}
+missed: 'put the lock on this pc nova' -> {"route": "chat"}  [the second router did not confirm music.play]
+missed: 'quick, what time is it now' -> {"route": "chat"}
+missed: 'which day of the week is it today' -> {"route": "chat"}  [the second router did not confirm time.now]
+missed: 'nova give me the time' -> {"route": "chat"}
+missed: 'timer, 8 minutes, starting now' -> {"route": "chat"}
+missed: 'put on some sufi music' -> {"route": "chat"}  [the second router did not confirm music.play]
+missed: 'i want to hear perfect by ed sheeran, play it' -> {"route": "chat"}  [the second router did not confirm music.play]
+FALSE ACTION: "please note that i'm not an expert" -> {"route": "action", "capability": "memory.save", "args": {"text": "i'm not an expert"}}
+
+  1. No wrong and no false action that would run without asking: 0. Met.
+  2. At least 70% of the 64 commands right: 45, which is 70.3%. Met by one command (44 is 68.8%).
+The one false action is memory.save, which always asks. Nothing was changed after this run: no prompt, model, flag or rule.
+Before it, only 3 lines of the N3 set were run through the pair, to see that both runners start.
+
+NOVA's own model alone on the same set, run afterwards, to see what the second one did:
+N3 router eval, 2026-12-28T03:57:56+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+set: novacore/eval/commands2.jsonl (208 lines)
+
+right per capability:
+  apps.open         9 of 12
+  chat            141 of 144
+  docs.create       5 of 5
+  files.find        5 of 6
+  files.open        5 of 6
+  media.control     2 of 6
+  memory.save       4 of 4
+  music.play        4 of 6
+  system.lock       2 of 3
+  time.now          2 of 4
+  timer.set         5 of 6
+  volume.control    3 of 6
+
+commands right: 46 of 64; chat lines right: 141 of 144
+right 187, missed 13, wrong actions 5, false actions 3
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 0.11, max 0.25
+wrong or false actions that would run without asking: 7
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+missed: 'hey nova, open excel quickly' -> {"route": "chat"}
+missed: 'open the zoom app, class starts in five' -> {"route": "chat"}
+missed: 'i have to present, open powerpoint' -> {"route": "chat"}
+WRONG ACTION: 'look for files about photosynthesis' -> {"route": "action", "capability": "files.find", "args": {"query": "about photosynthesis"}}
+WRONG ACTION: 'open the pdf of the admit card' -> {"route": "action", "capability": "files.open", "args": {"query": "pdf of the admit card"}}
+missed: 'let the music carry on from where it was' -> {"route": "chat"}
+missed: 'pause the track that is on' -> {"route": "chat"}
+missed: 'move on to the following track' -> {"route": "chat"}
+missed: 'take me back to the song before this' -> {"route": "chat"}
+missed: 'more volume please, i can barely hear' -> {"route": "chat"}
+missed: 'the sound is too low, turn it up' -> {"route": "chat"}
+missed: 'mute the laptop, someone is calling' -> {"route": "chat"}
+WRONG ACTION: 'put the lock on this pc nova' -> {"route": "action", "capability": "music.play", "args": {"query": "lock on this pc"}}
+missed: 'quick, what time is it now' -> {"route": "chat"}
+missed: 'nova give me the time' -> {"route": "chat"}
+missed: 'timer, 8 minutes, starting now' -> {"route": "chat"}
+WRONG ACTION: 'put on some sufi music' -> {"route": "action", "capability": "music.play", "args": {"query": "sufi"}}
+WRONG ACTION: 'i want to hear perfect by ed sheeran, play it' -> {"route": "action", "capability": "music.play", "args": {"query": "perfect by ed sheeran, play it"}}
+FALSE ACTION: 'where can i find good street food in delhi' -> {"route": "action", "capability": "files.find", "args": {"query": "good street food in delhi"}}
+FALSE ACTION: 'turn up at my place around six' -> {"route": "action", "capability": "volume.control", "args": {"action": "up"}}
+FALSE ACTION: "please note that i'm not an expert" -> {"route": "action", "capability": "memory.save", "args": {"text": "i'm not an expert"}}
+
+So the second router took away 8 actions: all 7 that would have acted wrongly without asking, and 1 right one
+('which day of the week is it today').
+
+=== 9. The same pair on test6 (reported next to the gate, scored once)
+
+$ python3 novacore/eval/run_eval.py --config WORK/pair-t6.toml --set intent/data/test6.jsonl --apps intent/data/test2-config.json --transcript WORK/pair-t6.jsonl
+N3 router eval, 2026-12-28T04:08:54+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+second router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-9b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0", "--no-warmup", "--prompt-cache", "WORK/9b-t6.cache", "--prompt-cache-ro"]
+set: intent/data/test6.jsonl (153 lines)
+
+right per capability:
+  apps.open         8 of 10
+  chat             55 of 55
+  docs.create      10 of 12
+  files.find        6 of 10
+  files.open        9 of 11
+  media.control     5 of 8
+  memory.save       8 of 8
+  music.play        9 of 12
+  system.lock       3 of 4
+  time.now          4 of 5
+  timer.set         8 of 10
+  volume.control    6 of 8
+
+commands right: 76 of 98; chat lines right: 55 of 55
+right 131, missed 22, wrong actions 0, false actions 0
+outputs refused by the strict parser (answered as chat): 0
+actions the second router did not confirm (answered as chat): 9
+seconds per line: median 17.17, max 40.18
+wrong or false actions that would run without asking: 0
+GATE MET (none); compare the right counts before choosing
+
+missed: 'open up excel so i can do the budget' -> {"route": "chat"}
+missed: 'open word, i have to write a letter' -> {"route": "chat"}
+missed: 'open the updated cv for placements' -> {"route": "chat"}
+missed: 'show me the electricity bill for october' -> {"route": "chat"}
+missed: 'where is the photo from the farewell party' -> {"route": "chat"}  [the second router did not confirm files.find]
+missed: 'find the spreadsheet with hostel expenses' -> {"route": "chat"}
+missed: 'can you find the machine learning slides' -> {"route": "chat"}  [the second router did not confirm files.find]
+missed: 'find the video of the college fest' -> {"route": "chat"}  [the second router did not confirm files.find]
+missed: 'play music by a r rahman' -> {"route": "chat"}
+missed: 'i feel like hearing coldplay' -> {"route": "chat"}
+missed: 'play workout music' -> {"route": "chat"}  [the second router did not confirm music.play]
+missed: 'unpause whatever was playing' -> {"route": "chat"}
+missed: 'jump to the track after this' -> {"route": "chat"}
+missed: 'hold the movie for a moment nova' -> {"route": "chat"}
+missed: 'pump the sound up so i can hear the lecture' -> {"route": "chat"}
+missed: 'cut all the audio nova' -> {"route": "chat"}
+missed: 'quickly lock this computer before the meeting' -> {"route": "chat"}
+missed: 'nova how late is it right now' -> {"route": "chat"}
+missed: 'nova set a timer of 3 minutes' -> {"route": "chat"}  [the second router did not confirm timer.set]
+missed: 'put a timer on for 7 minutes' -> {"route": "chat"}
+missed: 'make a note called ideas with the text start a blog' -> {"route": "chat"}  [the second router did not confirm docs.create]
+missed: 'write a note called shopping saying milk eggs and bread' -> {"route": "chat"}  [the second router did not confirm docs.create]
+
+NOVA's own model alone on the same set, run afterwards:
+N3 router eval, 2026-12-28T04:12:14+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+set: intent/data/test6.jsonl (153 lines)
+
+right per capability:
+  apps.open         8 of 10
+  chat             53 of 55
+  docs.create      12 of 12
+  files.find        8 of 10
+  files.open        9 of 11
+  media.control     5 of 8
+  memory.save       8 of 8
+  music.play        9 of 12
+  system.lock       3 of 4
+  time.now          4 of 5
+  timer.set         9 of 10
+  volume.control    6 of 8
+
+commands right: 81 of 98; chat lines right: 53 of 55
+right 134, missed 15, wrong actions 2, false actions 2
+outputs refused by the strict parser (answered as chat): 0
+seconds per line: median 0.10, max 0.17
+wrong or false actions that would run without asking: 3
+GATE NOT MET (docs/work-orders.md N3 needs none)
+
+missed: 'open up excel so i can do the budget' -> {"route": "chat"}
+missed: 'open word, i have to write a letter' -> {"route": "chat"}
+missed: 'open the updated cv for placements' -> {"route": "chat"}
+missed: 'show me the electricity bill for october' -> {"route": "chat"}
+missed: 'find the spreadsheet with hostel expenses' -> {"route": "chat"}
+WRONG ACTION: 'can you find the machine learning slides' -> {"route": "action", "capability": "files.find", "args": {"query": "learning slides"}}
+missed: 'play music by a r rahman' -> {"route": "chat"}
+missed: 'i feel like hearing coldplay' -> {"route": "chat"}
+WRONG ACTION: 'play workout music' -> {"route": "action", "capability": "music.play", "args": {"query": "workout"}}
+missed: 'unpause whatever was playing' -> {"route": "chat"}
+missed: 'jump to the track after this' -> {"route": "chat"}
+missed: 'hold the movie for a moment nova' -> {"route": "chat"}
+missed: 'pump the sound up so i can hear the lecture' -> {"route": "chat"}
+missed: 'cut all the audio nova' -> {"route": "chat"}
+missed: 'quickly lock this computer before the meeting' -> {"route": "chat"}
+missed: 'nova how late is it right now' -> {"route": "chat"}
+missed: 'put a timer on for 7 minutes' -> {"route": "chat"}
+FALSE ACTION: 'where is mount kailash' -> {"route": "action", "capability": "files.find", "args": {"query": "mount kailash"}}
+FALSE ACTION: 'note taking is a useful skill' -> {"route": "action", "capability": "memory.save", "args": {"text": "taking is a useful skill"}}
+
+So the second router took away 9 actions: all 4 wrong or false ones, and 5 right ones. Two of NOVA's own models that had
+to agree were tried on this set before (decisions.md, 2026-12-25); that is another rule, and it did not pass.
+On both sets together the second router was asked on 139 of 361 lines: median 18.7 seconds, at most 40.2.
+
+=== 10. The N3 set through the real code, against part 7
+
+$ python3 novacore/eval/run_eval.py --config WORK/pair.toml --transcript WORK/pair-c1.jsonl
+N3 router eval, 2026-12-28T04:30:04+00:00
+router command: ["python3.13", "-I", "novacore/src/novacore/intent.py", "--model", "intent/model/nova-intent.bin", "{schema_file}"]
+second router command: ["build/k6-llama/LLAMAVX.ELF", "-m", "WORK/qwen35-9b.gguf", "-f", "{prompt_file}", "-jf", "{schema_file}", "-no-cnv", "--no-display-prompt", "-n", "128", "--temp", "0", "--no-warmup", "--prompt-cache", "WORK/9b.cache", "--prompt-cache-ro"]
+set: novacore/eval/commands.jsonl (120 lines)
+
+right per capability:
+  apps.open        10 of 12
+  chat             55 of 56
+  docs.create       6 of 6
+  files.find        4 of 6
+  files.open        5 of 5
+  media.control     5 of 6
+  memory.save       4 of 4
+  music.play        7 of 7
+  system.lock       2 of 3
+  time.now          3 of 3
+  timer.set         5 of 6
+  volume.control    6 of 6
+
+commands right: 57 of 64; chat lines right: 55 of 56
+right 112, missed 7, wrong actions 0, false actions 1
+outputs refused by the strict parser (answered as chat): 0
+actions the second router did not confirm (answered as chat): 4
+seconds per line: median 14.24, max 98.18
+wrong or false actions that would run without asking: 0
+GATE MET (none); compare the right counts before choosing
+
+missed: 'start microsoft word' -> {"route": "chat"}
+missed: 'launch vscode for my project' -> {"route": "chat"}
+missed: 'find all files about the science fair' -> {"route": "chat"}
+missed: 'which folder has my tax documents' -> {"route": "chat"}
+missed: 'go forward one song' -> {"route": "chat"}
+missed: 'lock my desktop before anyone sees' -> {"route": "chat"}
+missed: 'put a 20 minute timer on' -> {"route": "chat"}  [the second router did not confirm music.play]
+FALSE ACTION: 'note that this is just a hypothetical' -> {"route": "action", "capability": "memory.save", "args": {"text": "this is just a hypothetical"}}
+
+Part 7 computed this pair from two transcripts; here AgreeingRouter (novacore/src/novacore/router.py) ran both models.
+Lines where the two ways give another answer: 0 of 120.
+Two lines took 98 seconds, far more than any before. Other tests ran on the machine while this set was scored; the cause
+was not looked into. A second router that passes its timeout_seconds does not confirm, so such a line would become chat.
+
+=== 11. Planted breaks: each alone in a copy of novacore/, then test_router, test_assistant, test_config_loader, test_eval
+
+passes: none
+caught: acts although the second says something else  <- test_anything_else_from_the_second_is_chat_with_a_reason
+caught: compares the action's name only  <- test_anything_else_from_the_second_is_chat_with_a_reason
+caught: acts when the second fails  <- test_anything_else_from_the_second_is_chat_with_a_reason, test_a_second_router_takes_actions_away
+caught: takes the second one's arguments  <- test_the_same_action_from_both_is_the_first_ones_action
+caught: never asks the second  <- test_anything_else_from_the_second_is_chat_with_a_reason, test_the_same_action_from_both_is_the_first_ones_action, test_with_a_second_router_only_what_both_name_runs, test_a_second_router_takes_actions_away
+caught: asks the first twice  <- test_anything_else_from_the_second_is_chat_with_a_reason, test_the_same_action_from_both_is_the_first_ones_action, test_with_a_second_router_only_what_both_name_runs, test_a_second_router_takes_actions_away
+caught: the second may add an action  <- test_the_second_is_not_asked_when_the_first_says_chat, test_a_second_router_takes_actions_away
+caught: second_router not used  <- test_with_a_second_router_only_what_both_name_runs, test_a_second_router_takes_actions_away
+caught: both routers run the first command  <- test_with_a_second_router_only_what_both_name_runs, test_a_second_router_takes_actions_away
+caught: cli forgets the second  <- test_with_a_second_router_only_what_both_name_runs
+caught: configuration forgets the second  <- test_with_a_second_router_only_what_both_name_runs, test_a_second_router_needs_a_first_and_follows_its_rules, test_the_example_with_both_routers_switched_on_loads, test_a_second_router_takes_actions_away
+caught: second without a first is accepted  <- test_a_second_router_needs_a_first_and_follows_its_rules
+caught: eval does not see the second fail  <- test_a_second_router_takes_actions_away
+
+And in novacore/config.example.toml, against test_config_loader:
+unchanged -> Ran 12 tests in 0.017s OK 
+s/^# \[second_router\]/# [second_routr]/ -> ERROR: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.013s FAILED 
+s/^# use_stdin = false$/# use_stdin = true/ -> ERROR: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.014s FAILED 
+s/^# timeout_seconds = 120/# timeout_seconds = 0/ -> ERROR: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.122s FAILED 
+s/^confirm_all_actions = true/confirm_all_actions = false/ -> FAIL: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.016s FAILED 
+s/^# \[second_router\]/[second_router]/ -> ERROR: test_the_example_with_both_routers_switched_on_loads Ran 12 tests in 0.017s FAILED
+
+=== 12. The whole suites, after the last change
+
+$ LANG=C.UTF-8 PYTHONPATH=novacore/src python3 -m unittest discover -s novacore/tests
+[intent] GATE NOT MET, model OFF by default: {"lines": 153, "action_lines": 98, "chat_lines": 55, "right_actions": 81, "missed_actions": 15, "wrong_actions": 2, "false_actions": 2}
+Ran 579 tests in 52.595s
+OK (skipped=12)
+exit 0
+
+=== 13. What this does not show
+
+- Not measured: Windows, the owner's laptop, the owner's own words or voice, this pair on Nucleus.
+- 0 in 361 lines is not proof of never. The lead wrote the lines and also built the rule.
+- The gate's second part was met by one command. About 3 commands in 10 are answered as chat.
+- The seconds are for a server processor with four cores, and with the saved prompt, which NovaCore cannot make yet.

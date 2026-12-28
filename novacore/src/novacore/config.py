@@ -110,6 +110,8 @@ class RuntimeConfig:
     conversation: ConversationConfig
     # N1: both optional. Without [router] every message is chat, as before.
     router: ModelConfig | None = None
+    # N3b: optional. With it, NOVA acts only if both routers name the same action.
+    second_router: ModelConfig | None = None
     desktop: DesktopConfig | None = None
     voice: VoiceConfig | None = None
     # N4d: off unless the owner turns it on.
@@ -166,6 +168,11 @@ def load_config(path: Path) -> RuntimeConfig:
     router = None
     if "router" in raw:
         router = _model_config(_table(raw["router"], "router"), "router")
+    second_router = None
+    if "second_router" in raw:
+        if router is None:
+            raise ConfigError("[second_router] confirms what [router] answers; there is no [router]")
+        second_router = _model_config(_table(raw["second_router"], "second_router"), "second_router")
     desktop = None
     if "desktop" in raw:
         desktop = _desktop_config(_table(raw["desktop"], "desktop"))
@@ -191,6 +198,7 @@ def load_config(path: Path) -> RuntimeConfig:
             memory_results=_positive_int(conversation_raw.get("memory_results"), "conversation.memory_results"),
         ),
         router=router,
+        second_router=second_router,
         desktop=desktop,
         voice=voice,
         learning=learning,
@@ -273,7 +281,7 @@ def _timeout(value: object, name: str) -> int:
 
 
 def _model_config(model_raw: dict[str, object], section: str) -> ModelConfig:
-    """[model] and [router] share one set of rules; messages name the section."""
+    """[model], [router] and [second_router] share one set of rules; messages name the section."""
     command_raw = model_raw.get("command")
     if not isinstance(command_raw, list) or not command_raw:
         raise ConfigError(f"{section}.command must be a non-empty list of strings")
@@ -293,7 +301,7 @@ def _model_config(model_raw: dict[str, object], section: str) -> ModelConfig:
             raise ConfigError(
                 f"{section}.command must contain a literal {{prompt_file}} argument when use_stdin is false"
             )
-    if section != "router" and SCHEMA_FILE_TOKEN in command:
+    if section not in ("router", "second_router") and SCHEMA_FILE_TOKEN in command:
         raise ConfigError(f"{section}.command cannot contain {SCHEMA_FILE_TOKEN}; only [router] uses it")
 
     return ModelConfig(

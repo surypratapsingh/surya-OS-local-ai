@@ -27,6 +27,7 @@ from novacore.router import (
     MAX_OUTPUT_CHARS,
     MAX_OWNER_CHARS,
     ActionSpec,
+    AgreeingRouter,
     Router,
     parse_route,
     request_schema,
@@ -250,6 +251,55 @@ class RouterTests(unittest.TestCase):
         route = Router(backend, ()).route("lock it")
         self.assertEqual(CHAT_ROUTE, route.kind)
         self.assertEqual([], backend.prompts)
+
+
+def _said(capability: str, **args: object) -> str:
+    return json.dumps({"route": "action", "capability": capability, "args": args})
+
+
+class AgreeingRouterTests(unittest.TestCase):
+    """N3b: the second router can take an action away, and nothing else."""
+
+    def ask(self, first: str | Exception, second: str | Exception) -> tuple[object, list[str], list[str]]:
+        one, two = _Recorder(first), _Recorder(second)
+        route = AgreeingRouter(Router(one, ACTIONS), Router(two, ACTIONS)).route("some words")
+        return route, one.prompts, two.prompts
+
+    def test_the_same_action_from_both_is_the_first_ones_action(self) -> None:
+        for first, second, args in (
+            (_said("system.lock"), _said("system.lock"), {}),
+            (_said("timer.set", minutes=5, label="tea"), _said("timer.set", minutes=5, label="tea"), {"minutes": 5, "label": "tea"}),
+            # The same but for capitals, a leading "the" and the end mark (intent.py, normalise).
+            (_said("memory.save", text="keys are upstairs"), _said("memory.save", text="The keys are upstairs."), {"text": "keys are upstairs"}),
+        ):
+            with self.subTest(second):
+                route, one, two = self.ask(first, second)
+                self.assertEqual((ACTION_ROUTE, json.loads(first)["capability"], args, ""),
+                                 (route.kind, route.capability, route.args, route.note))
+                self.assertEqual((1, one), (len(one), two))  # both saw one and the same prompt
+
+    def test_anything_else_from_the_second_is_chat_with_a_reason(self) -> None:
+        first = _said("timer.set", minutes=5, label="tea")
+        for what, second in (
+            ("chat", '{"route":"chat"}'),
+            ("another action", _said("apps.open", app="notes")),
+            ("another number", _said("timer.set", minutes=50, label="tea")),
+            ("another text", _said("timer.set", minutes=5, label="")),
+            ("an action that is not offered", _said("shell.exec", cmd="x")),
+            ("no JSON", "sure, I set the timer"),
+            ("nothing", ""),
+            ("a runner that is missing", ModelUnavailable("local model runner not found: x")),
+        ):
+            with self.subTest(what):
+                route, _, two = self.ask(first, second)
+                self.assertEqual((CHAT_ROUTE, None, None, 1), (route.kind, route.capability, route.args, len(two)))
+                self.assertIn("did not confirm timer.set", route.note)
+
+    def test_the_second_is_not_asked_when_the_first_says_chat(self) -> None:
+        for first in ('{"route":"chat"}', "no JSON", ModelUnavailable("gone")):
+            with self.subTest(str(first)):
+                route, _, two = self.ask(first, _said("system.lock"))
+                self.assertEqual((CHAT_ROUTE, []), (route.kind, two))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ model entirely (`assistant.py`).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import os
 from pathlib import Path
@@ -34,7 +34,9 @@ import re
 import uuid
 
 from .capabilities import ArgSpec, argument_problem
-from .llm import ModelBackend, ModelUnavailable
+from .config import SCHEMA_FILE_TOKEN, ModelConfig
+from .intent import same_answer
+from .llm import LocalCommandBackend, ModelBackend, ModelUnavailable
 
 
 CHAT_ROUTE = "chat"
@@ -45,6 +47,9 @@ ACTION_ROUTE = "action"
 # llama.cpp tree read on 2026-10-31: `LOG(" [end of text]\n")`; LOG writes
 # to stdout). Only this exact trailer is removed; nothing else is skipped.
 END_OF_TEXT = "[end of text]"
+
+# How the note begins when the second router takes an action away (N3b).
+NOT_CONFIRMED = "the second router did not confirm"
 
 # The owner's words are clipped before they reach the router; a command is
 # short. Longer text still reaches chat in full.
@@ -260,3 +265,43 @@ class Router:
         except ModelUnavailable as error:
             return _chat(f"router unavailable: {error}")
         return parse_route(output, self._by_name)
+
+
+class AgreeingRouter:
+    """N3b: an action only if two different models give the same one.
+
+    The first router answers alone when it says chat, so ordinary talk costs one
+    model call. The second one can only take an action away, never add one or
+    change its arguments.
+    """
+
+    def __init__(self, first: Router, second: Router) -> None:
+        self.first = first
+        self.second = second
+
+    def route(self, owner_text: str) -> Route:
+        route = self.first.route(owner_text)
+        if route.kind == CHAT_ROUTE:
+            return route
+        other = self.second.route(owner_text)
+        if same_answer(_answer(route), _answer(other)):
+            return route
+        why = f": {other.note}" if other.note else ""
+        return _chat(f"{NOT_CONFIRMED} {route.capability}{why}")
+
+
+def _answer(route: Route) -> dict[str, object]:
+    return {"route": route.kind, "capability": route.capability, "args": route.args}
+
+
+def build_router(
+    first: ModelConfig, second: ModelConfig | None, actions: Sequence[ActionSpec], state_dir: Path
+) -> Router | AgreeingRouter:
+    """The router the configuration names: [router], and [second_router] if there is one."""
+    schema = str(write_schema_file(state_dir / "router", actions))
+
+    def one(config: ModelConfig) -> Router:
+        command = tuple(schema if part == SCHEMA_FILE_TOKEN else part for part in config.command)
+        return Router(LocalCommandBackend(replace(config, command=command), state_dir), actions)
+
+    return one(first) if second is None else AgreeingRouter(one(first), one(second))
