@@ -136,9 +136,11 @@ class InfoTests(unittest.TestCase):
             (proc / "meminfo").write_text("MemTotal:        8000000 kB\nMemFree:  100 kB\nMemAvailable:    2000000 kB\n")
             (proc / "loadavg").write_text("0.52 0.40 0.30 1/200 999\n")
             (proc / "uptime").write_text("7384.50 12000.00\n")
-            for supply, kind in (("AC", "Mains"), ("BAT0", "Battery")):
+            for supply, kind in (("AC", "Mains"), ("A-mouse", "Battery"), ("BAT0", "Battery")):
                 (sysfs / supply).mkdir(parents=True)
                 (sysfs / supply / "type").write_text(kind + "\n")
+            (sysfs / "A-mouse" / "scope").write_text("Device\n")
+            (sysfs / "A-mouse" / "capacity").write_text("7\n")
             (sysfs / "BAT0" / "capacity").write_text("81\n")
             (sysfs / "BAT0" / "status").write_text("Charging\n")
             info = pccontrol.read_linux_info(proc, base / "sys", home=base)

@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import re
 from typing import Iterator, Sequence
+import unicodedata
 from uuid import uuid4
 
 from . import chainlog
@@ -42,8 +43,6 @@ class CaseVerificationError(ValueError):
 class CaseTamperError(ValueError):
     """Raised when the case log fails hash-chain or anchor integrity checks."""
 
-
-_WORD_RE = re.compile(r"\b[\w']+\b", re.UNICODE)
 
 _MATH_PATTERNS = re.compile(
     r"(?i)\b(integral|integrate|derivative|differentiate|differential|polynomial|"
@@ -92,9 +91,22 @@ def validate_math_evidence(evidence: dict | None) -> dict:
     return evidence
 
 
+def norm_question(text: str) -> str:
+    """Casefolded words and maths signs of a question. Combining marks count: `\\w`
+    drops Devanagari vowel signs, so different Hindi questions looked equal. So do
+    signs: 8+2 is not 8-2. Invisible joiners (Cf) are dropped."""
+    kept = ""
+    for c in unicodedata.normalize("NFC", text).casefold():
+        category = unicodedata.category(c)
+        if category != "Cf":
+            kind = category[0]
+            kept += c if kind in "LMN" else f" {c} " if kind == "S" or c in "-*/%" else " "
+    return " ".join(kept.split())
+
+
 def compute_word_vector(text: str, dim: int = 512) -> list[float]:
     """Compute an L2-normalized hashed word vector using SHA-256 (stdlib-only)."""
-    words = [m.group(0).casefold() for m in _WORD_RE.finditer(text)]
+    words = norm_question(text).split()
     if not words:
         return [0.0] * dim
 

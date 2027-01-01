@@ -9,14 +9,11 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 from typing import Iterator
+import unicodedata
 from uuid import uuid4
 
 from . import chainlog
-
-
-_WORD = re.compile(r"[\w']+", re.UNICODE)
 
 
 @dataclass(frozen=True)
@@ -48,7 +45,15 @@ class MemoryStore:
 
     @staticmethod
     def _tokens(text: str) -> set[str]:
-        return {match.group(0).casefold() for match in _WORD.finditer(text)}
+        """Casefolded words in any script. Combining marks (category M) count: `\\w`
+        drops them, so every Hindi word fell apart into single consonants. Invisible
+        joiners (Cf) are dropped, not word breaks."""
+        kept = ""
+        for c in unicodedata.normalize("NFC", text).casefold():
+            kind = unicodedata.category(c)
+            if kind != "Cf":
+                kept += c if kind[0] in "LMN" or c in "'_" else " "
+        return set(kept.split())
 
     def add(self, text: str) -> Memory:
         text = text.strip()

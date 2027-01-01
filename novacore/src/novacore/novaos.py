@@ -301,7 +301,7 @@ _SPOKEN_OPS = (
 
 def _count(word: str) -> int | None:
     word = word.lower()
-    if word.isdigit():
+    if word.isdecimal():  # not isdigit: int() refuses "²"
         return int(word)
     return _NUMBER_WORDS.get(word)
 

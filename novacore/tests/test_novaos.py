@@ -158,6 +158,7 @@ class SentenceTests(unittest.TestCase):
             "how is my pc doing",
             "calculate my taxes",
             "remind me in 10 minutes to stretch",
+            "delete note ²",  # isdigit, but not a number int() takes
             "open the notes",  # no NOVA OS in it: could be any notes app
         ):
             with self.subTest(sentence=sentence):

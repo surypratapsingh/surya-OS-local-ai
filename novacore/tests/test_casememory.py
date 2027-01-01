@@ -408,6 +408,15 @@ class CaseMemoryTests(unittest.TestCase):
             self.assertIsNotNone(replay_str)
             self.assertEqual(matched_case.case_id, c1.case_id)
 
+    def test_different_questions_are_not_replayed(self) -> None:
+        for stored, asked in (("दिन कितना लंबा है", "दान कितना लंबा है"), ("मेरा कमरा", "मेरी कमर"),
+                              ("What is 8+2?", "What is 8-2?")):
+            with self.subTest(asked=asked), tempfile.TemporaryDirectory() as directory:
+                store = CaseMemory(Path(directory) / "cases.jsonl")
+                store.add(stored, "recall", "stored answer", domain="general")
+                self.assertEqual((None, None), store.query_or_replay(asked))
+                self.assertIsNotNone(store.query_or_replay(stored)[1])
+
     def test_paraphrase_fixture_evaluation_and_false_replay_rate(self) -> None:
         """Evaluate paraphrase fixture, assert provenance, and measure false-replay rate."""
         fixture_path = Path(__file__).parent / "fixtures" / "case_paraphrases.json"
