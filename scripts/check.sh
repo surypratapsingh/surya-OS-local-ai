@@ -93,6 +93,7 @@ PYTHONPATH="$ROOT/novacore/src" "${PYCMD[@]}" -m unittest discover -s "$ROOT/nov
 "${PYCMD[@]}" "$ROOT/tests/test_check_k6_llama.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_check_k6_disk.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_check_k6_model.py" || FAILED=1
+"${PYCMD[@]}" "$ROOT/tests/test_check_k6_voice.py" || FAILED=1
 "${PYCMD[@]}" "$ROOT/tests/test_strace_vs_nucleus.py" || FAILED=1
 (cd "$ROOT" && "${PYCMD[@]}" -m unittest discover -s tools/truth -p 'test_*.py') || FAILED=1
 
@@ -144,6 +145,7 @@ echo "SKIP K6-13 (NovaCore on Nucleus): not part of check; scripts/test-k6-novac
 echo "SKIP K6-15 (llama.cpp on Nucleus): not part of check; scripts/test-k6-llama.sh downloads and builds llama.cpp"
 echo "SKIP K6-17 (a pendrive for Linux programs): not part of check; scripts/test-k6-disk.sh needs that Python and llama.cpp"
 echo "SKIP K6-19 (a real language model on Nucleus): not part of check; scripts/test-k6-model.sh downloads one of 105 MB"
+echo "SKIP K6-21 (speech to text on Nucleus): not part of check; scripts/test-k6-voice.sh downloads TinyASR, 36 MB"
 
 echo
 echo "=== check 9/15: FAT32 external oracles (fsck.fat / mdir on the corpus)"

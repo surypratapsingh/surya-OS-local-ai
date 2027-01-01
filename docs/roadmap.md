@@ -234,6 +234,10 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   be of use to NovaCore. **K6-20:** only a program's code can run, not its data, stack or heap, and
   where the processor can enforce it, the kernel can neither run a program's memory nor touch it by
   the program's own address (`docs/logs/k6-20-memory-rights.log`; check 8 tests it on every push).
+  **K6-21:** speech to text: TinyASR reads the speech model and a recording from a pendrive image and
+  writes the same text as on Linux, and NovaCore sets a timer from a spoken command and a spoken yes,
+  in QEMU (`docs/logs/k6-21-voice.log`; by hand, `scripts/test-k6-voice.sh`). The sound comes from a
+  file: Nucleus has no microphone driver (K5).
   K6's own gate, the full suite, is open.
 
 ## Track B — NovaEyes → NovaCore AI core (`eyes/` → `novacore/`)

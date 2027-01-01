@@ -32,6 +32,9 @@ if [ "${NOVA_TEST:-0}" != "0" ]; then
   elif [ "$NOVA_TEST" = "model" ]; then # K6-19, scripts/test-k6-model.sh put the files in build/k6
     CONF="$KERNEL_DIR/limine-model.conf"
     OUT="$REPO_ROOT/build/nova-model-${NOVA_LANE:-1}.hdd"
+  elif [ "$NOVA_TEST" = "voice" ]; then # K6-21, scripts/test-k6-voice.sh put the files in build/k6
+    CONF="$KERNEL_DIR/limine-voice.conf"
+    OUT="$REPO_ROOT/build/nova-voice-${NOVA_LANE:-1}.hdd"
   fi
   KERNEL_ELF="$KERNEL_DIR/target/selftest/x86_64-unknown-none/$PROFILE/nucleus"
   if [ ! -f "$KERNEL_ELF" ]; then

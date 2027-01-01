@@ -1,0 +1,51 @@
+K6-21: speech to text on Nucleus (2027-01-01)
+
+WHAT IS NEW: Nucleus turns speech into text, and NovaCore obeys it. novacore/voice/tinyasr-listen is NOVA's listener as
+one static program of 1.4 MB around TinyASR (github.com/dkaraush/tinyasr, commit caecfc0, Apache-2.0: the owner chose it
+in place of Whisper). scripts/build-tinyasr.sh fetches the engine and the English model, 36 MB, pinned, never committed.
+No kernel change was needed. The model and the sound are on a FAT32 pendrive image; the programs read them from /disk.
+  voice-person    a person: President Kennedy, 1961, 11 s. The checker asks for the words he is known to have said.
+  voice-novacore  a synthetic voice (espeak-ng) says a command, a sentence not meant for NOVA, and "yes". The real
+                  NovaCore (--voice) starts the listener, its own command model picks timer.set, the yes confirms it. The
+                  sentence in between leaves no trace.
+The oracle is Linux: the same programs, arguments and files in an otherwise empty root directory; every byte equal.
+
+$ bash scripts/test-k6-voice.sh     (boots; QEMU 8.2.2 without KVM, -cpu max -m 1G; 5 min 7 s with the builds)
+voice image 1: QEMU exit=33 (33 = clean)
+voice image 2: QEMU exit=33 (33 = clean)
+  The comparison then stopped here: this machine cannot mount FAT. The checker now reads the image with mcopy. On the same logs:
+$ python3 tools/check-k6-voice.py build/k6 build/k6-voice/pendrive.img build/serial-voice-1.log build/serial-voice-2.log
+serial-voice-1.log: voice-person: 'And so my fellow Americans.\nAsk not\nwhat your country can do for you.\nAsk what you can do for your country.' exit=0
+serial-voice-1.log: voice-no-model: 'tinyasr-listen: /none/en-ru-uk.tzf: No such file or directory (os error 2)' exit=1
+serial-voice-1.log: voice-no-sound: 'tinyasr-listen: /disk/none.raw: No such file or directory (os error 2)' exit=1
+serial-voice-1.log: 3 of 3 runs identical to Linux
+serial-voice-2.log: voice-novacore: '== NovaCore exit=0\n[voice] listening. Say "Nova" and a command.\nnova> NOVA would set a 5-minute timer (timer.set). Type yes to do it, or no to cancel.\nnova> Timer set for 5 minute(s). It rings only while NOVA is running.\n[voice] the listener stopped (status 0).\n\n== the end' exit=0
+serial-voice-2.log: 1 of 1 runs identical to Linux
+PASS: K6-21
+linux gate:  120 checks passed, 0 failed
+K6_LISTED_DONE frames_free_before=243433 frames_free_after=243433
+linux gate:  120 checks passed, 0 failed
+K6_LISTED_DONE frames_free_before=243433 frames_free_after=243433
+
+FAULTS PLANTED in the checker's input (tests/test_check_k6_voice.py, in check.sh): another word, a comma, exit code,
+missing run, unknown run, unknown call, unfinished, leak, failed gate, and five equal wrong answers (misheard, heard
+nothing, the yes not heard, another number, an answer to the sentence not meant for NOVA). All are problems. In the real
+log "can do for you" changed to "could do for you": FAIL.
+
+LESS WORK: the engine also writes live text that changes while someone speaks; NOVA does not use it. The listener makes
+the engine leave it out. Processor time on Linux for the 11 s of speech.raw: 2.94 s before, 0.88 s now, same text.
+
+THE COMMAND WAS CHOSEN. TinyASR does not always understand this synthetic voice. Said -> heard, at espeak-ng -s 150:
+  Nova, set a timer for ten minutes.           Nova sent a timer for ten minutes.
+  Nova, set a five minute timer.               No matter and a five minute timer.
+  Nova, please set a timer for five minutes.   No, please set a timer for five minutes.
+  Nova, set a timer for five minutes.          "Nova set a timer" or "Nova at a timer", depending on the C library
+The test uses "Nova, please set a timer for five minutes." at -s 130, which was right in all three builds tried. So this
+shows that the parts work together, not how often NOVA understands its owner.
+
+PYTHON: www.python.org was not reachable here, so PYTHON.ELF and PYLIB.ZIP were built from the v3.13.1 tag of
+github.com/python/cpython with the other steps of scripts/build-k6-python.sh, not from the tarball that script pins.
+
+WHAT THIS DOES NOT SHOW: a microphone. Nucleus has no driver for one (kernel/src/hda.rs: capture is a STUB), so the sound
+came from a file and nobody can talk to Nucleus yet. No real processor took part, and speed on one is not measured: here
+every AVX2 instruction is imitated. Indian English and Hindi were not tried.

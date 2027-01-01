@@ -94,6 +94,9 @@ gmail = "https://mail.google.com"
 # Node.js 20+ and arecord (alsa-utils). Any program that prints one recognised
 # utterance per line works too.
 # listener = ["/usr/bin/node", "/home/you/nova/novacore/voice/tinyasr-listen.mjs"]
+# Or without Node.js: scripts/build-tinyasr.sh builds the same listener as one
+# program (needs Rust). This is also the one that runs on Nucleus.
+# listener = ["/home/you/nova/build/tinyasr/tinyasr-listen", "/home/you/nova/build/tinyasr/models"]
 # speaker = ["/usr/bin/espeak-ng", "--stdin"]
 # While NOVA waits for your yes, a line without "nova" counts only if it is just
 # "yes" or "no"; anything else is ignored. The offer expires after this many

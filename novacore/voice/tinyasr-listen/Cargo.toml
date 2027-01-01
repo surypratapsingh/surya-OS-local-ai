@@ -1,0 +1,16 @@
+# NOVA's listener: TinyASR as one static program, for Linux and for Nucleus (K6-21).
+# The engine is not in this repository: scripts/build-tinyasr.sh fetches it, pinned.
+[package]
+name = "tinyasr-listen"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tinyasr = { path = "../../../build/tinyasr/engine" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
