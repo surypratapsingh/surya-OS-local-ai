@@ -367,6 +367,16 @@ class IterSummariesTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(summaries)
 
+    def test_hindi_words_match_whole(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = MemoryStore(Path(directory) / "memories.jsonl")
+            store.add("चाय मीठी है")
+            store.add("मेरी किताब कमरे में है")
+            self.assertEqual([], store.search("कल का काम", 5))
+            self.assertEqual(["मेरी किताब कमरे में है"], [m.text for m in store.search("किताब कहाँ", 5)])
+            store.add("मेज़ साफ़ करो")  # ज़ as two code points, and as one below
+            self.assertEqual(["मेज़ साफ़ करो"], [m.text for m in store.search("मे\u095b", 5)])
+
     def test_iter_summaries_yields_the_verified_records_in_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memories.jsonl"

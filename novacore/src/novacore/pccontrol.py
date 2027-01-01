@@ -127,6 +127,8 @@ def read_linux_info(proc: Path = Path("/proc"), sys_root: Path = Path("/sys"), h
         folder = supplies / name
         if (_read(folder / "type") or "").strip() != "Battery":
             continue
+        if (_read(folder / "scope") or "").strip() == "Device":
+            continue  # a wireless mouse's or keyboard's own battery
         capacity = (_read(folder / "capacity") or "").strip()
         if capacity.isdigit():
             percent = min(int(capacity), 100)

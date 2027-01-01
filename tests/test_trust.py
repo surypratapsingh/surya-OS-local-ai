@@ -257,6 +257,7 @@ class ManifestRules(unittest.TestCase):
             "sha256 uppercase": lambda m: pk(0)(m).update(sha256=pk(0)(m)["sha256"].upper()),
             "release_sequence 0": lambda m: m["release"].update(release_sequence=0),
             "release_sequence as bool": lambda m: m["release"].update(release_sequence=True),
+            "timestamp in Devanagari digits": lambda m: m["release"].update(timestamp="२०२६-09-25T10:00:00Z"),
             "timestamp not UTC": lambda m: m["release"].update(timestamp="2026-09-25 10:00"),
             "unknown package field": lambda m: pk(0)(m).update(entrypoint="/bin/sh"),
             "unknown top-level field": lambda m: m.update(extra=1),
