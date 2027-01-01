@@ -137,7 +137,7 @@ Decided today: the V8 strict domain rule (`decisions.md`, 2026-10-30).
 | Maths engine | Fix B5 V8; fix B7; build B8 (card store where an unverified answer cannot be stored) | 1–2 weeks |
 | Trust chain | C1 (you), C5 (pin toolchain, then cross-host builds), C6 (UEFI Secure Boot, optional) | C5 days; C6 2–4 weeks |
 | Kernel K4 | Complete the signature checker's self-test and wire it in, real user mode (ring 3), system calls, preemptive scheduling | 2–6 weeks |
-| Kernel K5–K7 | USB stack, webcam driver, audio driver, display; port llama.cpp and whisper.cpp to your kernel; maths engine on your kernel | **6–12+ months.** Most hobby kernels stall here. |
+| Kernel K5–K7 | USB stack, webcam driver, audio driver, display; port llama.cpp and TinyASR to your kernel; maths engine on your kernel | **6–12+ months.** Most hobby kernels stall here. |
 | AI layer E0–E5 | Camera and emotion, wake word and speech-to-text, a local model, signed shuttle and demand list, power governor, case memory, voice-first shell | 3–6 months for E0–E2; more for E3–E5 |
 | Release gates | D1, D3, D4, D5, D6 | depends on your answers and the outside reviewer |
 | M1 daily driver | Minimal Linux image (Buildroot, about 300 MB) booting a real laptop with the AI running | **2–4 months** |

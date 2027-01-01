@@ -197,7 +197,7 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
   Evidence: `docs/logs/k4a-check-full.log` (11 stages). Loader, processes, scheduler,
   `novad` and the in-kernel package verifier remain.
 - ⏳ **K5 — Devices + native AI.** xHCI USB stack, UVC webcam class driver, Intel HDA audio
-  out; port llama.cpp + whisper.cpp + Piper (C/C++ on the Nucleus libc shim + VFS).
+  out; port llama.cpp + Piper (C/C++ on the Nucleus libc shim + VFS) and TinyASR (Rust).
 - ⏳ **K6 — NovaCore on Nucleus.** The AI brain runs on the owner's own kernel. NOVA is whole.
   **First slices (K6-8, K6-9):** unmodified static Linux programs run in ring 3: `mathd-cli` and
   all 12 of `mathd`'s test binaries, 101 of 102 tests, output and exit codes equal to the same files
@@ -241,7 +241,7 @@ milestones (what you can hold and use). K and E are how we get there; M is the p
 - ⏳ **E0 — Eyes open.** Camera → YuNet face detection → HSEmotion 8-emotion classification →
   time-aware spoken greeting (Piper) → local text journal. Tier-aware performance. Frames
   never touch disk.
-- ⏳ **E1 — Ears + brain.** Wake word, whisper.cpp STT, Qwen-class Q4 model via llama.cpp,
+- ⏳ **E1 — Ears + brain.** Wake word, TinyASR STT, Qwen-class Q4 model via llama.cpp,
   tool-calling planner bound to the skill library.
 - ⏳ **E2 — Shuttle.** ed25519-signed pendrive packages + the demand list (see plan-v2);
   packer runs on any net machine the owner controls, verifier runs locally.

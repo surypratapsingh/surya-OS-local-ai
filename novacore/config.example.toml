@@ -90,8 +90,11 @@ gmail = "https://mail.google.com"
 # [voice]
 # listener = ["C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/nova/novacore/voice/windows-listen.ps1"]
 # speaker = ["C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/nova/novacore/voice/windows-speak.ps1"]
-# Linux: speaker = ["/usr/bin/espeak-ng", "--stdin"]; listener: any program that
-# prints one recognised utterance per line (for example whisper.cpp's stream tool).
+# Linux: TinyASR, offline. Run novacore/voice/get-tinyasr.sh once (about 36 MB); needs
+# Node.js 20+ and arecord (alsa-utils). Any program that prints one recognised
+# utterance per line works too.
+# listener = ["/usr/bin/node", "/home/you/nova/novacore/voice/tinyasr-listen.mjs"]
+# speaker = ["/usr/bin/espeak-ng", "--stdin"]
 # While NOVA waits for your yes, a line without "nova" counts only if it is just
 # "yes" or "no"; anything else is ignored. The offer expires after this many
 # seconds (N2b); a later yes confirms nothing.

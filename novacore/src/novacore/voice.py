@@ -1,7 +1,8 @@
 """Work order N2: always-on voice, offline, with NovaCore never touching audio.
 
 A *listener* program owns the microphone and prints what it recognised, one
-utterance per line (Windows' built-in System.Speech, or whisper.cpp). NovaCore
+utterance per line (Windows' built-in System.Speech, or TinyASR on
+Linux, novacore/voice/tinyasr-listen.mjs). NovaCore
 reads only those text lines:
 
 - A line that starts with a wake word ("nova", "hey nova", "ok nova") is a

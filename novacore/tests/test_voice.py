@@ -14,6 +14,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,23 @@ class WakeWordTests(unittest.TestCase):
         for line, command in cases.items():
             with self.subTest(line):
                 self.assertEqual(command, strip_wake_word(line, DEFAULT_WAKE_WORDS))
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node.js")
+class TinyAsrListenerTests(unittest.TestCase):
+    """The listener's own text rules; the engine itself is a download, not in the repo."""
+
+    def test_a_long_pause_ends_the_line(self) -> None:
+        words = [
+            {"text": "Go", "start": 0.0, "end": 0.2}, {"text": "home.", "start": 0.3, "end": 0.6},
+            {"text": "Nova,", "start": 2.1, "end": 2.4}, {"text": "it", "start": 3.3, "end": 3.4},
+            {"text": "'s", "start": 3.4, "end": 3.5, "join": True}, {"text": "\nlate", "start": 3.6, "end": 3.9},
+        ]
+        module = (ROOT / "novacore" / "voice" / "tinyasr-listen.mjs").as_uri()
+        script = f"import {{ lines }} from {json.dumps(module)}; console.log(JSON.stringify(lines({json.dumps(words)})))"
+        done = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual("", done.stderr)
+        self.assertEqual(["Go home.", "Nova, it's late"], json.loads(done.stdout))
 
 
 class StepTests(unittest.TestCase):

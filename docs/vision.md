@@ -31,7 +31,7 @@ years, so NOVA runs two tracks in parallel:
 
 - **Track A — Nucleus:** a from-scratch Rust kernel. Milestone by milestone it gains console,
   memory, FAT32 (the pendrive reader!), userspace, USB camera and audio, and finally native
-  AI inference (llama.cpp / whisper.cpp / Piper are C/C++ — they port onto a kernel that
+  AI inference (llama.cpp / Piper are C/C++ and TinyASR is Rust — they port onto a kernel that
   provides an allocator and a VFS).
 - **Track B — NovaEyes:** the AI core, experience-first. It runs **today** on any machine so
   the owner lives with the product while the kernel grows underneath it. Every NovaEyes

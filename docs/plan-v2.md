@@ -54,7 +54,7 @@ opens a terminal for this.
 
 ### Study pipeline (the maths walkthrough)
 1. Owner shuttles in a `maths-pack` (PDFs, video files, photos of notes).
-2. During idle time NOVA indexes: PDFs → text; video → whisper transcription; handwriting →
+2. During idle time NOVA indexes: PDFs → text; video → TinyASR transcription; handwriting →
    OCR. Every chunk becomes an embedding vector on disk (RAG).
 3. "Study chapter 3" → `study_session` skill: retrieves the chapter, teaches at the owner's
    level, draws graphs and charts on screen, quizzes, logs weak spots in the journal.
